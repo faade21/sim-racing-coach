@@ -135,6 +135,33 @@ class SessionDriverUpdateRequest(BaseModel):
     driver_label: str = ""
 
 
+class SimHubSwitchGameRequest(BaseModel):
+    game: str
+    force: bool = False
+
+
+_SIMHUB_GAME_MAP: dict[str, tuple[str, str]] = {
+    "assettocorsacompetizione": ("AssettoCorsaCompetizione", "Assetto Corsa Competizione"),
+    "acc": ("AssettoCorsaCompetizione", "Assetto Corsa Competizione"),
+    "iracing": ("IRacing", "iRacing"),
+    "lmu": ("LMU", "Le Mans Ultimate"),
+    "lemansultimate": ("LMU", "Le Mans Ultimate"),
+    "granturismo7": ("GranTurismo7", "Gran Turismo 7"),
+    "gt7": ("GranTurismo7", "Gran Turismo 7"),
+}
+
+
+def _find_simhub_exe() -> Optional[Path]:
+    candidates = [
+        Path(r"C:\Program Files (x86)\SimHub\SimHubWPF.exe"),
+        Path(r"C:\Program Files\SimHub\SimHubWPF.exe"),
+    ]
+    for p in candidates:
+        if p.exists():
+            return p
+    return None
+
+
 def build_api_router(
     db: Database,
     receiver: TelemetryUDPReceiver,
@@ -202,7 +229,52 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.7.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.7.2", "gemini_configured": settings.has_valid_ai_key()}
+
+    @router.post("/simhub/switch-game")
+    def switch_simhub_game(req: SimHubSwitchGameRequest, request: Request) -> dict:
+        import subprocess
+
+        auth.require_driver(request)
+        key = re.sub(r"[^a-z0-9]", "", (req.game or "").lower())
+        entry = _SIMHUB_GAME_MAP.get(key)
+        if not entry:
+            raise HTTPException(status_code=400, detail=f"Unbekannter Simulator: {req.game}")
+        game_code, display_name = entry
+
+        status = receiver.get_live_status()
+        if status.simhub_connected and status.speed_kmh > 15.0 and not req.force:
+            raise HTTPException(
+                status_code=409,
+                detail="Fahrzeug bewegt sich gerade – Wechsel abgebrochen (oder explizit bestätigen).",
+            )
+
+        exe = _find_simhub_exe()
+        if exe is None:
+            raise HTTPException(
+                status_code=404,
+                detail="SimHubWPF.exe wurde im Standard-Installationspfad nicht gefunden.",
+            )
+
+        # Auto-adjust LMU code if SimHub PluginsData uses 'LeMansUltimate' on this machine
+        if game_code == "LMU" and (exe.parent / "PluginsData" / "LeMansUltimate").exists():
+            game_code = "LeMansUltimate"
+
+        try:
+            subprocess.Popen(
+                [str(exe), "-switchgame", game_code],
+                cwd=str(exe.parent),
+                shell=False,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"SimHub-Wechsel fehlgeschlagen: {exc}") from exc
+
+        return {
+            "ok": True,
+            "game_code": game_code,
+            "display_name": display_name,
+            "message": f"SimHub wechselt auf {display_name}...",
+        }
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:

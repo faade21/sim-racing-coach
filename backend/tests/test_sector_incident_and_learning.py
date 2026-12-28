@@ -451,3 +451,41 @@ def test_session_filters_reference_library_and_straight_gear_rpm_analysis(tmp_pa
         del_res = client.delete(f"/api/reference-laps/{p_data['session_id']}")
         assert del_res.status_code == 200
         assert client.get("/api/reference-laps").json() == []
+
+
+def test_simhub_switch_game_endpoint_whitelist_and_popen(tmp_path, monkeypatch):
+    import subprocess
+    from fastapi.testclient import TestClient
+    from app.api import routes as api_routes
+    from app.config import settings
+    from app.main import create_app
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    fake_simhub_dir = tmp_path / "SimHub"
+    fake_simhub_dir.mkdir(parents=True, exist_ok=True)
+    fake_exe = fake_simhub_dir / "SimHubWPF.exe"
+    fake_exe.write_bytes(b"")
+    monkeypatch.setattr(api_routes, "_find_simhub_exe", lambda: fake_exe)
+
+    launched: list[list[str]] = []
+
+    def _fake_popen(cmd, **kwargs):
+        launched.append(list(cmd))
+        return None
+
+    monkeypatch.setattr(subprocess, "Popen", _fake_popen)
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # Reject unknown / injected game names
+        bad = client.post("/api/simhub/switch-game", json={"game": "gt7 & calc.exe"})
+        assert bad.status_code == 400
+        assert launched == []
+
+        # Valid game triggers official -switchgame CLI
+        ok = client.post("/api/simhub/switch-game", json={"game": "GranTurismo7"})
+        assert ok.status_code == 200
+        assert ok.json()["game_code"] == "GranTurismo7"
+        assert launched == [[str(fake_exe), "-switchgame", "GranTurismo7"]]

@@ -116,6 +116,15 @@ export const api = {
 
   getLiveStatus: () => req<LiveStatus>('/api/live'),
 
+  switchSimHubGame: (game: string, force = false) =>
+    req<{ ok: boolean; game_code: string; display_name: string; message: string }>(
+      '/api/simhub/switch-game',
+      {
+        method: 'POST',
+        body: JSON.stringify({ game, force }),
+      }
+    ),
+
   getGT7CatalogStatus: () =>
     req<{
       cars_count: number

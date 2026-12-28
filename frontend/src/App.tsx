@@ -194,6 +194,8 @@ export default function App() {
   const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
   const [showRefLibrary, setShowRefLibrary] = useState(false)
   const [promoteLapTarget, setPromoteLapTarget] = useState<{ lap: LapSummary; session: SessionSummary } | null>(null)
+  const [simHubSwitchPrompt, setSimHubSwitchPrompt] = useState<{ gameId: string; label: string } | null>(null)
+  const [switchingSimHub, setSwitchingSimHub] = useState(false)
   const [gameFilter, setGameFilter] = useState(initialUi.gameFilter)
   const [driverFilter, setDriverFilter] = useState(initialUi.driverFilter)
   const [trackFilter, setTrackFilter] = useState(initialUi.trackFilter)
@@ -1109,6 +1111,23 @@ export default function App() {
                 setGameFilter(nextGame)
                 setTrackFilter('')
                 setCarFilter('')
+                if (nextGame && canEdit && (live?.plugin_installed || live?.simhub_connected)) {
+                  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+                  const curNorm = norm(live?.game || '')
+                  const nextNorm = norm(nextGame)
+                  if (curNorm !== nextNorm) {
+                    const labels: Record<string, string> = {
+                      AssettoCorsaCompetizione: 'Assetto Corsa Competizione (ACC)',
+                      IRacing: 'iRacing',
+                      LMU: 'Le Mans Ultimate (LMU)',
+                      GranTurismo7: 'Gran Turismo 7 (GT7)',
+                    }
+                    setSimHubSwitchPrompt({
+                      gameId: nextGame,
+                      label: labels[nextGame] || nextGame,
+                    })
+                  }
+                }
               }}
               onDriverFilterChange={setDriverFilter}
               onTrackFilterChange={setTrackFilter}
@@ -1707,6 +1726,85 @@ export default function App() {
           onClose={isLocked ? undefined : () => setShowLoginModal(false)}
           onLoggedIn={handleAuthChanged}
         />
+      )}
+
+      {/* Confirmation Modal: Also switch active game in SimHub? */}
+      {simHubSwitchPrompt && canEdit && (
+        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-carbon-900 border border-carbon-700 rounded-xl w-full max-w-md p-4 shadow-2xl space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
+                <Radio className="w-4 h-4 text-cyan-400" />
+                Spiel auch in SimHub wechseln?
+              </div>
+              <button
+                type="button"
+                onClick={() => setSimHubSwitchPrompt(null)}
+                className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-300 leading-relaxed">
+              Du hast den Filter auf <strong className="text-cyan-300">{simHubSwitchPrompt.label}</strong> umgestellt
+              {live?.game ? (
+                <>
+                  {' '}
+                  (in SimHub ist aktuell <strong className="text-slate-100">{live.game}</strong> aktiv).
+                </>
+              ) : (
+                '.'
+              )}{' '}
+              Möchtest du das Spiel auch in <strong>SimHub</strong> umschalten?
+            </p>
+
+            {(live?.speed_kmh ?? 0) > 5 && (
+              <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] text-amber-200">
+                Achtung: Dein Fahrzeug bewegt sich gerade ({(live?.speed_kmh ?? 0).toFixed(0)} km/h). Ein Wechsel trennt die laufende Telemetrie!
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={switchingSimHub}
+                onClick={() => setSimHubSwitchPrompt(null)}
+                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-slate-100 transition"
+              >
+                Nein, nur Filter
+              </button>
+              <button
+                type="button"
+                disabled={switchingSimHub}
+                onClick={async () => {
+                  setSwitchingSimHub(true)
+                  try {
+                    const res = await api.switchSimHubGame(
+                      simHubSwitchPrompt.gameId,
+                      (live?.speed_kmh ?? 0) > 5
+                    )
+                    setSimHubSwitchPrompt(null)
+                    setWheelToast({ kind: 'simhub_switch', message: res.message })
+                    window.setTimeout(() => setWheelToast(null), 4000)
+                  } catch (err) {
+                    setSimHubSwitchPrompt(null)
+                    setWheelToast({
+                      kind: 'simhub_switch_err',
+                      message: `SimHub-Wechsel fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`,
+                    })
+                    window.setTimeout(() => setWheelToast(null), 5000)
+                  } finally {
+                    setSwitchingSimHub(false)
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 text-black hover:bg-cyan-400 disabled:opacity-50 transition"
+              >
+                {switchingSimHub ? 'Wechsle...' : 'Ja, in SimHub wechseln'}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Instant Steering-Wheel Command Toast Feedback */}
