@@ -317,7 +317,10 @@ export interface RaceStrategyState {
   pit_window_laps_left: number | null
   fuel_save_possible: boolean
   fuel_save_deficit_l: number
-  fuel_status: 'ok' | 'pit_soon' | 'box_now' | 'unknown'
+  fuel_target_per_lap_l?: number | null
+  fuel_save_per_lap_l?: number
+  fuel_save_pct?: number
+  fuel_status: 'ok' | 'fuel_save' | 'pit_soon' | 'box_now' | 'unknown'
   pit_recommendation: string
   car_ahead_name: string
   car_ahead_class: string

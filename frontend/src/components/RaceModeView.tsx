@@ -180,11 +180,13 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
   const fuelBannerStyle =
     state.fuel_status === 'box_now'
       ? 'bg-rose-500/20 border-rose-500 text-rose-200'
-      : state.fuel_status === 'pit_soon'
-        ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-        : state.fuel_status === 'ok'
-          ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
-          : 'bg-carbon-800 border-carbon-700 text-slate-300'
+      : state.fuel_status === 'fuel_save'
+        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+        : state.fuel_status === 'pit_soon'
+          ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+          : state.fuel_status === 'ok'
+            ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-200'
+            : 'bg-carbon-800 border-carbon-700 text-slate-300'
 
   return (
     <div className="p-4 space-y-4 max-w-[1600px] mx-auto">
@@ -359,10 +361,15 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
           </div>
 
           {state.fuel_save_possible && (
-            <div className="p-2.5 rounded-lg bg-cyan-500/10 border border-cyan-500/40 text-xs text-cyan-200 flex items-center gap-2">
+            <div className="p-2.5 rounded-lg bg-cyan-500/15 border border-cyan-400/60 text-xs text-cyan-100 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-cyan-300" />
               <span>
-                <strong>Fuel-Save Tipp:</strong> Dir fehlen nur {state.fuel_save_deficit_l.toFixed(1)} L bis ins Ziel – leichtes Lift &amp; Coast spart einen kompletten Stopp!
+                <strong>Spritsparen schlägt Extra-Stopp:</strong> Zielverbrauch{' '}
+                <strong className="font-mono text-cyan-300">
+                  {(state.fuel_target_per_lap_l ?? 0).toFixed(1)} L/Runde
+                </strong>{' '}
+                (−{(state.fuel_save_per_lap_l ?? 0).toFixed(1)} L / −{(state.fuel_save_pct ?? 0).toFixed(0)}%) via Fuel Map
+                oder leichtes Lift &amp; Coast spart dir ~25 s statt {state.fuel_save_deficit_l.toFixed(1)} L nachzutanken!
               </span>
             </div>
           )}

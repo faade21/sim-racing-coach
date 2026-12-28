@@ -1007,3 +1007,77 @@ def test_pace_based_tyre_degradation_and_mandatory_pit_stops(tmp_path: Path, mon
     assert st_after.mandatory_stops_remaining == 0
     assert st_after.stint_laps == 0
     assert st_after.tyre_deg_status == "unknown"
+
+
+def test_refuel_counts_mandatory_stop_and_fuelsave_beats_last_lap_splash(tmp_path: Path, monkeypatch):
+    from app.coach.gemini_coach import GeminiCoachService
+    from app.config import settings
+    from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine
+    from app.race.tactical_advisor import TacticalAdvisorService
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    eng = RaceStrategyEngine()
+    eng.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=10,
+            mandatory_pit_stops=1,
+        )
+    )
+
+    # Stint 1: 5 laps at 17 L/lap -> tank drops from 100L to 15L (GT7 omits IsInPitLane!)
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            current_lap=5,
+            completed_laps=4,
+            speed_kmh=210.0,
+            fuel=15.0,
+            max_fuel=100.0,
+        )
+    )
+    for _ in range(4):
+        eng.on_lap_finished(112.0, 17.0)
+
+    # Pit stop on Lap 6: tank suddenly fills from 15L -> 64L (NO IsInPitLane flag sent!)
+    # 4 laps left in 10-lap race -> needs ~68L at full push, missing only ~4-6L!
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            current_lap=6,
+            completed_laps=5,
+            is_in_pit_lane=False,
+            speed_kmh=180.0,
+            fuel=64.0,
+            max_fuel=100.0,
+        )
+    )
+
+    st = eng.get_state()
+    # 1. Refuel jump MUST have automatically counted the completed mandatory pit stop!
+    assert st.pit_stops_completed == 1
+    assert st.mandatory_stops_remaining == 0
+
+    # 2. Missing ~4-6L over 4 laps MUST recommend FUEL SAVE (target L/lap), NOT an extra pit stop!
+    assert st.fuel_status == "fuel_save"
+    assert st.fuel_save_possible is True
+    assert st.pit_stops_remaining == 0
+    assert st.fuel_target_per_lap_l is not None and 14.5 <= st.fuel_target_per_lap_l <= 16.0
+    assert 0.5 <= st.fuel_save_per_lap_l <= 2.5
+    assert "SPRIT SPAREN" in st.pit_recommendation
+
+    # 3. Tactical advisor MUST make Plan A = Sprit sparen (recommended=True), NOT splash-and-dash!
+    plan = TacticalAdvisorService(GeminiCoachService()).generate_tactical_plans(st)
+    assert plan.recommended_plan == "Plan A"
+    assert "Sprit sparen" in plan.variants[0].title
+    assert plan.variants[0].recommended is True

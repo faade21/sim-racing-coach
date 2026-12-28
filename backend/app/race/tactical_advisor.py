@@ -54,7 +54,12 @@ def _build_deterministic_variants(state: RaceStrategyState, focus_note: str) -> 
     )
     press_note = f" ({', '.join(state.pressure_adjustments[:2])})" if state.pressure_adjustments else ""
 
-    if state.pit_stops_remaining == 0 and state.mandatory_stops_remaining == 0 and state.fuel_l > 0:
+    if (
+        state.pit_stops_remaining == 0
+        and state.mandatory_stops_remaining == 0
+        and not state.fuel_save_possible
+        and state.fuel_l > 0
+    ):
         variants = [
             StrategyVariant(
                 plan_code="Plan A",
@@ -101,7 +106,65 @@ def _build_deterministic_variants(state: RaceStrategyState, focus_note: str) -> 
             model_used="deterministic-fallback",
         )
 
-    # Pit stop required (or fuel-save borderline)
+    # If realistic Fuel-Save avoids an extra ~25s splash-and-dash, make Fuel-Save Plan A!
+    if state.fuel_save_possible and state.fuel_target_per_lap_l:
+        target_l = state.fuel_target_per_lap_l
+        save_l = state.fuel_save_per_lap_l
+        save_pct = state.fuel_save_pct
+        variants = [
+            StrategyVariant(
+                plan_code="Plan A",
+                title=f"Sprit sparen (Ziel {target_l:.1f} L/Runde)",
+                recommended=True,
+                risk_level="Niedrig" if save_pct <= 10.0 else "Mittel",
+                pit_window="Kein Extra-Stopp!",
+                refuel_l=0.0,
+                tyre_action="Auf aktuellen Reifen durchfahren",
+                rationale=(
+                    f"Es fehlen nur {state.fuel_save_deficit_l:.1f} L bis ins Ziel. "
+                    f"Mit −{save_l:.1f} L/Runde (−{save_pct:.0f}% via Fuel Map / Lift & Coast) sparst du dir ~25 s für einen Extra-Stopp!"
+                ),
+                trigger_condition=f"Standard: Zielverbrauch ≤ {target_l:.1f} L/Runde halten.",
+            ),
+            StrategyVariant(
+                plan_code="Plan B",
+                title="Vollgas + Kurzer Splash & Dash",
+                recommended=False,
+                risk_level="Mittel",
+                pit_window=f"Spätestens Runde {safe_stop_lap}",
+                refuel_l=refuel,
+                tyre_action="Ohne Reifenwechsel (nur kurz nachtanken)",
+                rationale=(
+                    f"Nur sinnvoll, wenn du im direkten Zweikampf kein Tempo abgeben kannst – kostet aber ~22–28 s in der Box für +{refuel:.1f} L."
+                ),
+                trigger_condition="Falls Zielverbrauch nicht erreichbar ist oder Zweikampf volle Leistung erzwingt.",
+            ),
+            StrategyVariant(
+                plan_code="Plan C",
+                title="FCY / Safety-Car Sofort-Stopp",
+                recommended=False,
+                risk_level="Niedrig",
+                pit_window="Nur bei FCY / Gelb",
+                refuel_l=round(refuel + state.fuel_per_lap_l * 0.5, 1),
+                tyre_action="Splash & Dash + ggf. frische Reifen",
+                rationale="Falls noch eine FCY kommt, kannst du ohne vollen Zeitverlust nachtanken und bis ins Ziel voll pushen.",
+                trigger_condition="Sobald FCY oder Safety Car ausgerufen wird.",
+            ),
+        ]
+        return TacticalPlanResponse(
+            situation_summary=(
+                f"P{state.position or '-'} • Sprit knapp (−{state.fuel_save_deficit_l:.1f} L) • "
+                f"Fuel-Save Ziel {target_l:.1f} L/Runde (−{save_pct:.0f}%) schlägt Extra-Stopp."
+            ),
+            recommended_plan="Plan A",
+            radio_summary=(
+                f"Plan A: Sprit sparen statt Extra-Stopp! Ziel {target_l:.1f} Liter pro Runde mit Fuel Map oder leichtem Lift and Coast."
+            ),
+            variants=variants,
+            model_used="deterministic-fallback",
+        )
+
+    # Pit stop required
     undercut_good = state.gap_ahead_s is not None and state.gap_ahead_s <= 2.2
     plan_a_title = (
         f"Undercut gegen P{state.car_ahead_pos}" if undercut_good and state.car_ahead_pos > 0 else "Optimaler 1-Stopp im Fenster"
@@ -217,6 +280,9 @@ class TacticalAdvisorService:
             "pit_window_laps_left": state.pit_window_laps_left,
             "fuel_save_possible": state.fuel_save_possible,
             "fuel_save_deficit_l": state.fuel_save_deficit_l,
+            "fuel_target_per_lap_l": state.fuel_target_per_lap_l,
+            "fuel_save_per_lap_l": state.fuel_save_per_lap_l,
+            "fuel_save_pct": state.fuel_save_pct,
             "car_ahead": {
                 "name": state.car_ahead_name,
                 "pos": state.car_ahead_pos,
@@ -254,11 +320,12 @@ class TacticalAdvisorService:
             "Strenge Regeln:\n"
             "1. Verwende AUSSCHLIESSLICH die mathematisch berechneten Zahlen aus dem Kontext (Liter, Runden, Abstände, Pflichtstopps, Pace-Degradation) – erfinde keine neuen Werte.\n"
             "2. Wenn `mandatory_stops_remaining > 0`, darfst du NIEMALS 'durchfahren ohne Stopp' empfehlen – plane den Pflichtstopp (inkl. `mandatory_tyre_change` falls true) taktisch optimal ein.\n"
-            "3. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (fresh / gradual / cliff) – erfinde keine Verschleiß-Prozentwerte.\n"
-            "4. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit & Reifen.\n"
-            "5. Genau EINE Variante hat `recommended: true`.\n"
-            "6. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter) für die empfohlene Strategie.\n"
-            "7. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
+            "3. WICHTIG — Spritsparen vs. Extra-Stopp: Wenn `fuel_save_possible == true` (kein Pflichtstopp mehr offen, Sparquote <= 18%), empfiehl IMMER **Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde via Fuel Map / Lift & Coast)** statt eines unsinnigen ~25s Extra-Stopps in der letzten Runde für ein paar Liter!\n"
+            "4. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (fresh / gradual / cliff) – erfinde keine Verschleiß-Prozentwerte.\n"
+            "5. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit & Reifen.\n"
+            "6. Genau EINE Variante hat `recommended: true`.\n"
+            "7. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter) für die empfohlene Strategie.\n"
+            "8. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
             "{\n"
             '  "situation_summary": "1 kurzer Satz zur aktuellen Lage",\n'
             '  "recommended_plan": "Plan A",\n'
