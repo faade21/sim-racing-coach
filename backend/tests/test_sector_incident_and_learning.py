@@ -620,3 +620,45 @@ def test_last_lap_never_calls_box_fuel_corridor_and_pit_entry_exit_reminders(tmp
     assert alert_exit is not None
     assert alert_exit.kind == "PIT_EXIT_REMINDER"
     assert "Ausfahrtslinie" in alert_exit.radio_script
+
+
+def test_auth_login_tokens_persist_across_backend_restarts(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.config import settings
+    from app.main import create_app
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    # First backend lifecycle: enable auth & log in as driver
+    app1 = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app1) as c1:
+        cfg = c1.put(
+            "/api/auth/config",
+            json={
+                "auth_enabled": True,
+                "allow_public_spectator": True,
+                "driver_username": "christian",
+                "driver_password": "secret123",
+            },
+        )
+        assert cfg.status_code == 200
+        login_res = c1.post("/api/auth/login", json={"username": "christian", "password": "secret123"})
+        assert login_res.status_code == 200
+        token = login_res.json()["token"]
+
+    # Second backend lifecycle (simulating SimHub "Neu starten"): same token MUST still be Driver!
+    app2 = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app2) as c2:
+        me = c2.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"}).json()
+        assert me["authenticated"] is True
+        assert me["role"] == "driver"
+        assert me["can_edit"] is True
+        # Switching to race mode works immediately after restart without silent Spectator downgrade!
+        r = c2.put(
+            "/api/race/config",
+            headers={"Authorization": f"Bearer {token}"},
+            json={"mode": "race"},
+        )
+        assert r.status_code == 200
+        assert r.json()["active_mode"] == "race"

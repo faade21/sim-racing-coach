@@ -103,6 +103,13 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
     }
   }, [])
 
+  // Ensure backend is switched to 'race' whenever a Driver opens RaceModeView
+  useEffect(() => {
+    if (canEdit && state && state.active_mode !== 'race') {
+      api.updateRaceConfig({ mode: 'race' }).then(setState).catch(() => {})
+    }
+  }, [canEdit, state?.active_mode])
+
   const updateCfg = async (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) => {
     const next = await api.updateRaceConfig(patch)
     setState(next)
@@ -190,6 +197,34 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
 
   return (
     <div className="p-4 space-y-4 max-w-[1600px] mx-auto">
+      {/* Loud Guardrail Banner if Backend is still in Practice/Coaching Mode (zero silent surprises!) */}
+      {state.active_mode !== 'race' && (
+        <div className="bg-rose-500/20 border-2 border-rose-500 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="w-6 h-6 text-rose-300 shrink-0" />
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-rose-200">
+                ACHTUNG: Backend läuft noch im Trainings-/Coach-Modus!
+              </div>
+              <div className="text-xs text-rose-100 mt-0.5">
+                {canEdit
+                  ? 'Aktuell laufen Fahrtechnik-Tipps statt Sprit- & Boxenstrategie-Funk.'
+                  : 'Du bist als Beobachter (nicht angemeldet) aktiv — bitte oben rechts als Fahrer anmelden, damit der Rennmodus-Funk aktiviert wird.'}
+              </div>
+            </div>
+          </div>
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => updateCfg({ mode: 'race' })}
+              className="px-3 py-1.5 rounded-lg text-xs font-extrabold bg-rose-500 text-white hover:bg-rose-400 transition shrink-0"
+            >
+              Rennmodus jetzt aktivieren
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Top Race Banner: Flag + Position + Remaining Distance + Pit Limit */}
       <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
@@ -197,6 +232,16 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             <Flag className="w-4 h-4" />
             {flagInfo.label}
           </div>
+
+          <span
+            className={`px-2 py-1 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
+              state.active_mode === 'race'
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
+            }`}
+          >
+            {state.active_mode === 'race' ? 'RENN-FUNK AKTIV' : 'TRAININGS-MODUS'}
+          </span>
 
           <div className="text-xs">
             <div className="font-bold text-slate-100">

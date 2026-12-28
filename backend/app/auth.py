@@ -87,13 +87,57 @@ class AuthManager:
 
     def __init__(self) -> None:
         self._state: Optional[AuthStoreState] = None
-        # token -> (username_key, role, expires_mono)
+        # token -> (username_key, role, expires_unix_s) persisted in data/auth_sessions.json
         self._sessions: dict[str, tuple[str, Literal["driver", "spectator"], float]] = {}
+        self._sessions_loaded: bool = False
         self._active_driver_key: str = ""
 
     @property
     def _path(self) -> Path:
         return settings.data_dir / "auth.json"
+
+    @property
+    def _sessions_path(self) -> Path:
+        return settings.data_dir / "auth_sessions.json"
+
+    def _load_sessions(self) -> dict[str, tuple[str, Literal["driver", "spectator"], float]]:
+        if self._sessions_loaded:
+            return self._sessions
+        self._sessions_loaded = True
+        now = time.time()
+        if self._sessions_path.exists():
+            try:
+                raw = json.loads(self._sessions_path.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    loaded: dict[str, tuple[str, Literal["driver", "spectator"], float]] = {}
+                    for tok, item in raw.items():
+                        if not isinstance(item, dict):
+                            continue
+                        exp = float(item.get("expires_at") or 0.0)
+                        role = item.get("role")
+                        uname = str(item.get("username") or "").strip().lower()
+                        if exp > now and uname and role in ("driver", "spectator"):
+                            loaded[str(tok)] = (uname, role, exp)
+                    self._sessions = loaded
+            except Exception:
+                self._sessions = {}
+        return self._sessions
+
+    def _save_sessions(self) -> None:
+        now = time.time()
+        payload = {
+            tok: {"username": uname, "role": role, "expires_at": exp}
+            for tok, (uname, role, exp) in self._sessions.items()
+            if exp > now
+        }
+        try:
+            self._sessions_path.parent.mkdir(parents=True, exist_ok=True)
+            self._sessions_path.write_text(
+                json.dumps(payload, indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
 
     def _load(self) -> AuthStoreState:
         if self._state is not None:
@@ -116,6 +160,7 @@ class AuthManager:
     def reset_cache(self) -> None:
         self._state = None
         self._sessions.clear()
+        self._sessions_loaded = False
         self._active_driver_key = ""
 
     def get_authenticated_username(self, request: Request) -> str:
@@ -194,12 +239,14 @@ class AuthManager:
         if not st.auth_enabled:
             return (True, "driver", "driver")
 
+        sessions = self._load_sessions()
         token = self._extract_token(request)
-        if token and token in self._sessions:
-            uname, role, exp = self._sessions[token]
-            if time.monotonic() < exp and uname in st.users:
+        if token and token in sessions:
+            uname, role, exp = sessions[token]
+            if time.time() < exp and uname in st.users:
                 return (True, st.users[uname].username, role)
-            self._sessions.pop(token, None)
+            sessions.pop(token, None)
+            self._save_sessions()
 
         if st.allow_public_spectator:
             return (False, "Beobachter", "spectator")
@@ -254,12 +301,14 @@ class AuthManager:
         st = self._load()
         if not st.auth_enabled or st.allow_public_spectator:
             return True
+        sessions = self._load_sessions()
         tok = (token or "").strip()
-        if tok and tok in self._sessions:
-            uname, _role, exp = self._sessions[tok]
-            if time.monotonic() < exp and uname in st.users:
+        if tok and tok in sessions:
+            uname, _role, exp = sessions[tok]
+            if time.time() < exp and uname in st.users:
                 return True
-            self._sessions.pop(tok, None)
+            sessions.pop(tok, None)
+            self._save_sessions()
         return False
 
     def login(self, username: str, password: str) -> dict:
@@ -272,9 +321,11 @@ class AuthManager:
         if not hmac.compare_digest(expected, user.password_hash):
             raise HTTPException(status_code=401, detail="Ungültiger Benutzername oder Passwort.")
 
+        sessions = self._load_sessions()
         token = secrets.token_urlsafe(32)
-        # Valid for 7 days
-        self._sessions[token] = (key, user.role, time.monotonic() + 7 * 86400)
+        # Valid for 30 days & persisted across SimHub backend restarts
+        sessions[token] = (key, user.role, time.time() + 30 * 86400)
+        self._save_sessions()
         if user.role == "driver":
             self._active_driver_key = key
             # Only auto-claim the rig if nobody is currently active at the wheel!
@@ -287,12 +338,15 @@ class AuthManager:
         return {"token": token, "username": user.username, "role": user.role}
 
     def logout(self, request: Request) -> None:
+        sessions = self._load_sessions()
         token = self._extract_token(request)
         if token:
-            removed = self._sessions.pop(token, None)
+            removed = sessions.pop(token, None)
+            if removed:
+                self._save_sessions()
             if removed and removed[0] == self._active_driver_key:
                 # Clear active driver key if no other active token exists for them
-                if not any(u == self._active_driver_key for (u, _, _) in self._sessions.values()):
+                if not any(u == self._active_driver_key for (u, _, _) in sessions.values()):
                     self._active_driver_key = ""
 
     def configure(self, req: AuthSetupRequest, request: Request) -> AuthMeResponse:
