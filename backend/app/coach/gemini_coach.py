@@ -41,6 +41,24 @@ def _build_compact_briefing(comp: LapComparisonResponse) -> dict:
             "issues": [f"{i.label}: {i.detail}" for i in c.issues],
         }
 
+    sector_block = None
+    if comp.sector_summary:
+        sector_block = {
+            "source": comp.sector_summary.sectors_source,
+            "theoretical_best_s": comp.sector_summary.theoretical_best_s,
+            "theoretical_gain_s": comp.sector_summary.theoretical_gain_s,
+            "splits": [
+                {
+                    "sector": f"S{s.sector}",
+                    "lap_s": s.lap_s,
+                    "ref_s": s.ref_s,
+                    "delta_s": s.delta_to_ref_s,
+                    "status": s.status,
+                }
+                for s in comp.sector_summary.sectors
+            ],
+        }
+
     return {
         "simulator": comp.session.game,
         "track": comp.session.track_name,
@@ -51,6 +69,12 @@ def _build_compact_briefing(comp: LapComparisonResponse) -> dict:
         "reference_lap_number": comp.reference_lap.lap_number,
         "reference_lap_time": _format_lap_time(comp.reference_lap.lap_time_s),
         "total_delta_s": comp.total_delta_s,
+        "incident": (
+            {"tag": comp.lap.incident_tag, "detail": comp.lap.incident_detail}
+            if comp.lap.incident_tag
+            else None
+        ),
+        "sectors": sector_block,
         "top_focus_corners": [serialize_corner(c) for c in comp.top_focus_corners],
         "other_corners_summary": [
             {"name": c.name, "time_loss_s": c.time_loss_s}

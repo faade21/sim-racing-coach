@@ -361,25 +361,35 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
           </div>
 
           {state.fuel_save_possible && (
-            <div className="p-2.5 rounded-lg bg-cyan-500/15 border border-cyan-400/60 text-xs text-cyan-100 flex items-center gap-2">
-              <AlertTriangle className="w-4 h-4 shrink-0 text-cyan-300" />
-              <span>
-                <strong>
-                  {(state.fuel_save_target_stops ?? 0) === 0
-                    ? 'Spritsparen spart Extra-Stopp'
-                    : `Früh sparen: ${state.fuel_save_target_stops} statt ${(state.fuel_save_target_stops ?? 0) + 1} Stopps`}
-                  :
-                </strong>{' '}
-                Ziel{' '}
-                <strong className="font-mono text-cyan-300">
-                  {(state.fuel_target_per_lap_l ?? 0).toFixed(1)} L/Runde
-                </strong>{' '}
-                (−{(state.fuel_save_per_lap_l ?? 0).toFixed(1)} L / −{(state.fuel_save_pct ?? 0).toFixed(0)}%) →{' '}
-                <strong className="text-emerald-300 font-mono">
-                  +{(state.fuel_save_net_gain_s ?? 0).toFixed(0)}s netto
-                </strong>{' '}
-                gegenüber {(state.config.pit_stop_loss_s ?? 25).toFixed(0)}s Boxenstopp!
-              </span>
+            <div className="p-2.5 rounded-lg bg-cyan-500/15 border border-cyan-400/60 text-xs text-cyan-100 space-y-1">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 text-cyan-300" />
+                <span>
+                  <strong>
+                    {(state.fuel_save_target_stops ?? 0) === 0
+                      ? 'Spritsparen spart Extra-Stopp'
+                      : `Früh sparen: ${state.fuel_save_target_stops} statt ${(state.fuel_save_target_stops ?? 0) + 1} Stopps`}
+                    :
+                  </strong>{' '}
+                  Ziel{' '}
+                  <strong className="font-mono text-cyan-300">
+                    {(state.fuel_target_per_lap_l ?? 0).toFixed(1)} L/Runde
+                  </strong>{' '}
+                  (−{(state.fuel_save_per_lap_l ?? 0).toFixed(1)} L / −{(state.fuel_save_pct ?? 0).toFixed(0)}%) →{' '}
+                  <strong className="text-emerald-300 font-mono">
+                    +{(state.fuel_save_net_gain_s ?? 0).toFixed(0)}s netto
+                  </strong>{' '}
+                  gegenüber {(state.config.pit_stop_loss_s ?? 25).toFixed(0)}s Boxenstopp!
+                </span>
+              </div>
+              <div className="pl-6 text-[10px] text-cyan-200/80 font-mono">
+                Pace-Modell:{' '}
+                {state.fuel_save_model_source === 'telemetry'
+                  ? `Aus Telemetrie gelernt (~${(state.fuel_save_sec_per_pct ?? 0.05).toFixed(3)} s/% • ${state.fuel_save_samples_count ?? 0} saubere Runden)`
+                  : state.fuel_save_model_source === 'blended'
+                    ? `Teil-kalibriert (~${(state.fuel_save_sec_per_pct ?? 0.05).toFixed(3)} s/% • ${state.fuel_save_samples_count ?? 0} Runden)`
+                    : `Faustformel (~${(state.fuel_save_sec_per_pct ?? 0.05).toFixed(2)} s/% • lernt ab 4 variierenden Runden)`}
+              </div>
             </div>
           )}
         </div>
@@ -577,6 +587,11 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                   ? `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/R vs Basis (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R Abbau)`
                   : 'Sammelt Stint-Basispace (ab Runde 3)'}
               </span>
+              {(state.filtered_outliers_count ?? 0) > 0 && (
+                <span className="block text-[10px] text-amber-300/90 mt-0.5">
+                  {state.filtered_outliers_count} Ausreißer / Dreher / Boxenrunde(n) sauber herausgefiltert
+                </span>
+              )}
             </div>
             <span
               className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${

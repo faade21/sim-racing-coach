@@ -76,15 +76,36 @@ export interface LapSummary {
   s1_s: number | null
   s2_s: number | null
   s3_s: number | null
+  sectors_source?: string
   is_valid: boolean
   is_outlap: boolean
   is_inlap: boolean
+  incident_tag?: string
+  incident_detail?: string
   max_speed_kmh: number
   avg_tyre_temp_c: number
   max_tyre_temp_c: number
   fuel_used: number
   delta_to_best_s: number | null
   created_at: string
+}
+
+export interface SectorSplit {
+  sector: number
+  lap_s: number | null
+  ref_s: number | null
+  best_s: number | null
+  delta_to_ref_s: number | null
+  delta_to_best_s: number | null
+  status: 'purple' | 'green' | 'yellow' | 'neutral'
+}
+
+export interface SectorSummary {
+  sectors: SectorSplit[]
+  theoretical_best_s: number | null
+  session_best_s: number | null
+  theoretical_gain_s: number | null
+  sectors_source: string
 }
 
 export interface CornerIssue {
@@ -158,6 +179,7 @@ export interface LapComparisonResponse {
   lap: LapSummary
   reference_lap: LapSummary
   total_delta_s: number
+  sector_summary?: SectorSummary | null
   corners: CornerAnalysis[]
   top_focus_corners: CornerAnalysis[]
   tyre_summary: TyreStintSummary
@@ -323,6 +345,9 @@ export interface RaceStrategyState {
   fuel_save_pct?: number
   fuel_save_target_stops?: number | null
   fuel_save_net_gain_s?: number
+  fuel_save_model_source?: 'heuristic' | 'blended' | 'telemetry'
+  fuel_save_sec_per_pct?: number
+  fuel_save_samples_count?: number
   fuel_status: 'ok' | 'fuel_save' | 'pit_soon' | 'box_now' | 'unknown'
   pit_recommendation: string
   car_ahead_name: string
@@ -343,6 +368,8 @@ export interface RaceStrategyState {
   tyre_deg_delta_s?: number
   tyre_deg_rate_s_per_lap?: number
   tyre_deg_status?: 'unknown' | 'fresh' | 'gradual' | 'cliff'
+  filtered_outliers_count?: number
+  last_lap_incident_tag?: string
   change_tyres_recommended: boolean
   tyre_recommendation: string
   pressure_adjustments: string[]

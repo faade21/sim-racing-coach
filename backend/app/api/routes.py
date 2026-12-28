@@ -186,11 +186,12 @@ def build_api_router(
             lap_df=lap_df,
             ref_df=ref_df,
             max_focus_corners=settings.get_ai_settings().pit_radio_max_focus_corners,
+            session_laps=laps,
         )
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.5.2", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.6.0", "gemini_configured": settings.has_valid_ai_key()}
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:

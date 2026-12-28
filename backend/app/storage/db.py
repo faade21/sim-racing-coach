@@ -82,12 +82,20 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_sessions_combo ON sessions(game, track_id, car_id);
                 """
             )
-            # Lightweight non-destructive schema migration for imported reference laps
+            # Lightweight non-destructive schema migration for imported reference laps & sector/incident analytics
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
             if "is_imported" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0")
             if "driver_label" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN driver_label TEXT NOT NULL DEFAULT ''")
+
+            lap_cols = {r["name"] for r in conn.execute("PRAGMA table_info(laps)").fetchall()}
+            if "sectors_source" not in lap_cols:
+                conn.execute("ALTER TABLE laps ADD COLUMN sectors_source TEXT NOT NULL DEFAULT ''")
+            if "incident_tag" not in lap_cols:
+                conn.execute("ALTER TABLE laps ADD COLUMN incident_tag TEXT NOT NULL DEFAULT ''")
+            if "incident_detail" not in lap_cols:
+                conn.execute("ALTER TABLE laps ADD COLUMN incident_detail TEXT NOT NULL DEFAULT ''")
 
     def create_session(
         self,
@@ -229,6 +237,171 @@ class Database:
                 updated_count += 1
         return updated_count
 
+    def update_lap_analysis_fields(
+        self,
+        lap_id: int,
+        *,
+        s1_s: Optional[float],
+        s2_s: Optional[float],
+        s3_s: Optional[float],
+        sectors_source: str,
+        is_outlap: bool,
+        is_inlap: bool,
+        incident_tag: str,
+        incident_detail: str,
+    ) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                """
+                UPDATE laps
+                SET s1_s = ?, s2_s = ?, s3_s = ?, sectors_source = ?,
+                    is_outlap = ?, is_inlap = ?,
+                    incident_tag = ?, incident_detail = ?
+                WHERE id = ?
+                """,
+                (
+                    s1_s,
+                    s2_s,
+                    s3_s,
+                    sectors_source,
+                    1 if is_outlap else 0,
+                    1 if is_inlap else 0,
+                    incident_tag,
+                    incident_detail,
+                    lap_id,
+                ),
+            )
+
+    def backfill_lap_sectors_and_incidents(self) -> int:
+        """
+        Retroactively computes exact 2m-trace sectors (crucial for GT7 where S2/S3 are NULL
+        and S1 holds the previous full lap time) and telemetry incident tags (pit_in, pit_out,
+        spin, off_track, sector_outlier) for existing sessions.
+        """
+        from app.analysis.gt7_catalog import is_gt7_game
+        from app.analysis.sector_incident_analyzer import detect_lap_incident, resolve_lap_sectors
+        from app.storage.parquet_store import load_lap_trace
+
+        updated_laps = 0
+        for s in self.list_sessions():
+            with self._connect() as conn:
+                rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM laps WHERE session_id = ? ORDER BY lap_number ASC, id ASC",
+                        (s.id,),
+                    ).fetchall()
+                ]
+            if not rows:
+                continue
+
+            needs_work = any(
+                not (r.get("sectors_source") or "")
+                or r.get("s2_s") is None
+                or r.get("s3_s") is None
+                for r in rows
+            )
+            if not needs_work:
+                continue
+
+            # Pass 1: Load traces & compute exact sectors for every lap
+            dfs: dict[int, Optional[object]] = {}
+            resolved: dict[int, tuple[Optional[float], Optional[float], Optional[float], str]] = {}
+            for r in rows:
+                df = None
+                try:
+                    if r.get("parquet_path"):
+                        df = load_lap_trace(r["parquet_path"])
+                except Exception:
+                    df = None
+                dfs[r["id"]] = df
+                resolved[r["id"]] = resolve_lap_sectors(
+                    df,
+                    float(r["lap_time_s"]),
+                    r.get("s1_s"),
+                    r.get("s2_s"),
+                    r.get("s3_s"),
+                    track_id=s.track_id,
+                    track_name=s.track_name,
+                    force_trace=is_gt7_game(s.game),
+                )
+
+            # Determine fastest valid lap trace & median pace + best sectors for incident/outlier detection
+            valid_rows = [r for r in rows if r["is_valid"] and not r["is_outlap"] and not r["is_inlap"]]
+            if not valid_rows:
+                valid_rows = rows
+            sorted_valid = sorted(valid_rows, key=lambda r: float(r["lap_time_s"]))
+            ref_row = sorted_valid[0] if sorted_valid else None
+            ref_df = dfs.get(ref_row["id"]) if ref_row else None
+            median_times = sorted(float(r["lap_time_s"]) for r in valid_rows)
+            session_median = median_times[len(median_times) // 2] if median_times else None
+
+            def _min_sec(idx: int) -> Optional[float]:
+                vals = [resolved[r["id"]][idx] for r in valid_rows if resolved[r["id"]][idx] is not None]
+                return min(vals) if vals else None
+
+            best_sectors = (_min_sec(0), _min_sec(1), _min_sec(2))
+
+            # Pass 2: Detect telemetry incidents (pit_in, pit_out, spin, off_track, sector_outlier)
+            for r in rows:
+                lid = r["id"]
+                s1, s2, s3, src = resolved[lid]
+                df = dfs[lid]
+                tag, detail, det_out, det_in = detect_lap_incident(
+                    df,
+                    lap_number=int(r["lap_number"]),
+                    lap_time_s=float(r["lap_time_s"]),
+                    is_outlap=bool(r["is_outlap"]),
+                    is_inlap=bool(r["is_inlap"]),
+                    ref_df=None if (ref_row and lid == ref_row["id"]) else ref_df,
+                    session_median_lap_s=session_median,
+                    sector_times=(s1, s2, s3),
+                    session_best_sectors=best_sectors,
+                    fuel_used=float(r.get("fuel_used") or 0.0),
+                )
+                self.update_lap_analysis_fields(
+                    lid,
+                    s1_s=s1,
+                    s2_s=s2,
+                    s3_s=s3,
+                    sectors_source=src,
+                    is_outlap=bool(r["is_outlap"]) or det_out,
+                    is_inlap=bool(r["is_inlap"]) or det_in,
+                    incident_tag=tag,
+                    incident_detail=detail,
+                )
+                updated_laps += 1
+
+        return updated_laps
+
+    def get_clean_fuel_pace_samples(
+        self,
+        game: str,
+        track_id: str,
+        car_id: str,
+        limit: int = 40,
+    ) -> list[tuple[float, float]]:
+        """Returns historical clean (fuel_used_l, lap_time_s) pairs for the same game/track/car."""
+        if not game or not track_id or not car_id:
+            return []
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT l.fuel_used, l.lap_time_s
+                FROM laps l
+                JOIN sessions s ON s.id = l.session_id
+                WHERE s.game = ? AND s.track_id = ? AND s.car_id = ?
+                  AND l.is_valid = 1 AND l.is_outlap = 0 AND l.is_inlap = 0
+                  AND COALESCE(l.incident_tag, '') = ''
+                  AND l.fuel_used > 0.2 AND l.fuel_used < 85.0
+                  AND l.lap_time_s > 20.0 AND l.lap_time_s < 600.0
+                ORDER BY l.id DESC
+                LIMIT ?
+                """,
+                (game, track_id, car_id, limit),
+            ).fetchall()
+        return [(float(r["fuel_used"]), float(r["lap_time_s"])) for r in rows]
+
     def insert_lap(
         self,
         *,
@@ -246,6 +419,9 @@ class Database:
         max_tyre_temp_c: float,
         fuel_used: float,
         parquet_path: str,
+        sectors_source: str = "",
+        incident_tag: str = "",
+        incident_detail: str = "",
     ) -> int:
         now = _utc_now()
         with self._connect() as conn:
@@ -253,10 +429,11 @@ class Database:
                 """
                 INSERT INTO laps (
                     session_id, lap_number, lap_time_s, s1_s, s2_s, s3_s,
-                    is_valid, is_outlap, is_inlap, max_speed_kmh,
+                    sectors_source, is_valid, is_outlap, is_inlap,
+                    incident_tag, incident_detail, max_speed_kmh,
                     avg_tyre_temp_c, max_tyre_temp_c, fuel_used,
                     parquet_path, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -265,9 +442,12 @@ class Database:
                     s1_s,
                     s2_s,
                     s3_s,
+                    sectors_source,
                     1 if is_valid else 0,
                     1 if is_outlap else 0,
                     1 if is_inlap else 0,
+                    incident_tag,
+                    incident_detail,
                     max_speed_kmh,
                     avg_tyre_temp_c,
                     max_tyre_temp_c,
@@ -400,9 +580,12 @@ class Database:
                 s1_s=row["s1_s"],
                 s2_s=row["s2_s"],
                 s3_s=row["s3_s"],
+                sectors_source=row["sectors_source"] if "sectors_source" in row.keys() else "",
                 is_valid=bool(row["is_valid"]),
                 is_outlap=bool(row["is_outlap"]),
                 is_inlap=bool(row["is_inlap"]),
+                incident_tag=row["incident_tag"] if "incident_tag" in row.keys() else "",
+                incident_detail=row["incident_detail"] if "incident_detail" in row.keys() else "",
                 max_speed_kmh=row["max_speed_kmh"],
                 avg_tyre_temp_c=row["avg_tyre_temp_c"],
                 max_tyre_temp_c=row["max_tyre_temp_c"],

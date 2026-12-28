@@ -1384,6 +1384,90 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                {/* Sector Splits (S1 / S2 / S3) + Theoretical Best Lap + Incident Detection Banner */}
+                {!panels.kpiCollapsed && (comparison.sector_summary || comparison.lap.incident_tag) && (
+                  <div className="mt-2 pt-2 border-t border-carbon-800 flex flex-wrap items-center justify-between gap-2">
+                    {comparison.sector_summary && (
+                      <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
+                        <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
+                          Sektoren
+                        </span>
+                        {comparison.sector_summary.sectors.map((sec) => {
+                          const badgeCls =
+                            sec.status === 'purple'
+                              ? 'bg-fuchsia-500/20 border-fuchsia-500/50 text-fuchsia-200'
+                              : sec.status === 'green'
+                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                                : sec.status === 'yellow'
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                  : 'bg-carbon-950 border-carbon-700 text-slate-300'
+                          return (
+                            <div
+                              key={sec.sector}
+                              title={
+                                sec.best_s !== null
+                                  ? `Sektor ${sec.sector} • Session-Best: ${sec.best_s.toFixed(3)}s${
+                                      sec.ref_s !== null ? ` • Ref: ${sec.ref_s.toFixed(3)}s` : ''
+                                    }`
+                                  : `Sektor ${sec.sector}`
+                              }
+                              className={`px-2 py-0.5 rounded border text-xs flex items-center gap-1.5 ${badgeCls}`}
+                            >
+                              <span className="text-[10px] font-bold opacity-80">S{sec.sector}</span>
+                              <span className="font-bold">
+                                {sec.lap_s !== null ? `${sec.lap_s.toFixed(3)}s` : '—'}
+                              </span>
+                              {!isSelfCheck && sec.delta_to_ref_s !== null && (
+                                <span
+                                  className={`text-[10px] ${
+                                    sec.delta_to_ref_s < -0.02
+                                      ? 'text-emerald-300'
+                                      : sec.delta_to_ref_s > 0.02
+                                        ? 'text-rose-300'
+                                        : 'text-slate-400'
+                                  }`}
+                                >
+                                  ({sec.delta_to_ref_s > 0 ? '+' : ''}
+                                  {sec.delta_to_ref_s.toFixed(2)}s)
+                                </span>
+                              )}
+                            </div>
+                          )
+                        })}
+
+                        {comparison.sector_summary.theoretical_best_s !== null && (
+                          <div className="px-2 py-0.5 rounded border border-fuchsia-500/30 bg-fuchsia-500/10 text-xs text-fuchsia-200 flex items-center gap-1.5">
+                            <span className="text-[10px] font-sans uppercase text-fuchsia-300/90">
+                              Theor. Best
+                            </span>
+                            <span className="font-bold">
+                              {formatLapTime(comparison.sector_summary.theoretical_best_s)}
+                            </span>
+                            {comparison.sector_summary.theoretical_gain_s !== null &&
+                              comparison.sector_summary.theoretical_gain_s >= 0.01 && (
+                                <span className="text-[10px] text-emerald-300">
+                                  (−{comparison.sector_summary.theoretical_gain_s.toFixed(2)}s Potenzial)
+                                </span>
+                              )}
+                          </div>
+                        )}
+
+                        <span className="text-[10px] font-sans text-slate-500">
+                          {comparison.sector_summary.sectors_source === 'trace'
+                            ? '2m-Trace Sektoren'
+                            : 'Sim-Sektoren'}
+                        </span>
+                      </div>
+                    )}
+
+                    {comparison.lap.incident_tag && (
+                      <div className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40">
+                        {comparison.lap.incident_detail || `Vorfall erkannt: ${comparison.lap.incident_tag}`}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               {/* Combined Track Map + Corner Analysis Panel (fold together, toggle Map separately) */}

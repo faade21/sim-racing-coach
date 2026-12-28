@@ -162,15 +162,36 @@ class LapSummary(BaseModel):
     s1_s: Optional[float] = None
     s2_s: Optional[float] = None
     s3_s: Optional[float] = None
+    sectors_source: str = ""  # "sim" | "trace" | ""
     is_valid: bool = True
     is_outlap: bool = False
     is_inlap: bool = False
+    incident_tag: str = ""  # "" | "pit_in" | "pit_out" | "spin" | "off_track" | "sector_outlier"
+    incident_detail: str = ""
     max_speed_kmh: float = 0.0
     avg_tyre_temp_c: float = 0.0
     max_tyre_temp_c: float = 0.0
     fuel_used: float = 0.0
     delta_to_best_s: Optional[float] = None
     created_at: str
+
+
+class SectorSplit(BaseModel):
+    sector: int
+    lap_s: Optional[float] = None
+    ref_s: Optional[float] = None
+    best_s: Optional[float] = None
+    delta_to_ref_s: Optional[float] = None
+    delta_to_best_s: Optional[float] = None
+    status: str = "neutral"  # "purple" | "green" | "yellow" | "neutral"
+
+
+class SectorSummary(BaseModel):
+    sectors: list[SectorSplit] = Field(default_factory=list)
+    theoretical_best_s: Optional[float] = None
+    session_best_s: Optional[float] = None
+    theoretical_gain_s: Optional[float] = None
+    sectors_source: str = ""
 
 
 class CornerIssue(BaseModel):
@@ -244,6 +265,7 @@ class LapComparisonResponse(BaseModel):
     lap: LapSummary
     reference_lap: LapSummary
     total_delta_s: float
+    sector_summary: Optional[SectorSummary] = None
     corners: list[CornerAnalysis]
     top_focus_corners: list[CornerAnalysis]
     tyre_summary: TyreStintSummary

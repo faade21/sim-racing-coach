@@ -14,9 +14,10 @@ from app.analysis.gt7_catalog import (
     is_placeholder_track,
     resolve_gt7_car,
 )
+from app.analysis.sector_incident_analyzer import detect_lap_incident, resolve_lap_sectors
 from app.models import TelemetryFrame
 from app.storage.db import Database
-from app.storage.parquet_store import save_lap_trace
+from app.storage.parquet_store import load_lap_trace, save_lap_trace
 
 logger = logging.getLogger(__name__)
 
@@ -326,6 +327,65 @@ class LapSlicer:
 
         is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
         is_outlap = self._buf.started_in_pit
+
+        # Compute exact sectors (official SimHub S1/S2/S3 if valid, otherwise 2m-trace virtual sectors for GT7)
+        track_id = self._session_key[1] if self._session_key else ""
+        s1_s, s2_s, s3_s, sectors_source = resolve_lap_sectors(
+            df,
+            lap_time_s,
+            next_frame.s1_last_s,
+            next_frame.s2_last_s,
+            next_frame.s3_last_s,
+            track_id=track_id,
+            track_name=self.current_track_name,
+            force_trace=self._is_gt7_session,
+        )
+
+        # Compare against session's existing clean laps for spin / off-track / pit / single-sector outlier detection
+        existing_laps = self.db.list_laps(self._session_id)
+        clean_prev = [l for l in existing_laps if l.is_valid and not l.is_outlap and not l.is_inlap]
+        ref_df = None
+        session_median: Optional[float] = None
+        best_sectors: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None
+        if clean_prev:
+            sorted_prev = sorted(clean_prev, key=lambda l: l.lap_time_s)
+            session_median = sorted_prev[len(sorted_prev) // 2].lap_time_s
+            b1_vals = [l.s1_s for l in clean_prev if l.s1_s is not None]
+            b2_vals = [l.s2_s for l in clean_prev if l.s2_s is not None]
+            b3_vals = [l.s3_s for l in clean_prev if l.s3_s is not None]
+            best_sectors = (
+                min(b1_vals) if b1_vals else None,
+                min(b2_vals) if b2_vals else None,
+                min(b3_vals) if b3_vals else None,
+            )
+            best_row = self.db.get_lap_row(sorted_prev[0].id)
+            if best_row and best_row.get("parquet_path"):
+                try:
+                    ref_df = load_lap_trace(best_row["parquet_path"])
+                except Exception:
+                    ref_df = None
+
+        end_fuel = 0.0
+        for f_tail in reversed(frames):
+            if f_tail.fuel > 0.05:
+                end_fuel = f_tail.fuel
+                break
+        fuel_used = max(0.0, self._buf.start_fuel - end_fuel) if (self._buf.start_fuel > 0.05 and end_fuel > 0.05) else 0.0
+
+        incident_tag, incident_detail, det_outlap, det_inlap = detect_lap_incident(
+            df,
+            lap_number=self._buf.lap_number,
+            lap_time_s=lap_time_s,
+            is_outlap=is_outlap,
+            is_inlap=is_inlap,
+            ref_df=ref_df,
+            session_median_lap_s=session_median,
+            sector_times=(s1_s, s2_s, s3_s),
+            session_best_sectors=best_sectors,
+            fuel_used=fuel_used,
+        )
+        is_outlap = is_outlap or det_outlap
+        is_inlap = is_inlap or det_inlap
         is_valid = (not self._buf.invalidated) and (not is_outlap) and (not is_inlap)
 
         tyre_cols = ["tyre_temp_fl", "tyre_temp_fr", "tyre_temp_rl", "tyre_temp_rr"]
@@ -334,24 +394,21 @@ class LapSlicer:
         avg_tyre = float(np.mean(valid_tyres)) if valid_tyres.size else 0.0
         max_tyre = float(np.max(valid_tyres)) if valid_tyres.size else 0.0
 
-        end_fuel = 0.0
-        for f_tail in reversed(frames):
-            if f_tail.fuel > 0.05:
-                end_fuel = f_tail.fuel
-                break
-        fuel_used = max(0.0, self._buf.start_fuel - end_fuel) if (self._buf.start_fuel > 0.05 and end_fuel > 0.05) else 0.0
         parquet_path = save_lap_trace(self._session_id, self._buf.lap_number, df)
 
         lap_id = self.db.insert_lap(
             session_id=self._session_id,
             lap_number=self._buf.lap_number,
             lap_time_s=round(lap_time_s, 4),
-            s1_s=next_frame.s1_last_s,
-            s2_s=next_frame.s2_last_s,
-            s3_s=next_frame.s3_last_s,
+            s1_s=s1_s,
+            s2_s=s2_s,
+            s3_s=s3_s,
+            sectors_source=sectors_source,
             is_valid=is_valid,
             is_outlap=is_outlap,
             is_inlap=is_inlap,
+            incident_tag=incident_tag,
+            incident_detail=incident_detail,
             max_speed_kmh=round(float(df["speed_kmh"].max()), 2),
             avg_tyre_temp_c=round(avg_tyre, 1),
             max_tyre_temp_c=round(max_tyre, 1),
@@ -360,16 +417,19 @@ class LapSlicer:
         )
 
         logger.info(
-            "Saved lap #%s (id=%s) time=%.3fs valid=%s outlap=%s inlap=%s",
+            "Saved lap #%s (id=%s) time=%.3fs s1=%s s2=%s s3=%s (%s) valid=%s incident=%s",
             self._buf.lap_number,
             lap_id,
             lap_time_s,
+            s1_s,
+            s2_s,
+            s3_s,
+            sectors_source or "-",
             is_valid,
-            is_outlap,
-            is_inlap,
+            incident_tag or "clean",
         )
 
-        if self.on_lap_completed and is_valid:
+        if self.on_lap_completed:
             await self.on_lap_completed(self._session_id, lap_id, next_frame.radio_muted)
 
         return lap_id

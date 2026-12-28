@@ -132,9 +132,31 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         if lap_row and receiver:
             receiver.notify_lap_saved(session_id, lap_id, int(lap_row["lap_number"]))
         if lap_row:
+            session_obj = db.get_session(session_id)
+            if session_obj and not race_engine._historical_fuel_pace_samples:
+                hist_samples = db.get_clean_fuel_pace_samples(
+                    session_obj.game,
+                    session_obj.track_id,
+                    session_obj.car_id,
+                )
+                if hist_samples:
+                    race_engine.seed_historical_fuel_samples(hist_samples)
+
+            incident_tag = str(lap_row.get("incident_tag") or "")
+            is_clean_lap = bool(
+                lap_row.get("is_valid")
+                and not lap_row.get("is_outlap")
+                and not lap_row.get("is_inlap")
+                and not incident_tag
+            )
             race_alert = race_engine.on_lap_finished(
                 lap_time_s=float(lap_row["lap_time_s"]),
                 fuel_used_l=float(lap_row["fuel_used"]),
+                s1_s=lap_row.get("s1_s"),
+                s2_s=lap_row.get("s2_s"),
+                s3_s=lap_row.get("s3_s"),
+                incident_tag=incident_tag,
+                is_clean=is_clean_lap,
             )
             if race_engine.is_race_mode_active():
                 # Check hands-free post-lap tactical update (Lap 2, Pit Window, or every 5 laps)
@@ -150,6 +172,9 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 elif race_alert is not None:
                     await _broadcast_race_alert(race_alert, radio_muted_by_wheel)
                 return
+
+        if not lap_row or not lap_row.get("is_valid"):
+            return
 
         if receiver and (not receiver.radio_enabled or radio_muted_by_wheel):
             logger.info("Lap %s completed; pit radio muted/disabled.", lap_id)
@@ -188,6 +213,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 lap_df=load_lap_trace(lap_row["parquet_path"]),
                 ref_df=load_lap_trace(ref_row["parquet_path"]),
                 max_focus_corners=st.pit_radio_max_focus_corners,
+                session_laps=laps,
             )
             debrief = coach.generate_lap_debrief(comp)
             wav_path = radio.synthesize_radio_wav(
@@ -245,6 +271,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 logger.info("Enriched %s existing GT7 session(s) with car names & track signatures", gt7_fixed)
         except Exception as exc:
             logger.warning("GT7 session backfill skipped: %s", exc)
+        try:
+            laps_enriched = db.backfill_lap_sectors_and_incidents()
+            if laps_enriched:
+                logger.info("Computed virtual sectors & incident flags for %s existing lap(s)", laps_enriched)
+        except Exception as exc:
+            logger.warning("Sector/incident backfill skipped: %s", exc)
         bg_refresh_task: asyncio.Task | None = None
         if start_udp:
             await receiver.start()
@@ -276,7 +308,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.5.2",
+        version="0.6.0",
         lifespan=lifespan,
     )
     app.add_middleware(

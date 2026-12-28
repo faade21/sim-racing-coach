@@ -300,6 +300,10 @@ class TacticalAdvisorService:
             "fuel_save_pct": state.fuel_save_pct,
             "fuel_save_target_stops": state.fuel_save_target_stops,
             "fuel_save_net_gain_s": state.fuel_save_net_gain_s,
+            "fuel_save_model_source": state.fuel_save_model_source,
+            "fuel_save_sec_per_pct": state.fuel_save_sec_per_pct,
+            "fuel_save_samples_count": state.fuel_save_samples_count,
+            "filtered_outliers_count": state.filtered_outliers_count,
             "pit_stop_loss_s": state.config.pit_stop_loss_s,
             "car_ahead": {
                 "name": state.car_ahead_name,

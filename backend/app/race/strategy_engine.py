@@ -103,6 +103,9 @@ class RaceStrategyState(BaseModel):
     fuel_save_pct: float = 0.0
     fuel_save_target_stops: Optional[int] = None
     fuel_save_net_gain_s: float = 0.0
+    fuel_save_model_source: Literal["heuristic", "blended", "telemetry"] = "heuristic"
+    fuel_save_sec_per_pct: float = 0.05
+    fuel_save_samples_count: int = 0
     fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
     pit_recommendation: str = "Warte auf Telemetriedaten..."
 
@@ -127,6 +130,8 @@ class RaceStrategyState(BaseModel):
     tyre_deg_delta_s: float = 0.0
     tyre_deg_rate_s_per_lap: float = 0.0
     tyre_deg_status: Literal["unknown", "fresh", "gradual", "cliff"] = "unknown"
+    filtered_outliers_count: int = 0
+    last_lap_incident_tag: str = ""
     change_tyres_recommended: bool = False
     tyre_recommendation: str = "Reifendaten werden gesammelt..."
     pressure_adjustments: list[str] = Field(default_factory=list)
@@ -202,6 +207,11 @@ class RaceStrategyEngine:
         self._last_pit_count_mono: float = 0.0
         self._entered_pit_after_racing: bool = False
         self._stint_lap_times: list[float] = []
+        self._stint_sector_bests: list[Optional[float]] = [None, None, None]
+        self._filtered_outliers_count: int = 0
+        self._last_lap_incident_tag: str = ""
+        self._clean_fuel_pace_samples: list[tuple[float, float]] = []
+        self._historical_fuel_pace_samples: list[tuple[float, float]] = []
         self._cliff_tactic_triggered: bool = False
 
         # Manual timer baseline when user sets manual time override
@@ -414,6 +424,79 @@ class RaceStrategyEngine:
         self._pit_window_plan_done = False
         self._cliff_tactic_triggered = False
         self._stint_lap_times.clear()
+        self._stint_sector_bests = [None, None, None]
+        self._filtered_outliers_count = 0
+
+    def seed_historical_fuel_samples(self, samples: list[tuple[float, float]]) -> None:
+        """Seeds historical clean (fuel_used_l, lap_time_s) samples for the active game/track/car combo."""
+        self._historical_fuel_pace_samples = [
+            (f, t) for (f, t) in samples if 0.2 < f < 85.0 and 20.0 < t < 600.0
+        ][:40]
+
+    def _estimate_fuel_save_cost_per_lap(
+        self,
+        save_pct: float,
+    ) -> tuple[float, Literal["heuristic", "blended", "telemetry"], float, int]:
+        """
+        Estimates pace loss (s/lap) for saving `save_pct`% of fuel.
+        Starts with a progressive motorsport empirical prior (~0.05 s/% up to 8%, ~0.09 s/% above 8%),
+        and smoothly blends in a robust Theil-Sen median slope learned from clean telemetry
+        (fuel_used_l, lap_time_s) pairs once >= 4 clean laps with >= 4% fuel spread exist.
+        Returns (cost_per_lap_s, model_source, effective_sec_per_pct, samples_count).
+        """
+        prior_cost = min(save_pct, 8.0) * 0.05 + max(0.0, save_pct - 8.0) * 0.09
+        prior_rate = (prior_cost / save_pct) if save_pct > 0.05 else 0.05
+
+        samples = list(self._historical_fuel_pace_samples) + list(self._clean_fuel_pace_samples)
+        n = len(samples)
+        if n < 4:
+            return (prior_cost, "heuristic", round(prior_rate, 3), n)
+
+        fuels = [s[0] for s in samples]
+        mean_f = sum(fuels) / n
+        if mean_f <= 0.1:
+            return (prior_cost, "heuristic", round(prior_rate, 3), n)
+
+        spread_pct = ((max(fuels) - min(fuels)) / mean_f) * 100.0
+        if spread_pct < 4.0:
+            return (prior_cost, "heuristic", round(prior_rate, 3), n)
+
+        # Robust pairwise Theil-Sen slopes: dt_s / (-dfuel_pct) for pairs with >= 2.5% fuel difference
+        slopes: list[float] = []
+        for i in range(n):
+            f_i, t_i = samples[i]
+            for j in range(i + 1, n):
+                f_j, t_j = samples[j]
+                df_pct = ((f_i - f_j) / mean_f) * 100.0
+                if abs(df_pct) < 2.5:
+                    continue
+                # If f_i < f_j (saved fuel), df_pct < 0 -> pace cost = (t_i - t_j) / (-df_pct)
+                slope = (t_i - t_j) / (-df_pct)
+                # Clamp extreme driver-learning / traffic outliers to physical motorsport bounds
+                slopes.append(max(0.015, min(0.16, slope)))
+
+        if len(slopes) < 3:
+            return (prior_cost, "heuristic", round(prior_rate, 3), n)
+
+        slopes.sort()
+        learned_rate = slopes[len(slopes) // 2]
+
+        # Confidence weight grows with number of fuel-differentiated pairs & spread
+        w = min(1.0, (len(slopes) / 10.0) * min(1.0, spread_pct / 8.0))
+        blended_rate = (1.0 - w) * prior_rate + w * learned_rate
+        # Above 8% saving, preserve mild nonlinearity (+30% marginal penalty)
+        eff_cost = min(save_pct, 8.0) * blended_rate + max(0.0, save_pct - 8.0) * (blended_rate * 1.35)
+        eff_rate = (eff_cost / save_pct) if save_pct > 0.05 else blended_rate
+
+        source: Literal["heuristic", "blended", "telemetry"]
+        if w >= 0.70:
+            source = "telemetry"
+        elif w >= 0.25:
+            source = "blended"
+        else:
+            source = "heuristic"
+
+        return (eff_cost, source, round(eff_rate, 3), n)
 
     def _register_completed_pit_stop(self) -> None:
         """Counts a completed pit stop once (30s dedup so pit-exit + refuel detection never double-count)."""
@@ -477,6 +560,11 @@ class RaceStrategyEngine:
                 self._fuel_burns_l.clear()
                 self._lap_times_s.clear()
                 self._stint_lap_times.clear()
+                self._stint_sector_bests = [None, None, None]
+                self._filtered_outliers_count = 0
+                self._last_lap_incident_tag = ""
+                self._clean_fuel_pace_samples.clear()
+                self._historical_fuel_pace_samples.clear()
                 self._pit_stops_completed = 0
                 self._entered_pit_after_racing = False
                 self._cliff_tactic_triggered = False
@@ -607,15 +695,62 @@ class RaceStrategyEngine:
 
         return None
 
-    def on_lap_finished(self, lap_time_s: float, fuel_used_l: float) -> Optional[RaceAlert]:
-        if 20.0 < lap_time_s < 600.0:
-            self._lap_times_s.append(lap_time_s)
-            self._stint_lap_times.append(lap_time_s)
-            if len(self._stint_lap_times) > 40:
-                self._stint_lap_times = self._stint_lap_times[-40:]
-        # Support normal sims (1-5 L/lap) AND GT7 high fuel-consumption multipliers (up to 10x / ~80 L/lap!)
-        if 0.2 < fuel_used_l < 85.0:
-            self._fuel_burns_l.append(fuel_used_l)
+    def on_lap_finished(
+        self,
+        lap_time_s: float,
+        fuel_used_l: float,
+        *,
+        s1_s: Optional[float] = None,
+        s2_s: Optional[float] = None,
+        s3_s: Optional[float] = None,
+        incident_tag: str = "",
+        is_clean: bool = True,
+    ) -> Optional[RaceAlert]:
+        detected_tag = incident_tag
+
+        # Live single-sector outlier check against stint sector bests (spin/traffic in 1 sector != tyre wear!)
+        secs = [s1_s, s2_s, s3_s]
+        if (
+            not detected_tag
+            and all(v is not None and v >= 3.0 for v in secs)
+            and all(b is not None for b in self._stint_sector_bests)
+        ):
+            deltas = [float(secs[i]) - float(self._stint_sector_bests[i]) for i in range(3)]  # type: ignore[arg-type]
+            worst_i = max(range(3), key=lambda idx: deltas[idx])
+            worst_d = deltas[worst_i]
+            others = [deltas[i] for i in range(3) if i != worst_i]
+            other_avg = sum(others) / 2.0
+            if worst_d >= 2.0 and (worst_d - other_avg) >= 1.7 and other_avg <= 1.2:
+                detected_tag = "sector_outlier"
+
+        self._last_lap_incident_tag = detected_tag
+        lap_is_clean = bool(is_clean and not detected_tag)
+
+        if lap_is_clean:
+            if 20.0 < lap_time_s < 600.0:
+                self._lap_times_s.append(lap_time_s)
+                self._stint_lap_times.append(lap_time_s)
+                if len(self._stint_lap_times) > 40:
+                    self._stint_lap_times = self._stint_lap_times[-40:]
+            # Update stint best sectors from clean laps only
+            for i in range(3):
+                sv = secs[i]
+                if sv is not None and sv >= 3.0:
+                    cur_b = self._stint_sector_bests[i]
+                    if cur_b is None or sv < cur_b:
+                        self._stint_sector_bests[i] = sv
+            # Support normal sims (1-5 L/lap) AND GT7 high fuel-consumption multipliers (up to 10x / ~80 L/lap!)
+            if 0.2 < fuel_used_l < 85.0:
+                self._fuel_burns_l.append(fuel_used_l)
+                if 20.0 < lap_time_s < 600.0:
+                    self._clean_fuel_pace_samples.append((fuel_used_l, lap_time_s))
+                    if len(self._clean_fuel_pace_samples) > 30:
+                        self._clean_fuel_pace_samples = self._clean_fuel_pace_samples[-30:]
+        else:
+            self._filtered_outliers_count += 1
+            # For an isolated sector_outlier (not pit/spin), still allow sane fuel burn if no other data yet
+            if detected_tag == "sector_outlier" and not self._fuel_burns_l and 0.2 < fuel_used_l < 85.0:
+                self._fuel_burns_l.append(fuel_used_l)
 
         # Update lap-over-lap closing rates for car ahead & behind
         f = self._last_frame
@@ -927,6 +1062,7 @@ class RaceStrategyEngine:
         fuel_save_pct = 0.0
         fuel_save_target_stops: Optional[int] = None
         fuel_save_net_gain_s = 0.0
+        _, fuel_save_model_source, fuel_save_sec_per_pct, fuel_save_samples_count = self._estimate_fuel_save_cost_per_lap(5.0)
         fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
         pit_rec = "Spritdaten werden erfasst..."
 
@@ -968,8 +1104,9 @@ class RaceStrategyEngine:
                         target_burn = max_fuel_for_target_stops / tight_laps
                         save_per_lap = max(0.0, fuel_per_lap - target_burn)
                         save_pct = (save_per_lap / fuel_per_lap) * 100.0
-                        # Progressive motorsport pace cost: ~0.05s per % up to 8%, ~0.09s per % above 8%
-                        cost_per_lap_s = min(save_pct, 8.0) * 0.05 + max(0.0, save_pct - 8.0) * 0.09
+                        cost_per_lap_s, fuel_save_model_source, fuel_save_sec_per_pct, fuel_save_samples_count = (
+                            self._estimate_fuel_save_cost_per_lap(save_pct)
+                        )
                         total_save_cost_s = cost_per_lap_s * laps_rem_race
                         net_gain_s = pit_loss_s - total_save_cost_s
 
@@ -1159,6 +1296,9 @@ class RaceStrategyEngine:
             fuel_save_pct=fuel_save_pct,
             fuel_save_target_stops=fuel_save_target_stops,
             fuel_save_net_gain_s=fuel_save_net_gain_s,
+            fuel_save_model_source=fuel_save_model_source,
+            fuel_save_sec_per_pct=fuel_save_sec_per_pct,
+            fuel_save_samples_count=fuel_save_samples_count,
             fuel_status=fuel_status,
             pit_recommendation=pit_rec,
             car_ahead_name=f.car_ahead_name,
@@ -1179,6 +1319,8 @@ class RaceStrategyEngine:
             tyre_deg_delta_s=tyre_deg_delta_s,
             tyre_deg_rate_s_per_lap=tyre_deg_rate,
             tyre_deg_status=tyre_deg_status,
+            filtered_outliers_count=self._filtered_outliers_count,
+            last_lap_incident_tag=self._last_lap_incident_tag,
             change_tyres_recommended=need_tyre_change,
             tyre_recommendation=tyre_rec,
             pressure_adjustments=press_adj,

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from app.analysis.corner_detector import CornerSegment, detect_corners
+from app.analysis.sector_incident_analyzer import build_sector_summary
 from app.models import (
     CornerAnalysis,
     CornerIssue,
@@ -236,6 +237,7 @@ def analyze_lap_comparison(
     lap_df: pd.DataFrame,
     ref_df: pd.DataFrame,
     max_focus_corners: int = 2,
+    session_laps: Optional[list[LapSummary]] = None,
 ) -> LapComparisonResponse:
     lap_df = _align_to_reference_grid(lap_df, ref_df)
 
@@ -427,11 +429,18 @@ def analyze_lap_comparison(
         has_steering=has_steering,
     )
 
+    sector_summary = build_sector_summary(
+        session_laps if session_laps is not None else [lap, reference_lap],
+        lap,
+        reference_lap,
+    )
+
     return LapComparisonResponse(
         session=session,
         lap=lap,
         reference_lap=reference_lap,
         total_delta_s=round(float(lap.lap_time_s - reference_lap.lap_time_s), 3),
+        sector_summary=sector_summary,
         corners=corner_results,
         top_focus_corners=top_focus,
         tyre_summary=tyre_summary,

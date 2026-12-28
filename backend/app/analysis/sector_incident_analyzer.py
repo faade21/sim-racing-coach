@@ -1,0 +1,367 @@
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+from app.models import LapSummary, SectorSplit, SectorSummary
+
+# Real FIA / circuit sector split fractions (end of S1, end of S2) for popular tracks.
+# Any unlisted track falls back cleanly to exact 1/3 and 2/3 distance splits.
+TRACK_SECTOR_SPLITS: list[tuple[tuple[str, ...], tuple[float, float]]] = [
+    (("spa", "francorchamps"), (0.315, 0.725)),
+    (("monza",), (0.345, 0.680)),
+    (("imola", "enzo e dino"), (0.320, 0.650)),
+    (("silverstone",), (0.305, 0.675)),
+    (("red_bull", "redbull", "spielberg"), (0.300, 0.685)),
+    (("nurburgring", "nuerburgring"), (0.335, 0.675)),
+    (("suzuka",), (0.320, 0.695)),
+    (("le_mans", "lemans", "sarthe"), (0.315, 0.670)),
+    (("interlagos", "sao paulo"), (0.295, 0.705)),
+    (("brands_hatch", "brands hatch"), (0.310, 0.665)),
+    (("mount_panorama", "bathurst"), (0.340, 0.685)),
+    (("laguna", "seca"), (0.330, 0.665)),
+    (("watkins", "glen"), (0.335, 0.670)),
+    (("fuji",), (0.315, 0.670)),
+    (("barcelona", "catalunya"), (0.325, 0.675)),
+    (("kyalami",), (0.330, 0.665)),
+    (("zandvoort",), (0.330, 0.670)),
+    (("daytona",), (0.335, 0.675)),
+]
+
+
+def lookup_sector_splits(track_id: str, track_name: str) -> tuple[float, float]:
+    haystack = f"{track_id} {track_name}".lower()
+    for aliases, splits in TRACK_SECTOR_SPLITS:
+        if any(alias in haystack for alias in aliases):
+            return splits
+    return (1.0 / 3.0, 2.0 / 3.0)
+
+
+def resolve_lap_sectors(
+    df: Optional[pd.DataFrame],
+    lap_time_s: float,
+    raw_s1: Optional[float],
+    raw_s2: Optional[float],
+    raw_s3: Optional[float],
+    track_id: str = "",
+    track_name: str = "",
+    force_trace: bool = False,
+) -> tuple[Optional[float], Optional[float], Optional[float], str]:
+    """
+    Returns (s1_s, s2_s, s3_s, source) where source is 'sim' or 'trace' (or '').
+    Uses official SimHub S1/S2/S3 when all three are present and plausibly sum to lap_time_s
+    (unless force_trace=True, e.g. for GT7 which never transmits native S1/S2/S3 splits);
+    otherwise computes exact virtual sectors from the 2m Parquet trace.
+    """
+    if (
+        not force_trace
+        and raw_s1 is not None
+        and raw_s2 is not None
+        and raw_s3 is not None
+        and raw_s1 >= 5.0
+        and raw_s2 >= 5.0
+        and raw_s3 >= 5.0
+    ):
+        total = raw_s1 + raw_s2 + raw_s3
+        tol = max(1.5, lap_time_s * 0.025)
+        if abs(total - lap_time_s) <= tol:
+            return (round(float(raw_s1), 3), round(float(raw_s2), 3), round(float(raw_s3), 3), "sim")
+
+    if df is None or len(df) < 30 or "dist_m" not in df.columns or "lap_time_s" not in df.columns:
+        return (None, None, None, "")
+
+    dist = df["dist_m"].to_numpy(dtype=np.float64)
+    lap_t = df["lap_time_s"].to_numpy(dtype=np.float64)
+    total_dist = float(dist[-1])
+    t_end = float(lap_t[-1])
+    if total_dist < 300.0 or t_end < 10.0:
+        return (None, None, None, "")
+
+    # Scale trace time so s1 + s2 + s3 == lap_time_s cleanly
+    scale = (lap_time_s / t_end) if (lap_time_s > 10.0 and t_end > 10.0) else 1.0
+    t_norm = lap_t * scale
+
+    f1, f2 = lookup_sector_splits(track_id, track_name)
+    t1 = float(np.interp(total_dist * f1, dist, t_norm))
+    t2 = float(np.interp(total_dist * f2, dist, t_norm))
+    t3 = lap_time_s if lap_time_s > 10.0 else float(t_norm[-1])
+
+    s1 = max(0.0, t1)
+    s2 = max(0.0, t2 - t1)
+    s3 = max(0.0, t3 - t2)
+    if s1 < 3.0 or s2 < 3.0 or s3 < 3.0:
+        return (None, None, None, "")
+
+    return (round(s1, 3), round(s2, 3), round(s3, 3), "trace")
+
+
+def _horizontal_coords(df: pd.DataFrame) -> Optional[tuple[np.ndarray, np.ndarray]]:
+    if not {"pos_x", "pos_y", "pos_z"}.issubset(df.columns):
+        return None
+    px = df["pos_x"].to_numpy(dtype=np.float64)
+    py = df["pos_y"].to_numpy(dtype=np.float64)
+    pz = df["pos_z"].to_numpy(dtype=np.float64)
+    spans = [float(np.ptp(px)), float(np.ptp(py)), float(np.ptp(pz))]
+    if max(spans) < 50.0:
+        return None
+    smallest = int(np.argmin(spans))
+    arrs = [px, py, pz]
+    horiz = [arrs[i] for i in range(3) if i != smallest]
+    return horiz[0], horiz[1]
+
+
+def _nearest_curve_deviation(
+    lap_x: np.ndarray,
+    lap_y: np.ndarray,
+    ref_x: np.ndarray,
+    ref_y: np.ndarray,
+) -> np.ndarray:
+    """
+    Computes true lateral distance from each lap (x, y) point to the nearest point on the
+    reference track polyline (robust against GT7 longitudinal dist_m drift of 50-100m!).
+    Uses a downsampled reference polyline (~400 pts) for <2ms vectorized speed.
+    """
+    stride = max(1, len(ref_x) // 450)
+    rx = ref_x[::stride]
+    ry = ref_y[::stride]
+    # Chunked broadcast to keep peak memory tiny
+    out = np.empty(len(lap_x), dtype=np.float64)
+    chunk = 256
+    for i in range(0, len(lap_x), chunk):
+        lx = lap_x[i : i + chunk, None]
+        ly = lap_y[i : i + chunk, None]
+        d2 = (lx - rx[None, :]) ** 2 + (ly - ry[None, :]) ** 2
+        out[i : i + chunk] = np.sqrt(np.min(d2, axis=1))
+    return out
+
+
+def detect_lap_incident(
+    df: Optional[pd.DataFrame],
+    *,
+    lap_number: int,
+    lap_time_s: float,
+    is_outlap: bool,
+    is_inlap: bool,
+    ref_df: Optional[pd.DataFrame] = None,
+    session_median_lap_s: Optional[float] = None,
+    sector_times: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None,
+    session_best_sectors: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None,
+    fuel_used: Optional[float] = None,
+) -> tuple[str, str, bool, bool]:
+    """
+    Detects pit laps, spins/stops, off-track excursions, and single-sector outliers
+    directly from the 2-meter telemetry trace + sector splits.
+    Returns (incident_tag, incident_detail, detected_outlap, detected_inlap).
+    """
+    if is_inlap:
+        return ("pit_in", "Boxeneinfahrt (Inlap)", False, True)
+    if is_outlap:
+        return ("pit_out", "Boxenausfahrt (Outlap)", True, False)
+
+    # Heuristic pit-in / pit-out detection (vital for GT7 where IsInPitLane is often omitted!)
+    if df is not None and len(df) >= 50 and "speed_kmh" in df.columns and "dist_m" in df.columns:
+        dist = df["dist_m"].to_numpy(dtype=np.float64)
+        speed = df["speed_kmh"].to_numpy(dtype=np.float64)
+        total_dist = float(dist[-1]) if len(dist) else 0.0
+
+        # Check end-of-lap pit lane entry (sustained speed <= 88 km/h near finish line + slow lap)
+        if total_dist > 1000.0 and session_median_lap_s is not None and lap_time_s >= session_median_lap_s + 4.5:
+            tail_mask = dist >= total_dist * 0.88
+            tail_speed = speed[tail_mask]
+            if len(tail_speed) >= 20:
+                slow_ratio = float(np.mean(tail_speed <= 90.0))
+                very_slow_end = float(np.median(tail_speed[-15:])) <= 85.0
+                if slow_ratio >= 0.45 and very_slow_end:
+                    return (
+                        "pit_in",
+                        f"Boxeneinfahrt erkannt (Endtempo ~{float(np.median(tail_speed[-15:])):.0f} km/h)",
+                        False,
+                        True,
+                    )
+
+            head_mask = dist <= total_dist * 0.12
+            head_speed = speed[head_mask]
+            if len(head_speed) >= 20 and lap_number >= 2:
+                slow_head_ratio = float(np.mean(head_speed <= 90.0))
+                slow_start = float(np.median(head_speed[:15])) <= 85.0
+                if slow_head_ratio >= 0.45 and slow_start:
+                    return (
+                        "pit_out",
+                        f"Boxenausfahrt erkannt (Starttempo ~{float(np.median(head_speed[:15])):.0f} km/h)",
+                        True,
+                        False,
+                    )
+
+        # GT7 refuel / pit-stop outlap signature: fuel_used == 0 (tank refilled mid-stop) with huge S1 spike
+        if (
+            lap_number >= 2
+            and fuel_used is not None
+            and fuel_used <= 0.05
+            and sector_times is not None
+            and session_best_sectors is not None
+            and sector_times[0] is not None
+            and session_best_sectors[0] is not None
+            and (sector_times[0] - session_best_sectors[0]) >= 10.0
+        ):
+            return (
+                "pit_out",
+                f"Boxenstopp / Outlap erkannt (S1 +{sector_times[0] - session_best_sectors[0]:.1f}s & Nachtanken)",
+                True,
+                False,
+            )
+
+        # Mid-lap spin / near-stop detection (exclude first 8% on Lap 1 standing starts & final 4%)
+        lo_frac = 0.08 if lap_number <= 1 else 0.04
+        hi_frac = 0.96
+        mid_mask = (dist >= total_dist * lo_frac) & (dist <= total_dist * hi_frac)
+        mid_speed = speed[mid_mask]
+        mid_dist = dist[mid_mask]
+        if len(mid_speed) >= 20:
+            min_idx = int(np.argmin(mid_speed))
+            min_v = float(mid_speed[min_idx])
+            min_d = float(mid_dist[min_idx])
+            if min_v < 26.0:
+                return (
+                    "spin",
+                    f"Dreher / Beinahe-Stillstand bei {min_d:.0f} m ({min_v:.0f} km/h)",
+                    False,
+                    False,
+                )
+
+        # Off-track / gravel excursion via true perpendicular distance to reference racing line
+        if ref_df is not None and len(ref_df) >= 50 and total_dist > 500.0:
+            lap_xy = _horizontal_coords(df)
+            ref_xy = _horizontal_coords(ref_df)
+            if lap_xy is not None and ref_xy is not None:
+                lat_dev = _nearest_curve_deviation(lap_xy[0], lap_xy[1], ref_xy[0], ref_xy[1])
+                mid_dev = lat_dev[mid_mask]
+                if len(mid_dev) >= 20:
+                    # Require at least 12 grid points (~24m) > 16m off the reference track curve
+                    # AND either >=22m excursion or slower-than-median lap (avoids false positives on fast kerb cuts!)
+                    over_16 = int(np.sum(mid_dev > 16.0))
+                    max_dev = float(np.max(mid_dev))
+                    slow_lap = session_median_lap_s is None or lap_time_s >= session_median_lap_s + 1.0
+                    if over_16 >= 12 and (max_dev >= 22.0 or (max_dev >= 18.0 and slow_lap)):
+                        dev_idx = int(np.argmax(mid_dev))
+                        dev_d = float(mid_dist[dev_idx])
+                        return (
+                            "off_track",
+                            f"Abflug / starke Linienabweichung bei {dev_d:.0f} m ({max_dev:.0f} m neben Ideallinie)",
+                            False,
+                            False,
+                        )
+
+    # Single-sector anomaly detection (1 sector >> +2.0s while other 2 sectors are on normal pace)
+    if sector_times is not None and session_best_sectors is not None:
+        s1, s2, s3 = sector_times
+        b1, b2, b3 = session_best_sectors
+        if (
+            s1 is not None
+            and s2 is not None
+            and s3 is not None
+            and b1 is not None
+            and b2 is not None
+            and b3 is not None
+        ):
+            deltas = [s1 - b1, s2 - b2, s3 - b3]
+            worst_i = int(np.argmax(deltas))
+            worst_d = deltas[worst_i]
+            others = [deltas[i] for i in range(3) if i != worst_i]
+            other_avg = sum(others) / 2.0
+            if worst_d >= 2.1 and (worst_d - other_avg) >= 1.8 and other_avg <= 1.3:
+                return (
+                    "sector_outlier",
+                    f"Einzel-Sektor-Ausreißer in S{worst_i + 1} (+{worst_d:.2f}s vs. Ø {other_avg:+.2f}s in anderen Sektoren)",
+                    False,
+                    False,
+                )
+
+    return ("", "", False, False)
+
+
+def is_clean_racing_lap(
+    *,
+    is_valid: bool,
+    is_outlap: bool,
+    is_inlap: bool,
+    incident_tag: str = "",
+) -> bool:
+    return bool(is_valid and not is_outlap and not is_inlap and not incident_tag)
+
+
+def build_sector_summary(
+    session_laps: list[LapSummary],
+    lap: LapSummary,
+    reference_lap: LapSummary,
+) -> Optional[SectorSummary]:
+    """Builds S1/S2/S3 comparison + theoretical best lap for the dashboard & coach."""
+    pool = [l for l in session_laps if l.is_valid and not l.is_outlap and not l.is_inlap]
+    if not pool:
+        pool = list(session_laps)
+
+    def _best_sec(attr: str) -> Optional[float]:
+        vals = [getattr(l, attr) for l in pool if getattr(l, attr) is not None and getattr(l, attr) >= 3.0]
+        return round(min(vals), 3) if vals else None
+
+    b1 = _best_sec("s1_s")
+    b2 = _best_sec("s2_s")
+    b3 = _best_sec("s3_s")
+
+    # Include selected/ref laps if pool was empty or reference is from another session (all-time / imported)
+    if b1 is None and lap.s1_s is not None:
+        b1 = lap.s1_s
+    if b2 is None and lap.s2_s is not None:
+        b2 = lap.s2_s
+    if b3 is None and lap.s3_s is not None:
+        b3 = lap.s3_s
+
+    if lap.s1_s is None and lap.s2_s is None and lap.s3_s is None and b1 is None:
+        return None
+
+    theo_best = round(b1 + b2 + b3, 3) if (b1 is not None and b2 is not None and b3 is not None) else None
+    valid_lap_times = [l.lap_time_s for l in pool if l.lap_time_s > 10.0]
+    session_best = round(min(valid_lap_times), 3) if valid_lap_times else None
+    theo_gain = (
+        round(max(0.0, session_best - theo_best), 3)
+        if (session_best is not None and theo_best is not None)
+        else None
+    )
+
+    splits: list[SectorSplit] = []
+    for idx, (attr, best_val) in enumerate([("s1_s", b1), ("s2_s", b2), ("s3_s", b3)], start=1):
+        lv = getattr(lap, attr)
+        rv = getattr(reference_lap, attr)
+        d_ref = round(lv - rv, 3) if (lv is not None and rv is not None) else None
+        d_best = round(lv - best_val, 3) if (lv is not None and best_val is not None) else None
+
+        status = "neutral"
+        if lv is not None:
+            if d_best is not None and d_best <= 0.005:
+                status = "purple"
+            elif d_ref is not None and d_ref < -0.02:
+                status = "green"
+            elif d_ref is not None and d_ref > 0.02:
+                status = "yellow"
+
+        splits.append(
+            SectorSplit(
+                sector=idx,
+                lap_s=round(lv, 3) if lv is not None else None,
+                ref_s=round(rv, 3) if rv is not None else None,
+                best_s=best_val,
+                delta_to_ref_s=d_ref,
+                delta_to_best_s=d_best,
+                status=status,
+            )
+        )
+
+    source = lap.sectors_source or ("sim" if lap.s1_s is not None else "")
+    return SectorSummary(
+        sectors=splits,
+        theoretical_best_s=theo_best,
+        session_best_s=session_best,
+        theoretical_gain_s=theo_gain,
+        sectors_source=source,
+    )

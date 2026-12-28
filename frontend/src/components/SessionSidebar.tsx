@@ -80,6 +80,19 @@ function localDateStr(offsetDays = 0): string {
   return `${y}-${m}-${day}`
 }
 
+const INCIDENT_BADGES: Record<string, { label: string; cls: string }> = {
+  pit_in: { label: 'BOX IN', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
+  pit_out: { label: 'BOX OUT', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
+  spin: { label: 'DREHER', cls: 'bg-rose-500/25 text-rose-300 border-rose-500/50' },
+  off_track: { label: 'ABFLUG', cls: 'bg-orange-500/25 text-orange-300 border-orange-500/50' },
+  sector_outlier: { label: 'AUSREISSER', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+}
+
+function formatSectorMini(sec: number | null): string {
+  if (sec === null || !Number.isFinite(sec) || sec <= 0) return '—'
+  return sec.toFixed(2)
+}
+
 export const SessionSidebar: React.FC<Props> = ({
   sessions,
   carGarage,
@@ -468,70 +481,111 @@ export const SessionSidebar: React.FC<Props> = ({
       </div>
 
       <div className="flex-1 overflow-y-auto divide-y divide-carbon-800">
-        {laps.map((lap) => {
-          const isSelected = lap.id === selectedLapId
-          const isBest = lap.delta_to_best_s !== null && Math.abs(lap.delta_to_best_s) < 0.001 && lap.is_valid
-          return (
-            <div
-              key={lap.id}
-              onClick={() => onSelectLap(lap.id)}
-              className={`group px-3 py-2 flex items-center justify-between cursor-pointer transition ${
-                isSelected
-                  ? 'bg-cyan-500/15 border-l-2 border-l-cyan-400'
-                  : 'hover:bg-carbon-800/60 border-l-2 border-l-transparent'
-              }`}
-            >
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-semibold text-slate-200 tabular-nums">
-                    Runde {lap.lap_number}
-                  </span>
-                  {isBest && (
-                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                      PB
-                    </span>
-                  )}
-                  {!lap.is_valid && (
-                    <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/20 text-rose-300">
-                      UNGÜLTIG
-                    </span>
-                  )}
-                </div>
-                <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                  Max {lap.max_speed_kmh.toFixed(0)} km/h • Reifen {lap.avg_tyre_temp_c.toFixed(0)}°C
-                </div>
-              </div>
+        {(() => {
+          const validLaps = laps.filter((l) => l.is_valid && !l.is_outlap && !l.is_inlap)
+          const pool = validLaps.length > 0 ? validLaps : laps
+          const minSec = (vals: Array<number | null>) => {
+            const clean = vals.filter((v): v is number => v !== null && v >= 3)
+            return clean.length > 0 ? Math.min(...clean) : null
+          }
+          const bestS1 = minSec(pool.map((l) => l.s1_s))
+          const bestS2 = minSec(pool.map((l) => l.s2_s))
+          const bestS3 = minSec(pool.map((l) => l.s3_s))
 
-              <div className="flex items-center gap-2 shrink-0">
-                <div className="text-right font-mono tabular-nums">
-                  <div className="text-xs font-semibold text-slate-100">
-                    {formatLapTime(lap.lap_time_s)}
+          return laps.map((lap) => {
+            const isSelected = lap.id === selectedLapId
+            const isBest = lap.delta_to_best_s !== null && Math.abs(lap.delta_to_best_s) < 0.001 && lap.is_valid
+            const incBadge = lap.incident_tag ? INCIDENT_BADGES[lap.incident_tag] : null
+            const hasSectors = lap.s1_s !== null && lap.s2_s !== null && lap.s3_s !== null
+            const isPurple = (val: number | null, best: number | null) =>
+              val !== null && best !== null && val <= best + 0.005
+
+            return (
+              <div
+                key={lap.id}
+                onClick={() => onSelectLap(lap.id)}
+                className={`group px-3 py-2 flex items-center justify-between cursor-pointer transition ${
+                  isSelected
+                    ? 'bg-cyan-500/15 border-l-2 border-l-cyan-400'
+                    : 'hover:bg-carbon-800/60 border-l-2 border-l-transparent'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-slate-200 tabular-nums">
+                      Runde {lap.lap_number}
+                    </span>
+                    {isBest && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                        PB
+                      </span>
+                    )}
+                    {incBadge && (
+                      <span
+                        title={lap.incident_detail || incBadge.label}
+                        className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${incBadge.cls}`}
+                      >
+                        {incBadge.label}
+                      </span>
+                    )}
+                    {!lap.is_valid && !incBadge && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/20 text-rose-300">
+                        UNGÜLTIG
+                      </span>
+                    )}
                   </div>
-                  <div
-                    className={`text-[11px] ${
-                      isBest
-                        ? 'text-amber-400'
-                        : (lap.delta_to_best_s ?? 0) > 0.4
-                          ? 'text-rose-400'
-                          : 'text-emerald-400'
-                    }`}
-                  >
-                    {isBest ? 'Best' : formatDelta(lap.delta_to_best_s)}
-                  </div>
+                  {hasSectors ? (
+                    <div className="text-[10px] font-mono tabular-nums mt-0.5 flex items-center gap-1.5 text-slate-400">
+                      <span className={isPurple(lap.s1_s, bestS1) ? 'text-fuchsia-300 font-bold' : ''}>
+                        S1 {formatSectorMini(lap.s1_s)}
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className={isPurple(lap.s2_s, bestS2) ? 'text-fuchsia-300 font-bold' : ''}>
+                        S2 {formatSectorMini(lap.s2_s)}
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className={isPurple(lap.s3_s, bestS3) ? 'text-fuchsia-300 font-bold' : ''}>
+                        S3 {formatSectorMini(lap.s3_s)}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
+                      Max {lap.max_speed_kmh.toFixed(0)} km/h • Reifen {lap.avg_tyre_temp_c.toFixed(0)}°C
+                    </div>
+                  )}
                 </div>
-                <a
-                  href={api.exportLapUrl(lap.id)}
-                  download
-                  onClick={(e) => e.stopPropagation()}
-                  title="Runde als .coachlap.json zum Teilen exportieren"
-                  className="p-1 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 opacity-70 group-hover:opacity-100 transition"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                </a>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-xs font-semibold text-slate-100">
+                      {formatLapTime(lap.lap_time_s)}
+                    </div>
+                    <div
+                      className={`text-[11px] ${
+                        isBest
+                          ? 'text-amber-400'
+                          : (lap.delta_to_best_s ?? 0) > 0.4
+                            ? 'text-rose-400'
+                            : 'text-emerald-400'
+                      }`}
+                    >
+                      {isBest ? 'Best' : formatDelta(lap.delta_to_best_s)}
+                    </div>
+                  </div>
+                  <a
+                    href={api.exportLapUrl(lap.id)}
+                    download
+                    onClick={(e) => e.stopPropagation()}
+                    title="Runde als .coachlap.json zum Teilen exportieren"
+                    className="p-1 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 opacity-70 group-hover:opacity-100 transition"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                  </a>
+                </div>
               </div>
-            </div>
-          )
-        })}
+            )
+          })
+        })()}
       </div>
     </aside>
   )
