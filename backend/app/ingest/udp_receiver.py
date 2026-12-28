@@ -56,6 +56,7 @@ class TelemetryUDPReceiver:
         self._wheel_event_id: int = 0
         self._wheel_event_kind: str = ""
         self._wheel_event_message: str = ""
+        self._cmd_last_mono: dict[str, float] = {}
         self.last_radio_script: str = ""
         self.last_radio_audio_url: Optional[str] = None
 
@@ -101,6 +102,13 @@ class TelemetryUDPReceiver:
         # Instant wheel command packet (works even in menu/pause/standby!)
         if payload.get("type") == "command":
             cmd = str(payload.get("command") or "")
+            # Hard server-side rate-limit per command (prevents log/TTS flood on stuck buttons or loops!)
+            cmd_now = time.monotonic()
+            min_gap_s = 1.5 if cmd in ("confirm_pit_stop", "request_strategy_update") else 0.75
+            if cmd_now - self._cmd_last_mono.get(cmd, 0.0) < min_gap_s:
+                return
+            self._cmd_last_mono[cmd] = cmd_now
+
             muted = bool(payload.get("radio_muted", self._wheel_radio_muted))
             seq = int(payload.get("strategy_request_seq", 0))
             self._wheel_radio_muted = muted

@@ -591,19 +591,22 @@ def test_pit_confirm_toggle_suppresses_nagging_and_resets_on_pit_exit(tmp_path: 
     receiver = TelemetryUDPReceiver(lap_slicer=slicer, race_engine=race_engine)
 
     # 1. Wheel presses ConfirmPitStop -> checklist generated & pit_confirmed=True
-    receiver.handle_datagram(
-        json.dumps(
-            {
-                "type": "command",
-                "command": "confirm_pit_stop",
-                "radio_muted": False,
-                "strategy_request_seq": 0,
-                "pit_confirmed": True,
-            }
-        ).encode("utf-8")
-    )
+    # Simulate a rapid flood of 20 packets in <1ms -> server-side rate-limit must accept only the 1st!
+    for i in range(20):
+        receiver.handle_datagram(
+            json.dumps(
+                {
+                    "type": "command",
+                    "command": "confirm_pit_stop",
+                    "radio_muted": False,
+                    "strategy_request_seq": 0,
+                    "pit_confirmed": (i % 2 == 0),
+                }
+            ).encode("utf-8")
+        )
     st = race_engine.get_state()
     assert st.pit_confirmed is True
+    assert receiver.get_live_status().wheel_event_id == 1
     assert "Box bestätigt" in st.pit_confirm_checklist
     assert "Liter" in st.pit_confirm_checklist
 

@@ -22,6 +22,8 @@ namespace SimRacingCoach.SimHubPlugin
         private const int TelemetryUdpPort = 20777;
         private const int FeedbackUdpPort = 20778;
         private const int MaxQueueSize = 64;
+        private const int MaxCommandQueueSize = 8;
+        private const long ActionDebounceMs = 800;
         private const double ActiveIntervalMs = 33.0;  // Max ~30 Hz while driving (1 sample per ~2m at 250 km/h)
         private const double IdleIntervalMs = 500.0;   // 2 Hz while parked/stationary
 
@@ -38,6 +40,9 @@ namespace SimRacingCoach.SimHubPlugin
         private volatile bool _pitConfirmed;
         private bool _wasInPitLane;
         private int _strategyRequestSeq;
+        private long _lastMuteActionMs;
+        private long _lastStrategyActionMs;
+        private long _lastPitConfirmActionMs;
         private long _sentPacketCount;
         private long _lastEnqueuedTicks;
         private int _lastSeenLap = -1;
@@ -92,19 +97,17 @@ namespace SimRacingCoach.SimHubPlugin
                 SaveSettingsNow();
             }
             EnqueueCommand("toggle_radio_mute");
-            try
-            {
-                this.TriggerEvent("RadioMuteToggled");
-            }
-            catch
-            {
-            }
         }
 
         private void EnqueueCommand(string commandName)
         {
             try
             {
+                while (_commandQueue.Count >= MaxCommandQueueSize)
+                {
+                    string dropped;
+                    _commandQueue.TryDequeue(out dropped);
+                }
                 string json = string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
                     "{{\"type\":\"command\",\"command\":\"{0}\",\"radio_muted\":{1},\"strategy_request_seq\":{2},\"pit_confirmed\":{3}}}",
@@ -159,14 +162,18 @@ namespace SimRacingCoach.SimHubPlugin
             this.AttachDelegate("RadioMuted", delegate { return _radioMuted; });
             this.AttachDelegate("PitConfirmed", delegate { return _pitConfirmed; });
 
-            // Native SimHub Events (visible in "Controls and Events -> Events" for LEDs / ShakeIt)
+            // Native SimHub Event (only fired by external backend feedback — never self-triggered by actions!)
             this.AddEvent("PitRadioReceived");
-            this.AddEvent("RadioMuteToggled");
-            this.AddEvent("PitConfirmChanged");
 
-            // Wheel-mappable SimHub action to mute/unmute post-lap pit radio
+            // Wheel-mappable SimHub action to mute/unmute post-lap pit radio (debounced 800ms)
             this.AddAction("ToggleRadioMute", delegate(PluginManager pm, string actionName)
             {
+                long now = UtcNowMs();
+                if (now - _lastMuteActionMs < ActionDebounceMs)
+                {
+                    return;
+                }
+                _lastMuteActionMs = now;
                 SetRadioMuted(!_radioMuted);
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Radio muted = " + _radioMuted);
             });
@@ -174,23 +181,28 @@ namespace SimRacingCoach.SimHubPlugin
             // Wheel-mappable SimHub action to ask the Race Strategist for a live spoken Plan A/B/C update hands-free
             this.AddAction("RequestStrategyUpdate", delegate(PluginManager pm, string actionName)
             {
+                long now = UtcNowMs();
+                if (now - _lastStrategyActionMs < ActionDebounceMs)
+                {
+                    return;
+                }
+                _lastStrategyActionMs = now;
                 Interlocked.Increment(ref _strategyRequestSeq);
                 EnqueueCommand("request_strategy_update");
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Wheel requested strategy update #" + _strategyRequestSeq);
             });
 
-            // Wheel-mappable SimHub action to confirm "Box this lap" (toggle: 2nd press = Stay Out)
+            // Wheel-mappable SimHub action to confirm "Box this lap" (toggle: 2nd press = Stay Out, debounced 800ms)
             this.AddAction("ConfirmPitStop", delegate(PluginManager pm, string actionName)
             {
+                long now = UtcNowMs();
+                if (now - _lastPitConfirmActionMs < ActionDebounceMs)
+                {
+                    return;
+                }
+                _lastPitConfirmActionMs = now;
                 _pitConfirmed = !_pitConfirmed;
                 EnqueueCommand("confirm_pit_stop");
-                try
-                {
-                    this.TriggerEvent("PitConfirmChanged");
-                }
-                catch
-                {
-                }
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Pit confirm = " + _pitConfirmed);
             });
 
@@ -241,13 +253,6 @@ namespace SimRacingCoach.SimHubPlugin
                 {
                     _pitConfirmed = false;
                     EnqueueCommand("pit_exit_reset");
-                    try
-                    {
-                        this.TriggerEvent("PitConfirmChanged");
-                    }
-                    catch
-                    {
-                    }
                     SimHub.Logging.Current.Info("AI Racing Coach Bridge: Pit confirm auto-reset on pit exit.");
                 }
                 _wasInPitLane = inPitNow;

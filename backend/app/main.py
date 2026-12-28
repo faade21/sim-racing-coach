@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from logging.handlers import RotatingFileHandler
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -26,7 +27,13 @@ from app.storage.parquet_store import load_lap_trace
 
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 _log_handlers: list[logging.Handler] = [
-    logging.FileHandler(settings.data_dir / "backend.log", mode="a", encoding="utf-8")
+    RotatingFileHandler(
+        settings.data_dir / "backend.log",
+        mode="a",
+        maxBytes=5 * 1024 * 1024,
+        backupCount=2,
+        encoding="utf-8",
+    )
 ]
 if hasattr(logging, "StreamHandler"):
     import sys
@@ -228,7 +235,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.3.0",
+        version="0.3.1",
         lifespan=lifespan,
     )
     app.add_middleware(

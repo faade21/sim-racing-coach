@@ -51,7 +51,7 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
     - `ToggleRadioMute` – Boxenfunk stumm-/einschalten (inkl. Sofort-Push im Standby/Menü)
     - `RequestStrategyUpdate` – Sofortiges KI-Strategie-Update (Plan A/B/C) anfordern
     - `ConfirmPitStop` – **Pit Confirm („Box diese Runde“)** mit gesprochener Boxenstopp-Checkliste, Pitwall-Banner, Zweitdruck = *Stay Out* & Auto-Reset nach Boxenausfahrt
-  - **SimHub-Ereignisse** (*Ereignisse*, z. B. für Lenkrad-LEDs / ShakeIt): `PitRadioReceived`, `RadioMuteToggled`, `PitConfirmChanged`
+  - **SimHub-Ereignis** (*Ereignisse*, z. B. für Lenkrad-LEDs / ShakeIt): `PitRadioReceived` (Status-Properties für Dash/LEDs: `PitConfirmed`, `RadioMuted`)
 
 ---
 
