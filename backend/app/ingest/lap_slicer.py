@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from dataclasses import dataclass, field
 from typing import Awaitable, Callable, Optional
 
@@ -70,13 +71,49 @@ class LapSlicer:
         self._session_key: Optional[tuple[str, str, str, str]] = None
         self._buf: Optional[_ActiveLapBuffer] = None
         self._last_frame: Optional[TelemetryFrame] = None
+        self._last_frame_mono: float = 0.0
         self._lap_counter: int = 0
+        self._saved_laps_in_session: int = 0
+        self._last_saved_lap_number: int = 0
         self._estimated_track_length_m: float = 0.0
         self._is_gt7_session: bool = False
         self._track_identified_partial: bool = False
         self._track_identified_full: bool = False
+        self._confirmed_gt7_track_id: str = ""
         self.current_track_name: str = ""
         self.current_car_model: str = ""
+
+    def _is_session_restart_or_gap(self, prev: TelemetryFrame, curr: TelemetryFrame, now_mono: float) -> tuple[bool, str]:
+        """
+        Detects when the driver exited to menu, restarted an event, or teleported to another track
+        while SimHub kept the same synthetic track_id (common on GT7 where DT__... persists all day!).
+        """
+        # 1. Long telemetry silence (menu / track loading / event change)
+        ts_gap_s = ((curr.ts_ms - prev.ts_ms) / 1000.0) if (curr.ts_ms > 0 and prev.ts_ms > 0) else 0.0
+        mono_gap_s = (now_mono - self._last_frame_mono) if self._last_frame_mono > 0 else 0.0
+        gap_s = max(ts_gap_s, mono_gap_s)
+        if gap_s >= 45.0:
+            return (True, f"telemetry gap {gap_s:.0f}s")
+
+        # 2. Lap counter jumped backwards (race / time-trial restart!)
+        if prev.completed_laps > 0 and curr.completed_laps < prev.completed_laps:
+            return (True, f"completed_laps reset {prev.completed_laps}->{curr.completed_laps}")
+        if prev.current_lap >= 2 and 0 < curr.current_lap < prev.current_lap:
+            return (True, f"current_lap reset {prev.current_lap}->{curr.current_lap}")
+
+        # 3. Massive 3D coordinate teleport (> 150m in a single frame -> restart or track switch!)
+        if (
+            curr.pos_x is not None
+            and curr.pos_z is not None
+            and prev.pos_x is not None
+            and prev.pos_z is not None
+            and not (curr.is_in_pit or curr.is_in_pit_lane or prev.is_in_pit or prev.is_in_pit_lane)
+        ):
+            jump_m = math.hypot(curr.pos_x - prev.pos_x, curr.pos_z - prev.pos_z)
+            if jump_m > 150.0:
+                return (True, f"3D teleport {jump_m:.0f}m")
+
+        return (False, "")
 
     async def process_frame(self, frame: TelemetryFrame) -> Optional[int]:
         if frame.is_replay:
@@ -84,6 +121,7 @@ class LapSlicer:
         if not frame.track_id and not frame.track_name:
             return None
 
+        now_mono = time.monotonic()
         track_id = frame.track_id or frame.track_name
         car_id = frame.car_id or frame.car_model or "UnknownCar"
         driver_label = (self.get_active_driver() if self.get_active_driver else "").strip()
@@ -92,6 +130,26 @@ class LapSlicer:
         # Start new session if game, track, car, or logged-in driver changed
         if session_key != self._session_key:
             self._start_new_session(frame, session_key)
+        elif self._last_frame is not None:
+            restarted, reason = self._is_session_restart_or_gap(self._last_frame, frame, now_mono)
+            if restarted:
+                if self._saved_laps_in_session > 0:
+                    logger.info(
+                        "Detected session boundary (%s) after %s saved lap(s) — starting fresh session",
+                        reason,
+                        self._saved_laps_in_session,
+                    )
+                    self._start_new_session(frame, session_key)
+                else:
+                    # No laps saved yet in this session: cleanly discard partial pre-restart buffer & reset GT7 track guess
+                    logger.info("Resetting active lap buffer (%s)", reason)
+                    self._buf = None
+                    self._last_frame = None
+                    if self._is_gt7_session:
+                        self._track_identified_partial = False
+                        self._track_identified_full = False
+                        self._confirmed_gt7_track_id = ""
+                        self._estimated_track_length_m = max(frame.track_length_m, 0.0)
 
         if self._buf is None:
             self._begin_lap(frame)
@@ -106,15 +164,19 @@ class LapSlicer:
 
         self._append_frame(frame, prev)
         self._last_frame = frame
+        self._last_frame_mono = now_mono
         return completed_lap_id
 
     def _start_new_session(self, frame: TelemetryFrame, key: tuple[str, str, str, str]) -> None:
         self._session_key = key
         self._lap_counter = 0
+        self._saved_laps_in_session = 0
+        self._last_saved_lap_number = 0
         self._estimated_track_length_m = max(frame.track_length_m, 0.0)
         self._is_gt7_session = is_gt7_game(frame.game)
         self._track_identified_partial = not is_placeholder_track(key[1], frame.track_name or key[1])
         self._track_identified_full = self._track_identified_partial
+        self._confirmed_gt7_track_id = ""
 
         car_model = frame.car_model or key[2]
         car_class = frame.car_class
@@ -150,6 +212,10 @@ class LapSlicer:
     def _begin_lap(self, frame: TelemetryFrame) -> None:
         self._lap_counter += 1
         lap_num = frame.current_lap if frame.current_lap > 0 else self._lap_counter
+        # Guard against sims (esp. GT7) where completed_laps increments 1 frame before current_lap updates:
+        # guarantee strictly increasing lap numbers within a single session so laps never collide!
+        if self._last_saved_lap_number > 0 and lap_num <= self._last_saved_lap_number:
+            lap_num = self._last_saved_lap_number + 1
         self._buf = _ActiveLapBuffer(
             started_in_pit=frame.is_in_pit or frame.is_in_pit_lane,
             invalidated=frame.lap_invalidated or (not frame.is_lap_valid),
@@ -194,14 +260,14 @@ class LapSlicer:
         self._buf.frames.append(frame)
         self._buf.cum_dist_m.append(dist)
 
-        # Live GT7 track identification during Lap 1 (every 30 frames once >150m driven)
+        # Live GT7 track identification during Lap 1 (wait until >= 450m driven so corners make match unambiguous!)
         if (
             self._is_gt7_session
             and not self._track_identified_partial
             and self._session_id is not None
-            and len(self._buf.frames) >= 45
+            and len(self._buf.frames) >= 90
             and len(self._buf.frames) % 30 == 0
-            and dist > 150.0
+            and dist > 450.0
         ):
             xs = np.array([f.pos_x or 0.0 for f in self._buf.frames], dtype=np.float64)
             zs = np.array([f.pos_z or 0.0 for f in self._buf.frames], dtype=np.float64)
@@ -269,15 +335,33 @@ class LapSlicer:
         if lap_time_s < 15.0:
             return None
 
-        # Full-lap GT7 track disambiguation (e.g. Monza vs Monza No Chicane) + official length
-        if self._is_gt7_session and not self._track_identified_full:
+        # Full-lap GT7 track disambiguation + automatic session split if driver changed GT7 track under same DT__ id!
+        if self._is_gt7_session:
             xs = np.array([f.pos_x or 0.0 for f in frames], dtype=np.float64)
             zs = np.array([f.pos_z or 0.0 for f in frames], dtype=np.float64)
             cum_len = self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else None
             match = identify_gt7_track(xs, zs, lap_length_m=cum_len, full_lap=True)
             if match:
+                # If this session ALREADY had saved laps on a DIFFERENT confirmed GT7 track, split into a new session!
+                if (
+                    self._confirmed_gt7_track_id
+                    and match.track_id != self._confirmed_gt7_track_id
+                    and self._saved_laps_in_session > 0
+                    and self._session_key is not None
+                ):
+                    logger.info(
+                        "GT7 track changed mid-stream (%s -> %s) under same SimHub ID — starting new session",
+                        self._confirmed_gt7_track_id,
+                        match.track_id,
+                    )
+                    preserved_buf = self._buf
+                    self._start_new_session(frames[0], self._session_key)
+                    self._buf = preserved_buf
+                    self._buf.lap_number = 1
+
                 self._track_identified_partial = True
                 self._track_identified_full = True
+                self._confirmed_gt7_track_id = match.track_id
                 self.current_track_name = match.track_name
                 if match.length_m > 300.0:
                     self._estimated_track_length_m = match.length_m
@@ -415,6 +499,9 @@ class LapSlicer:
             fuel_used=round(fuel_used, 3),
             parquet_path=str(parquet_path),
         )
+
+        self._saved_laps_in_session += 1
+        self._last_saved_lap_number = max(self._last_saved_lap_number, self._buf.lap_number)
 
         logger.info(
             "Saved lap #%s (id=%s) time=%.3fs s1=%s s2=%s s3=%s (%s) valid=%s incident=%s",

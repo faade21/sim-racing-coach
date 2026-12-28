@@ -12,6 +12,14 @@ def save_lap_trace(session_id: int, lap_number: int, df: pd.DataFrame, laps_dir:
     target_dir = laps_dir or settings.laps_dir
     target_dir.mkdir(parents=True, exist_ok=True)
     path = target_dir / f"session_{session_id}_lap_{lap_number:03d}.parquet"
+    if path.exists():
+        suffix = 2
+        while True:
+            candidate = target_dir / f"session_{session_id}_lap_{lap_number:03d}_{suffix}.parquet"
+            if not candidate.exists():
+                path = candidate
+                break
+            suffix += 1
     df.to_parquet(path, index=False, engine="pyarrow")
     return path
 

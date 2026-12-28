@@ -362,6 +362,7 @@ def identify_gt7_track(
         return None
 
     best_score = float("inf")
+    second_best_score = float("inf")
     best_match: Optional[GT7TrackMatch] = None
 
     for sig in candidates:
@@ -373,7 +374,7 @@ def identify_gt7_track(
         fwd_dists = np.sqrt(np.min(d2, axis=1))
         fwd_mean = float(np.mean(fwd_dists))
         fwd_p90 = float(np.percentile(fwd_dists, 90))
-        if fwd_p90 > 45.0:
+        if fwd_p90 > (25.0 if not full_lap else 45.0):
             continue
 
         if full_lap:
@@ -393,6 +394,7 @@ def identify_gt7_track(
             mean_err = fwd_mean
 
         if score < best_score:
+            second_best_score = best_score
             best_score = score
             best_match = GT7TrackMatch(
                 track_id=_slugify_track_id(sig.official_name, sig.official_id),
@@ -400,7 +402,17 @@ def identify_gt7_track(
                 length_m=sig.length_m,
                 mean_error_m=round(mean_err, 2),
             )
+        elif score < second_best_score:
+            second_best_score = score
 
-    if best_match is None or best_match.mean_error_m > 28.0:
+    if best_match is None:
+        return None
+    if full_lap:
+        return best_match if best_match.mean_error_m <= 28.0 else None
+
+    # Live partial-lap matching must be strict & unambiguous to prevent false early matches (e.g. Monza on Lago Maggiore)
+    if best_match.mean_error_m > 12.0:
+        return None
+    if second_best_score < float("inf") and (second_best_score - best_score) < 2.5 and best_match.mean_error_m > 6.5:
         return None
     return best_match

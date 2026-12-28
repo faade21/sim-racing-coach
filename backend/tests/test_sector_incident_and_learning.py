@@ -199,3 +199,117 @@ def test_strategy_engine_filters_spin_and_learns_fuel_save_slope(tmp_path, monke
     assert st2.fuel_save_model_source in ("blended", "telemetry")
     assert st2.fuel_save_samples_count == 6
     assert 0.02 <= st2.fuel_save_sec_per_pct <= 0.06
+
+
+def test_gt7_session_restart_gap_monotonic_laps_and_no_parquet_overwrite(tmp_path, monkeypatch):
+    import asyncio
+    from app.config import settings
+    from app.ingest.lap_slicer import LapSlicer
+    from app.storage.db import Database
+    from app.storage.parquet_store import save_lap_trace
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = Database(tmp_path / "test.db")
+    slicer = LapSlicer(db=db)
+
+    async def _drive_circle_lap(
+        *,
+        start_ts_ms: int,
+        current_lap: int,
+        completed_laps: int,
+        next_completed_laps: int,
+        next_current_lap: int,
+        cx: float = 0.0,
+        cz: float = 0.0,
+    ) -> int | None:
+        # 80 frames around a ~1500m circle (radius 240m -> step ~19m < 40m)
+        n = 80
+        angles = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+        for i, ang in enumerate(angles):
+            f = TelemetryFrame(
+                ts_ms=start_ts_ms + i * 500,
+                game="GranTurismo7",
+                track_id="DT__261228082724",
+                track_name="DT__261228082724",
+                car_id="3600",
+                car_model="3600",
+                current_lap=current_lap,
+                completed_laps=completed_laps,
+                current_lap_time_s=i * 0.5,
+                speed_kmh=160.0,
+                throttle=80.0,
+                pos_x=cx + 240.0 * float(np.cos(ang)),
+                pos_z=cz + 240.0 * float(np.sin(ang)),
+                fuel=90.0 - i * 0.1,
+                max_fuel=100.0,
+            )
+            await slicer.process_frame(f)
+
+        # Crossing finish line
+        end_f = TelemetryFrame(
+            ts_ms=start_ts_ms + n * 500,
+            game="GranTurismo7",
+            track_id="DT__261228082724",
+            track_name="DT__261228082724",
+            car_id="3600",
+            car_model="3600",
+            current_lap=next_current_lap,
+            completed_laps=next_completed_laps,
+            last_lap_time_s=40.0,
+            current_lap_time_s=0.1,
+            speed_kmh=160.0,
+            throttle=80.0,
+            pos_x=cx + 240.0,
+            pos_z=cz,
+            fuel=82.0,
+            max_fuel=100.0,
+        )
+        return await slicer.process_frame(end_f)
+
+    async def _run():
+        # Lap 2 finishes -> GT7 lags current_lap=2 even though completed_laps bumped 1->2
+        lid1 = await _drive_circle_lap(
+            start_ts_ms=1_000,
+            current_lap=2,
+            completed_laps=1,
+            next_completed_laps=2,
+            next_current_lap=2,  # SimHub lag!
+        )
+        assert lid1 is not None
+        # Next consecutive lap (still sees current_lap=2 briefly) MUST be numbered 3, NOT 2!
+        lid2 = await _drive_circle_lap(
+            start_ts_ms=42_000,
+            current_lap=2,
+            completed_laps=2,
+            next_completed_laps=3,
+            next_current_lap=3,
+        )
+        assert lid2 is not None
+
+        # Now driver restarts race (completed_laps drops 3 -> 0, current_lap drops 3 -> 1) under SAME DT__ id!
+        lid3 = await _drive_circle_lap(
+            start_ts_ms=90_000,
+            current_lap=1,
+            completed_laps=0,
+            next_completed_laps=1,
+            next_current_lap=2,
+        )
+        assert lid3 is not None
+
+    asyncio.run(_run())
+
+    sessions = db.list_sessions()
+    assert len(sessions) == 2
+    # Sessions are ordered newest-first
+    s_new, s_old = sessions[0], sessions[1]
+    old_laps = db.list_laps(s_old.id)
+    new_laps = db.list_laps(s_new.id)
+    assert [l.lap_number for l in old_laps] == [2, 3]
+    assert [l.lap_number for l in new_laps] == [1]
+
+    # Parquet store must never overwrite an existing file on duplicate lap_number
+    df = _make_trace(lap_time_s=100.0)
+    p1 = save_lap_trace(99, 2, df)
+    p2 = save_lap_trace(99, 2, df)
+    assert p1 != p2
+    assert p1.exists() and p2.exists()
