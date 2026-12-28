@@ -27,6 +27,8 @@ class StoredUser(BaseModel):
 class AuthStoreState(BaseModel):
     auth_enabled: bool = False
     allow_public_spectator: bool = True
+    active_rig_driver: str = ""
+    rig_drivers: list[str] = Field(default_factory=list)
     users: dict[str, StoredUser] = Field(default_factory=dict)
 
 
@@ -37,7 +39,17 @@ class AuthMeResponse(BaseModel):
     username: str
     role: RoleType
     can_edit: bool
+    active_rig_driver: str = ""
+    rig_drivers: list[str] = Field(default_factory=list)
     users: list[dict[str, str]] = Field(default_factory=list)
+
+
+class ActiveRigDriverRequest(BaseModel):
+    driver_name: str = ""
+
+
+class RigDriverNameRequest(BaseModel):
+    driver_name: str
 
 
 class LoginRequest(BaseModel):
@@ -114,33 +126,62 @@ class AuthManager:
         authenticated, username, _role = self.resolve_identity(request)
         return username if authenticated else ""
 
+    def get_all_rig_drivers(self) -> list[str]:
+        """Returns deduplicated list of selectable team/endurance drivers (roster + driver accounts)."""
+        st = self._load()
+        seen: set[str] = set()
+        result: list[str] = []
+        candidates = list(st.rig_drivers) + [
+            u.username for u in st.users.values() if u.role == "driver"
+        ]
+        if st.active_rig_driver.strip():
+            candidates.append(st.active_rig_driver.strip())
+        for name in candidates:
+            clean = name.strip()
+            if clean and clean.lower() not in seen:
+                seen.add(clean.lower())
+                result.append(clean)
+        return result
+
     def get_active_driver(self) -> str:
         """
-        Returns the display username of the currently logged-in driver for live SimHub telemetry
-        sessions, or '' ('Nicht angemeldet') if auth is disabled or no driver is logged in.
+        Returns the explicitly active rig driver (for live SimHub telemetry & endurance stints),
+        or '' ('Nicht angemeldet') if nobody is selected at the wheel.
+        Works both with login protection enabled AND in single-browser team mode.
         """
         st = self._load()
-        if not st.auth_enabled:
-            return ""
-        now = time.monotonic()
-        # Verify the last active driver still has a valid non-expired session
-        if self._active_driver_key:
-            for tok, (ukey, role, exp) in list(self._sessions.items()):
-                if exp <= now:
-                    self._sessions.pop(tok, None)
-                    continue
-                if ukey == self._active_driver_key and role == "driver" and ukey in st.users:
-                    return st.users[ukey].username
-            self._active_driver_key = ""
-        # Fallback: pick any remaining active driver session
-        for tok, (ukey, role, exp) in list(self._sessions.items()):
-            if exp <= now:
-                self._sessions.pop(tok, None)
-                continue
-            if role == "driver" and ukey in st.users:
-                self._active_driver_key = ukey
-                return st.users[ukey].username
-        return ""
+        return st.active_rig_driver.strip()
+
+    def set_active_rig_driver(self, driver_name: str, request: Request) -> AuthMeResponse:
+        self.require_driver(request)
+        st = self._load()
+        clean = driver_name.strip()[:48]
+        st.active_rig_driver = clean
+        if clean and not any(d.lower() == clean.lower() for d in st.rig_drivers):
+            st.rig_drivers.append(clean)
+        self._save()
+        return self.get_me(request)
+
+    def add_rig_driver(self, driver_name: str, request: Request) -> AuthMeResponse:
+        self.require_driver(request)
+        st = self._load()
+        clean = driver_name.strip()[:48]
+        if not clean:
+            raise HTTPException(status_code=400, detail="Fahrername darf nicht leer sein.")
+        if not any(d.lower() == clean.lower() for d in st.rig_drivers):
+            st.rig_drivers.append(clean)
+            self._save()
+        return self.get_me(request)
+
+    def remove_rig_driver(self, driver_name: str, request: Request) -> AuthMeResponse:
+        self.require_driver(request)
+        st = self._load()
+        target = driver_name.strip().lower()
+        st.rig_drivers = [d for d in st.rig_drivers if d.strip().lower() != target]
+        if st.active_rig_driver.strip().lower() == target:
+            st.active_rig_driver = ""
+        self._save()
+        return self.get_me(request)
 
     def _extract_token(self, request: Request) -> str:
         auth_header = request.headers.get("Authorization", "")
@@ -180,6 +221,8 @@ class AuthManager:
             username=username,
             role=role,
             can_edit=can_edit,
+            active_rig_driver=st.active_rig_driver.strip(),
+            rig_drivers=self.get_all_rig_drivers(),
             users=user_list,
         )
 
@@ -234,6 +277,13 @@ class AuthManager:
         self._sessions[token] = (key, user.role, time.monotonic() + 7 * 86400)
         if user.role == "driver":
             self._active_driver_key = key
+            # Only auto-claim the rig if nobody is currently active at the wheel!
+            # Prevents a 2nd browser login from stealing an ongoing stint from Driver A.
+            if not st.active_rig_driver.strip():
+                st.active_rig_driver = user.username
+                if not any(d.lower() == user.username.lower() for d in st.rig_drivers):
+                    st.rig_drivers.append(user.username)
+                self._save()
         return {"token": token, "username": user.username, "role": user.role}
 
     def logout(self, request: Request) -> None:
@@ -241,7 +291,7 @@ class AuthManager:
         if token:
             removed = self._sessions.pop(token, None)
             if removed and removed[0] == self._active_driver_key:
-                # Clear active driver if no other active token exists for them
+                # Clear active driver key if no other active token exists for them
                 if not any(u == self._active_driver_key for (u, _, _) in self._sessions.values()):
                     self._active_driver_key = ""
 

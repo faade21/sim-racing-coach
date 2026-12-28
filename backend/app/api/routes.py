@@ -14,7 +14,15 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
-from app.auth import AuthManager, AuthMeResponse, AuthSetupRequest, CreateUserRequest, LoginRequest
+from app.auth import (
+    ActiveRigDriverRequest,
+    AuthManager,
+    AuthMeResponse,
+    AuthSetupRequest,
+    CreateUserRequest,
+    LoginRequest,
+    RigDriverNameRequest,
+)
 from app.coach.car_garage import CarGarageService
 from app.coach.gemini_coach import GeminiCoachService
 from app.coach.pit_radio import PitRadioService
@@ -181,7 +189,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.2.2", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.3.0", "gemini_configured": settings.has_valid_ai_key()}
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)
@@ -208,6 +216,18 @@ def build_api_router(
     @router.delete("/auth/users/{username}", response_model=AuthMeResponse)
     def auth_delete_user(username: str, request: Request) -> AuthMeResponse:
         return auth.delete_user(username, request)
+
+    @router.put("/auth/rig-driver", response_model=AuthMeResponse)
+    def set_active_rig_driver(req: ActiveRigDriverRequest, request: Request) -> AuthMeResponse:
+        return auth.set_active_rig_driver(req.driver_name, request)
+
+    @router.post("/auth/rig-drivers", response_model=AuthMeResponse)
+    def add_rig_driver(req: RigDriverNameRequest, request: Request) -> AuthMeResponse:
+        return auth.add_rig_driver(req.driver_name, request)
+
+    @router.delete("/auth/rig-drivers/{driver_name}", response_model=AuthMeResponse)
+    def remove_rig_driver(driver_name: str, request: Request) -> AuthMeResponse:
+        return auth.remove_rig_driver(driver_name, request)
 
     @router.get("/live", response_model=LiveStatus)
     def live_status(request: Request) -> LiveStatus:
@@ -305,7 +325,7 @@ def build_api_router(
     @router.post("/sessions/demo", response_model=SessionSummary)
     def generate_demo_session(request: Request) -> SessionSummary:
         auth.require_driver(request)
-        driver_label = auth.get_authenticated_username(request)
+        driver_label = auth.get_active_driver() or auth.get_authenticated_username(request)
         sid = create_demo_session(db, driver_label=driver_label)
         session = db.get_session(sid)
         assert session is not None

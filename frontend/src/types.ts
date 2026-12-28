@@ -59,6 +59,7 @@ export interface LiveTelemetrySnapshot {
   wheel_event_id?: number
   wheel_event_kind?: string
   wheel_event_message?: string
+  active_rig_driver?: string
 }
 
 export interface LapSummary {
@@ -192,6 +193,7 @@ export interface LiveStatus {
   wheel_event_id?: number
   wheel_event_kind?: string
   wheel_event_message?: string
+  active_rig_driver?: string
 }
 
 export interface AISettingsPublic {
@@ -351,5 +353,7 @@ export interface AuthMeResponse {
   username: string
   role: 'driver' | 'spectator' | 'anonymous'
   can_edit: boolean
+  active_rig_driver: string
+  rig_drivers: string[]
   users: Array<{ username: string; role: 'driver' | 'spectator' }>
 }

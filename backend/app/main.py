@@ -208,6 +208,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         race_engine=race_engine,
         on_urgent_race_alert=_broadcast_race_alert,
         on_live_tactical_trigger=_run_auto_tactical_update,
+        get_active_driver=auth.get_active_driver,
     )
     receiver_holder.append(receiver)
 
@@ -227,7 +228,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.2.2",
+        version="0.3.0",
         lifespan=lifespan,
     )
     app.add_middleware(

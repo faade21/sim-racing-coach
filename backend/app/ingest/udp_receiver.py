@@ -33,11 +33,13 @@ class TelemetryUDPReceiver:
         race_engine: Optional[RaceStrategyEngine] = None,
         on_urgent_race_alert: Optional[Callable[[RaceAlert, bool], Awaitable[None]]] = None,
         on_live_tactical_trigger: Optional[Callable[[str, bool, bool], Awaitable[None]]] = None,
+        get_active_driver: Optional[Callable[[], str]] = None,
     ) -> None:
         self.lap_slicer = lap_slicer
         self.race_engine = race_engine
         self.on_urgent_race_alert = on_urgent_race_alert
         self.on_live_tactical_trigger = on_live_tactical_trigger
+        self.get_active_driver = get_active_driver
         self._transport: Optional[asyncio.DatagramTransport] = None
         self._packet_times: deque[float] = deque(maxlen=120)
         self._total_packets: int = 0
@@ -275,6 +277,7 @@ class TelemetryUDPReceiver:
             wheel_event_id=self._wheel_event_id,
             wheel_event_kind=self._wheel_event_kind,
             wheel_event_message=self._wheel_event_message,
+            active_rig_driver=(self.get_active_driver() if self.get_active_driver else ""),
         )
 
     def get_live_telemetry_snapshot(self) -> dict:

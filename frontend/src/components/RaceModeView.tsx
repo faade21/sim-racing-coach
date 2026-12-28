@@ -23,6 +23,7 @@ import type { RaceConfig, RaceStrategyState, TacticalPlanResponse } from '../typ
 interface Props {
   geminiConfigured: boolean
   canEdit: boolean
+  activeRigDriver: string
 }
 
 function formatClock(sec: number): string {
@@ -52,7 +53,7 @@ const TACTICAL_PRESETS = [
   { label: 'Fuel-Save ohne Stopp?', note: 'Kann ich mit Lift & Coast einen Boxenstopp sparen und lohnt sich das zeitlich?' },
 ]
 
-export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit }) => {
+export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activeRigDriver }) => {
   const [state, setState] = useState<RaceStrategyState | null>(null)
   const [simulating, setSimulating] = useState<string | null>(null)
   const [togglingPitConfirm, setTogglingPitConfirm] = useState(false)
@@ -210,6 +211,17 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit }) => 
         </div>
 
         <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+          <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+            <div className="text-[9px] uppercase text-slate-500">Stint-Fahrer</div>
+            <div
+              className={`text-sm font-bold font-sans truncate max-w-[130px] ${
+                activeRigDriver ? 'text-cyan-300' : 'text-amber-300'
+              }`}
+            >
+              {activeRigDriver || 'Nicht angemeldet'}
+            </div>
+          </div>
+
           <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
             <div className="text-[9px] uppercase text-slate-500">Position</div>
             <div className="text-sm font-bold text-cyan-300">

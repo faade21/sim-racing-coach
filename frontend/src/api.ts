@@ -96,6 +96,23 @@ export const api = {
       method: 'DELETE',
     }),
 
+  setActiveRigDriver: (driver_name: string) =>
+    req<AuthMeResponse>('/api/auth/rig-driver', {
+      method: 'PUT',
+      body: JSON.stringify({ driver_name }),
+    }),
+
+  addRigDriver: (driver_name: string) =>
+    req<AuthMeResponse>('/api/auth/rig-drivers', {
+      method: 'POST',
+      body: JSON.stringify({ driver_name }),
+    }),
+
+  removeRigDriver: (driver_name: string) =>
+    req<AuthMeResponse>(`/api/auth/rig-drivers/${encodeURIComponent(driver_name)}`, {
+      method: 'DELETE',
+    }),
+
   getLiveStatus: () => req<LiveStatus>('/api/live'),
 
   toggleRadio: (enabled: boolean) =>

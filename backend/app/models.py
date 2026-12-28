@@ -297,3 +297,4 @@ class LiveStatus(BaseModel):
     wheel_event_id: int = 0
     wheel_event_kind: str = ""
     wheel_event_message: str = ""
+    active_rig_driver: str = ""

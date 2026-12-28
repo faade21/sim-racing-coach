@@ -628,3 +628,64 @@ def test_pit_confirm_toggle_suppresses_nagging_and_resets_on_pit_exit(tmp_path: 
         assert res_off.status_code == 200
         assert res_off.json()["state"]["pit_confirmed"] is False
         assert res_off.json()["alert"]["kind"] == "STAY_OUT"
+
+
+def test_multi_driver_endurance_rig_swap_without_stealing(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # 1. Single-browser 3-driver endurance swap works even without login enabled
+        for name in ("Christian", "Alex", "Jonas"):
+            r = client.post("/api/auth/rig-drivers", json={"driver_name": name})
+            assert r.status_code == 200
+
+        sw = client.put("/api/auth/rig-driver", json={"driver_name": "Christian"})
+        assert sw.status_code == 200
+        assert sw.json()["active_rig_driver"] == "Christian"
+        assert set(sw.json()["rig_drivers"]) >= {"Christian", "Alex", "Jonas"}
+
+        s1 = client.post("/api/sessions/demo").json()
+        assert s1["driver_label"] == "Christian"
+
+        # Quick 1-click driver swap to Jonas in the same browser
+        client.put("/api/auth/rig-driver", json={"driver_name": "Jonas"})
+        s2 = client.post("/api/sessions/demo").json()
+        assert s2["driver_label"] == "Jonas"
+        assert client.get("/api/live").json()["active_rig_driver"] == "Jonas"
+
+        # 2. Multi-browser login safety: when auth is enabled and Jonas is active at the rig,
+        # Alex logging in from Browser 2 MUST NOT steal the active rig seat from Jonas!
+        client.put(
+            "/api/auth/config",
+            json={
+                "auth_enabled": True,
+                "allow_public_spectator": True,
+                "driver_username": "Christian",
+                "driver_password": "pw1",
+            },
+        )
+        tok_c = client.post("/api/auth/login", json={"username": "Christian", "password": "pw1"}).json()["token"]
+        hdr_c = {"Authorization": f"Bearer {tok_c}"}
+        client.post(
+            "/api/auth/users",
+            json={"username": "Alex", "password": "pw2", "role": "driver"},
+            headers=hdr_c,
+        )
+
+        # Browser 2 logs in as Alex -> Jonas MUST remain active_rig_driver!
+        tok_a = client.post("/api/auth/login", json={"username": "Alex", "password": "pw2"}).json()["token"]
+        hdr_a = {"Authorization": f"Bearer {tok_a}"}
+        assert client.get("/api/auth/me", headers=hdr_a).json()["active_rig_driver"] == "Jonas"
+
+        # Explicit driver swap to Alex changes seat cleanly
+        assert (
+            client.put("/api/auth/rig-driver", json={"driver_name": "Alex"}, headers=hdr_a).json()["active_rig_driver"]
+            == "Alex"
+        )
+        s3 = client.post("/api/sessions/demo", headers=hdr_a).json()
+        assert s3["driver_label"] == "Alex"
