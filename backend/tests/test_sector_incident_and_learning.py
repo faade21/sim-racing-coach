@@ -724,3 +724,37 @@ def test_priority_radio_queue_ordering_dedup_and_p1_interrupt(tmp_path):
         assert played == ["first_p3", "crit_yellow", "fuel_new", "low_gap"]
     finally:
         q.stop()
+
+
+def test_race_state_stays_visible_during_pause(tmp_path, monkeypatch):
+    import time
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race", distance_override_mode="laps", distance_override_value=10))
+    eng.on_lap_finished(92.0, 16.0)
+    eng.process_live_frame(
+        TelemetryFrame(
+            ts_ms=1000,
+            game="GranTurismo7",
+            track_id="brands",
+            track_name="Brands Hatch",
+            car_id="gtr",
+            car_model="Nissan GT-R GT3",
+            position=3,
+            opponents_count=16,
+            current_lap=4,
+            fuel=54.0,
+            max_fuel=100.0,
+            speed_kmh=185.0,
+        )
+    )
+    # Simulate 60 seconds of Pause (no UDP frames arriving)
+    eng._last_frame_mono = time.monotonic() - 60.0
+    st = eng.get_state()
+    assert st.simhub_connected is False
+    assert st.track_name == "Brands Hatch"
+    assert st.fuel_l == 54.0
+    assert st.position == 3
+    assert st.fuel_per_lap_l == 16.0

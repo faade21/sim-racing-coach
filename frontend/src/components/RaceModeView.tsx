@@ -252,7 +252,9 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                 ? 'Simuliertes Demo-Rennen (zum Testen)'
                 : state.simhub_connected
                   ? `${state.game} • ${state.session_type || 'Live'}`
-                  : 'Wartet auf SimHub Live-Daten (oder unten Demo-Szenario testen)'}
+                  : state.track_name
+                    ? `${state.game} • Pausiert (letzter Live-Stand eingefroren)`
+                    : 'Wartet auf SimHub Live-Daten (oder unten Demo-Szenario testen)'}
             </div>
           </div>
         </div>

@@ -562,6 +562,18 @@ class RaceStrategyEngine:
         return (n, round(base_s, 3), round(deg_delta, 2), round(deg_rate, 2), status)
 
     def process_live_frame(self, frame: TelemetryFrame) -> Optional[RaceAlert]:
+        # Ignore empty GT7 pause/menu frames (fuel=0, max_fuel=0, speed=0) so Pitwall values stay frozen while paused!
+        if (
+            self._last_frame is not None
+            and self._last_valid_fuel_l > 0.05
+            and frame.fuel <= 0.05
+            and frame.max_fuel <= 1.0
+            and frame.speed_kmh < 1.0
+            and frame.current_lap == 0
+            and frame.game == self._last_frame.game
+        ):
+            return None
+
         self._last_frame = frame
         self._last_frame_mono = time.monotonic()
         self._is_demo = False
@@ -1182,7 +1194,12 @@ class RaceStrategyEngine:
     def get_state(self) -> RaceStrategyState:
         now = time.monotonic()
         connected = self._is_demo or (self._last_frame_mono > 0 and (now - self._last_frame_mono) < 4.0)
-        f = self._last_frame if connected else None
+        # Keep displaying the last known live race state for up to 15 minutes during Pause/Menu
+        # so the driver can calmly inspect fuel, tyres, gaps & Plan A/B/C while paused!
+        has_recent_frame = self._is_demo or (
+            self._last_frame is not None and self._last_frame_mono > 0 and (now - self._last_frame_mono) < 900.0
+        )
+        f = self._last_frame if has_recent_frame else None
         active_mode: Literal["practice", "race"] = "race" if self.is_race_mode_active() else "practice"
 
         if f is None:
