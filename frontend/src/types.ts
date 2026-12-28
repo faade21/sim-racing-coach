@@ -306,6 +306,7 @@ export interface RaceStrategyState {
   fuel_l: number
   max_fuel_l: number
   fuel_per_lap_l: number
+  fuel_burn_source?: string
   fuel_laps_remaining: number
   refuel_required_l: number
   pit_stops_remaining: number
@@ -325,6 +326,8 @@ export interface RaceStrategyState {
   gap_behind_s: number | null
   gap_behind_trend_s: number | null
   wheels: WheelStrategy[]
+  tyre_wear_available?: boolean
+  tyre_pressure_available?: boolean
   change_tyres_recommended: boolean
   tyre_recommendation: string
   pressure_adjustments: string[]

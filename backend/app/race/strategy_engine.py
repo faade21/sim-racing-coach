@@ -82,6 +82,7 @@ class RaceStrategyState(BaseModel):
     fuel_l: float = 0.0
     max_fuel_l: float = 0.0
     fuel_per_lap_l: float = 0.0
+    fuel_burn_source: str = "measuring"  # "laps" | "live_est" | "sim" | "measuring"
     fuel_laps_remaining: float = 0.0
     refuel_required_l: float = 0.0
     pit_stops_remaining: int = 0
@@ -105,6 +106,8 @@ class RaceStrategyState(BaseModel):
 
     # Tyres
     wheels: list[WheelStrategy] = Field(default_factory=list)
+    tyre_wear_available: bool = True
+    tyre_pressure_available: bool = True
     change_tyres_recommended: bool = False
     tyre_recommendation: str = "Reifendaten werden gesammelt..."
     pressure_adjustments: list[str] = Field(default_factory=list)
@@ -143,6 +146,14 @@ class RaceStrategyEngine:
 
         self._lap_times_s: deque[float] = deque(maxlen=6)
         self._fuel_burns_l: deque[float] = deque(maxlen=6)
+        self._race_session_sig: tuple[str, str, str] = ("", "", "")
+        self._last_valid_fuel_l: float = 0.0
+        self._last_valid_max_fuel_l: float = 0.0
+        self._stint_fuel_start_l: float = 0.0
+        self._stint_dist_m: float = 0.0
+        self._prev_pos_xz: Optional[tuple[float, float]] = None
+        self._prev_live_ts_ms: int = 0
+        self._live_fuel_per_lap_l: Optional[float] = None
         self._prev_lap_gap_ahead: Optional[float] = None
         self._prev_lap_gap_behind: Optional[float] = None
         self._gap_ahead_trend_s: Optional[float] = None
@@ -366,10 +377,65 @@ class RaceStrategyEngine:
         self._last_frame_mono = time.monotonic()
         self._is_demo = False
 
+        # Reset fuel burn history only when switching from an existing game/track/car to a different one
+        sig = (frame.game, frame.track_id or frame.track_name, frame.car_id or frame.car_model)
+        if any(sig):
+            if any(self._race_session_sig) and sig != self._race_session_sig:
+                self._fuel_burns_l.clear()
+                self._lap_times_s.clear()
+                self._last_valid_fuel_l = 0.0
+                self._last_valid_max_fuel_l = 0.0
+                self._stint_fuel_start_l = 0.0
+                self._stint_dist_m = 0.0
+                self._live_fuel_per_lap_l = None
+                self._prev_pos_xz = None
+                self._prev_live_ts_ms = 0
+            self._race_session_sig = sig
+
         in_pit_now = bool(frame.is_in_pit_lane or frame.is_in_pit)
         if self._was_in_pit_lane and not in_pit_now and self._pit_confirmed:
             self.reset_pit_confirm_on_pit_exit()
         self._was_in_pit_lane = in_pit_now
+
+        # Pause-resilient live fuel tracking (ignores transient fuel=0 frames from GT7 pause/menu!)
+        if frame.max_fuel > 1.0:
+            self._last_valid_max_fuel_l = frame.max_fuel
+        if frame.fuel > 0.05:
+            # Refuel / race restart detected -> reset intra-stint burn baseline
+            if self._last_valid_fuel_l > 0.05 and frame.fuel > self._last_valid_fuel_l + 4.0:
+                self._stint_fuel_start_l = frame.fuel
+                self._stint_dist_m = 0.0
+                self._live_fuel_per_lap_l = None
+            elif self._stint_fuel_start_l <= 0.05:
+                self._stint_fuel_start_l = frame.fuel
+            self._last_valid_fuel_l = frame.fuel
+
+            # Accumulate driven distance while moving on track to estimate high-multiplier fuel burn even in Lap 1
+            if not in_pit_now and frame.speed_kmh > 15.0:
+                step_m = 0.0
+                if frame.pos_x is not None and frame.pos_z is not None:
+                    if self._prev_pos_xz is not None:
+                        dx = frame.pos_x - self._prev_pos_xz[0]
+                        dz = frame.pos_z - self._prev_pos_xz[1]
+                        d = math.hypot(dx, dz)
+                        if 0.05 < d < 45.0:
+                            step_m = d
+                    self._prev_pos_xz = (frame.pos_x, frame.pos_z)
+                elif self._prev_live_ts_ms > 0 and frame.ts_ms > self._prev_live_ts_ms:
+                    dt = min((frame.ts_ms - self._prev_live_ts_ms) / 1000.0, 0.5)
+                    step_m = (frame.speed_kmh / 3.6) * dt
+                self._prev_live_ts_ms = frame.ts_ms
+                self._stint_dist_m += step_m
+
+                burned = self._stint_fuel_start_l - frame.fuel
+                if self._stint_dist_m >= 600.0 and burned >= 0.25:
+                    est_track_m = frame.track_length_m if frame.track_length_m > 300.0 else 5500.0
+                    est_per_lap = (burned / self._stint_dist_m) * est_track_m
+                    if 0.2 < est_per_lap < 85.0:
+                        self._live_fuel_per_lap_l = est_per_lap
+            else:
+                self._prev_pos_xz = None
+                self._prev_live_ts_ms = frame.ts_ms
 
         if not self.is_race_mode_active() or not self.config.urgent_flag_radio_enabled:
             return None
@@ -431,7 +497,8 @@ class RaceStrategyEngine:
     def on_lap_finished(self, lap_time_s: float, fuel_used_l: float) -> Optional[RaceAlert]:
         if 20.0 < lap_time_s < 600.0:
             self._lap_times_s.append(lap_time_s)
-        if 0.2 < fuel_used_l < 15.0:
+        # Support normal sims (1-5 L/lap) AND GT7 high fuel-consumption multipliers (up to 10x / ~80 L/lap!)
+        if 0.2 < fuel_used_l < 85.0:
             self._fuel_burns_l.append(fuel_used_l)
 
         # Update lap-over-lap closing rates for car ahead & behind
@@ -657,20 +724,30 @@ class RaceStrategyEngine:
                 last_tactical_updated_at=self._last_tactical_updated_at,
             )
 
-        # Average lap time & fuel burn per lap
+        # Effective fuel level (resilient against transient fuel=0 during GT7 pause!)
+        effective_fuel = f.fuel if f.fuel > 0.05 else self._last_valid_fuel_l
+        effective_max_fuel = f.max_fuel if f.max_fuel > 1.0 else self._last_valid_max_fuel_l
+
+        # Average lap time & fuel burn per lap (never fabricate a 3.0 L/lap guess!)
         avg_lap_s = (
             sum(self._lap_times_s) / len(self._lap_times_s)
             if self._lap_times_s
             else (f.last_lap_time_s if f.last_lap_time_s > 20.0 else (f.best_lap_time_s if f.best_lap_time_s > 20.0 else 120.0))
         )
+        fuel_burn_source = "measuring"
         if self._fuel_burns_l:
             fuel_per_lap = sum(self._fuel_burns_l) / len(self._fuel_burns_l)
-        elif f.sim_est_fuel_laps and f.sim_est_fuel_laps > 0.2 and f.fuel > 0:
-            fuel_per_lap = f.fuel / f.sim_est_fuel_laps
+            fuel_burn_source = "laps"
+        elif self._live_fuel_per_lap_l is not None and self._live_fuel_per_lap_l > 0.2:
+            fuel_per_lap = self._live_fuel_per_lap_l
+            fuel_burn_source = "live_est"
+        elif f.sim_est_fuel_laps and f.sim_est_fuel_laps > 0.1 and effective_fuel > 0.05:
+            fuel_per_lap = effective_fuel / f.sim_est_fuel_laps
+            fuel_burn_source = "sim"
         else:
-            fuel_per_lap = 3.0
+            fuel_per_lap = 0.0
 
-        fuel_laps_rem = (f.fuel / fuel_per_lap) if fuel_per_lap > 0.05 else 0.0
+        fuel_laps_rem = (effective_fuel / fuel_per_lap) if (fuel_per_lap > 0.05 and effective_fuel > 0.05) else 0.0
 
         # Determine remaining race laps automatically from SimHub (or optional manual override)
         laps_rem_race: Optional[float] = None
@@ -701,17 +778,17 @@ class RaceStrategyEngine:
         fuel_status: Literal["ok", "pit_soon", "box_now", "unknown"] = "unknown"
         pit_rec = "Spritdaten werden erfasst..."
 
-        if f.fuel > 0.0:
+        if effective_fuel > 0.05 and fuel_per_lap > 0.05:
             if laps_rem_race is not None:
                 needed_l = (laps_rem_race + safety) * fuel_per_lap
-                deficit_raw = max(0.0, needed_l - f.fuel)
+                deficit_raw = max(0.0, needed_l - effective_fuel)
                 refuel_req = round(deficit_raw, 1)
                 if refuel_req <= 0.2:
                     pit_stops = 0
                     fuel_status = "ok"
                     pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
                 else:
-                    tank_cap = f.max_fuel if f.max_fuel > 10.0 else 110.0
+                    tank_cap = effective_max_fuel if effective_max_fuel > 10.0 else 110.0
                     pit_stops = max(1, math.ceil(refuel_req / max(tank_cap * 0.9, 20.0)))
                     pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
 
@@ -727,7 +804,7 @@ class RaceStrategyEngine:
                         pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L)."
                     else:
                         fuel_status = "ok"
-                        pit_rec = f"1 Stopp nötig (+{refuel_req:.1f} L), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
+                        pit_rec = f"{pit_stops} Stopp(s) nötig (+{refuel_req:.1f} L), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
             else:
                 # Race length unknown (e.g. practice/open GT7): warn purely by tank range
                 pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
@@ -740,6 +817,8 @@ class RaceStrategyEngine:
                 else:
                     fuel_status = "ok"
                     pit_rec = f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde)."
+        elif effective_fuel > 0.05:
+            pit_rec = f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)..."
 
         # Active flags
         active_flags: list[str] = []
@@ -767,6 +846,8 @@ class RaceStrategyEngine:
             ("RL", f.tyre_temp_rl, f.tyre_press_rl, f.tyre_wear_rl),
             ("RR", f.tyre_temp_rr, f.tyre_press_rr, f.tyre_wear_rr),
         ]
+        tyre_wear_available = any(wear > 0.1 for _, _, _, wear in wheel_defs)
+        tyre_pressure_available = any(psi > 5.0 for _, _, psi, _ in wheel_defs)
         wheels: list[WheelStrategy] = []
         press_adj: list[str] = []
         need_tyre_change = False
@@ -775,7 +856,7 @@ class RaceStrategyEngine:
         for pos, temp, psi, wear in wheel_defs:
             p_delta = round(psi - target_psi, 2) if psi > 5.0 else 0.0
             status: Literal["ok", "warm", "hot", "cold", "worn"] = "ok"
-            if 0.1 < wear <= wear_thresh:
+            if tyre_wear_available and 0.1 < wear <= wear_thresh:
                 status = "worn"
                 need_tyre_change = True
                 tyre_reasons.append(f"{pos} Verschleiß ({wear:.0f}%)")
@@ -803,7 +884,16 @@ class RaceStrategyEngine:
                 )
             )
 
-        if need_tyre_change:
+        if not tyre_wear_available:
+            if need_tyre_change:
+                tyre_rec = (
+                    "Reifenverschleiß vom Spiel nicht verfügbar — Achtung: "
+                    + ", ".join(tyre_reasons[:2])
+                    + " (Wechsel im Spiel-HUD prüfen)."
+                )
+            else:
+                tyre_rec = "Reifenverschleiß wird von diesem Simulator (z. B. GT7) nicht geliefert — nur Reifentemperatur aktiv."
+        elif need_tyre_change:
             tyre_rec = "Reifenwechsel beim Stopp EMPFOHLEN (" + ", ".join(tyre_reasons[:2]) + ")."
         else:
             tyre_rec = "Reifen im grünen Fenster — beim Stopp reicht reines Nachtanken (Splash & Dash)."
@@ -828,9 +918,10 @@ class RaceStrategyEngine:
             tyre_compound=f.tyre_compound,
             active_flags=active_flags,
             faster_car_behind=f.faster_car_behind,
-            fuel_l=round(f.fuel, 2),
-            max_fuel_l=round(f.max_fuel, 1),
+            fuel_l=round(effective_fuel, 2),
+            max_fuel_l=round(effective_max_fuel, 1),
             fuel_per_lap_l=round(fuel_per_lap, 2),
+            fuel_burn_source=fuel_burn_source,
             fuel_laps_remaining=round(fuel_laps_rem, 1),
             refuel_required_l=refuel_req,
             pit_stops_remaining=pit_stops,
@@ -850,6 +941,8 @@ class RaceStrategyEngine:
             gap_behind_s=round(f.gap_behind_s, 2) if f.gap_behind_s is not None else None,
             gap_behind_trend_s=self._gap_behind_trend_s,
             wheels=wheels,
+            tyre_wear_available=tyre_wear_available,
+            tyre_pressure_available=tyre_pressure_available,
             change_tyres_recommended=need_tyre_change,
             tyre_recommendation=tyre_rec,
             pressure_adjustments=press_adj,

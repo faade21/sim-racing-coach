@@ -849,3 +849,69 @@ def test_sessions_sorted_by_started_at_and_date_range_filter(tmp_path: Path, mon
         assert r.status_code == 200
         ids = [s["id"] for s in r.json()]
         assert ids == [s_new, s_mid]
+
+
+def test_gt7_high_fuel_multiplier_pause_resilience_and_no_tyre_wear(tmp_path: Path, monkeypatch):
+    from app.config import settings
+    from app.race.strategy_engine import RaceStrategyEngine
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    eng = RaceStrategyEngine()
+    eng.config.mode = "race"
+
+    # Simulate GT7 6x fuel burn (~17.3 L/lap across 4 laps, zero tyre wear & pressure telemetry)
+    for burn in (17.63, 17.61, 17.16, 16.81):
+        eng.on_lap_finished(112.0, burn)
+
+    # Current tank: 15.5 L left -> ~0.9 laps remaining (NOT 4-5 laps!)
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            speed_kmh=220.0,
+            fuel=15.5,
+            max_fuel=100.0,
+            tyre_temp_fl=78.0,
+            tyre_temp_fr=77.0,
+            tyre_temp_rl=74.0,
+            tyre_temp_rr=74.0,
+            tyre_wear_fl=0.0,
+            tyre_wear_fr=0.0,
+            tyre_wear_rl=0.0,
+            tyre_wear_rr=0.0,
+            tyre_press_fl=0.0,
+            tyre_press_fr=0.0,
+            tyre_press_rl=0.0,
+            tyre_press_rr=0.0,
+        )
+    )
+
+    # Simulate transient GT7 pause frame reporting fuel=0.0 & speed=0.0
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            speed_kmh=0.0,
+            fuel=0.0,
+            max_fuel=100.0,
+            tyre_temp_fl=78.0,
+            tyre_temp_fr=77.0,
+            tyre_temp_rl=74.0,
+            tyre_temp_rr=74.0,
+        )
+    )
+
+    st = eng.get_state()
+    assert abs(st.fuel_l - 15.5) < 0.05  # Pause fuel=0 did NOT corrupt tank level!
+    assert 16.5 <= st.fuel_per_lap_l <= 18.0
+    assert 0.8 <= st.fuel_laps_remaining <= 1.0  # Matches GT7's ~0.9 laps!
+    assert st.fuel_status == "box_now"
+    assert st.tyre_wear_available is False
+    assert st.tyre_pressure_available is False
+    assert "nicht geliefert" in st.tyre_recommendation

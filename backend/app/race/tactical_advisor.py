@@ -39,7 +39,11 @@ def _build_deterministic_variants(state: RaceStrategyState, focus_note: str) -> 
     refuel = round(state.refuel_required_l, 1)
     safe_stop_lap = cur_lap + max(0, int(fuel_laps - state.config.safety_margin_laps))
     early_stop_lap = max(cur_lap + 1, safe_stop_lap - 2)
-    tyre_txt = "4 frische Reifen" if state.change_tyres_recommended else "Ohne Reifenwechsel (Splash & Dash)"
+    tyre_txt = (
+        "Reifen nach Spiel-HUD prüfen (kein Verschleiß-Signal)"
+        if not state.tyre_wear_available
+        else ("4 frische Reifen" if state.change_tyres_recommended else "Ohne Reifenwechsel (Splash & Dash)")
+    )
     press_note = f" ({', '.join(state.pressure_adjustments[:2])})" if state.pressure_adjustments else ""
 
     if state.pit_stops_remaining == 0 and state.fuel_l > 0:

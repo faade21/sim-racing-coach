@@ -186,6 +186,10 @@ class LapSlicer:
                 step = max(frame.speed_kmh, 0.0) / 3.6 * dt
             dist = prev_dist + step
 
+        # Capture first valid fuel reading of the lap (guards against GT7 fuel=0 right after pause)
+        if self._buf.start_fuel <= 0.05 and frame.fuel > 0.05:
+            self._buf.start_fuel = frame.fuel
+
         self._buf.frames.append(frame)
         self._buf.cum_dist_m.append(dist)
 
@@ -330,7 +334,12 @@ class LapSlicer:
         avg_tyre = float(np.mean(valid_tyres)) if valid_tyres.size else 0.0
         max_tyre = float(np.max(valid_tyres)) if valid_tyres.size else 0.0
 
-        fuel_used = max(0.0, self._buf.start_fuel - frames[-1].fuel) if self._buf.start_fuel > 0 else 0.0
+        end_fuel = 0.0
+        for f_tail in reversed(frames):
+            if f_tail.fuel > 0.05:
+                end_fuel = f_tail.fuel
+                break
+        fuel_used = max(0.0, self._buf.start_fuel - end_fuel) if (self._buf.start_fuel > 0.05 and end_fuel > 0.05) else 0.0
         parquet_path = save_lap_trace(self._session_id, self._buf.lap_number, df)
 
         lap_id = self.db.insert_lap(

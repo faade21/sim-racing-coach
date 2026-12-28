@@ -322,11 +322,13 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             <div className="p-2.5 rounded-lg bg-carbon-950 border border-carbon-800">
               <div className="text-[10px] text-slate-500">Reichweite</div>
               <div className="text-xl font-bold text-slate-100">
-                {state.fuel_laps_remaining.toFixed(1)}{' '}
+                {state.fuel_per_lap_l > 0.05 ? state.fuel_laps_remaining.toFixed(1) : '—'}{' '}
                 <span className="text-xs font-normal text-slate-400">Runden</span>
               </div>
               <div className="text-[10px] text-slate-400 mt-1">
-                Ø {state.fuel_per_lap_l.toFixed(2)} L / Runde
+                {state.fuel_per_lap_l > 0.05
+                  ? `Ø ${state.fuel_per_lap_l.toFixed(2)} L / Runde${state.fuel_burn_source === 'live_est' ? ' (Live)' : ''}`
+                  : 'Verbrauch wird ermittelt...'}
               </div>
             </div>
 
@@ -465,7 +467,10 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
               Reifen- &amp; Druckstrategie
             </h2>
             <span className="text-[10px] font-mono text-slate-400">
-              {state.tyre_compound || 'Slicks'} • Ziel {state.config.target_tyre_psi.toFixed(1)} PSI
+              {state.tyre_compound || 'Slicks'}
+              {state.tyre_pressure_available !== false
+                ? ` • Ziel ${state.config.target_tyre_psi.toFixed(1)} PSI`
+                : ' • nur Temperatur'}
             </span>
           </div>
 
@@ -473,7 +478,9 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             className={`p-2.5 rounded-lg border text-xs font-semibold ${
               state.change_tyres_recommended
                 ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                : state.tyre_wear_available === false
+                  ? 'bg-carbon-800 border-carbon-700 text-slate-300'
+                  : 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
             }`}
           >
             {state.tyre_recommendation}
@@ -500,16 +507,22 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                   <div className="flex items-center justify-between text-[11px]">
                     <span className="font-bold text-slate-300">{w.position}</span>
                     <span className="text-slate-400">
-                      {w.wear_pct > 0 ? `${w.wear_pct.toFixed(0)}% Rest` : '—'}
+                      {state.tyre_wear_available === false
+                        ? 'Verschleiß n. v.'
+                        : w.wear_pct > 0
+                          ? `${w.wear_pct.toFixed(0)}% Rest`
+                          : '—'}
                     </span>
                   </div>
                   <div className="mt-1 flex items-baseline justify-between">
                     <span className="text-base font-bold text-slate-100">
                       {w.temp_c > 0 ? `${w.temp_c.toFixed(0)}°C` : '—'}
                     </span>
-                    <span className="text-xs text-cyan-300">
-                      {w.pressure_psi > 0 ? `${w.pressure_psi.toFixed(1)} PSI` : '—'}
-                    </span>
+                    {state.tyre_pressure_available !== false && (
+                      <span className="text-xs text-cyan-300">
+                        {w.pressure_psi > 0 ? `${w.pressure_psi.toFixed(1)} PSI` : '—'}
+                      </span>
+                    )}
                   </div>
                   {w.pressure_psi > 5 && (
                     <div
