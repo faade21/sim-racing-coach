@@ -21,6 +21,8 @@ class RaceConfig(BaseModel):
     safety_margin_laps: float = 1.0
     target_tyre_psi: float = 26.8
     tyre_change_wear_threshold_pct: float = 40.0
+    mandatory_pit_stops: int = 0
+    mandatory_tyre_change: bool = False
     urgent_flag_radio_enabled: bool = True
     auto_tactics_enabled: bool = True
 
@@ -32,6 +34,9 @@ class RaceConfigUpdate(BaseModel):
     safety_margin_laps: Optional[float] = None
     target_tyre_psi: Optional[float] = None
     tyre_change_wear_threshold_pct: Optional[float] = None
+    mandatory_pit_stops: Optional[int] = None
+    mandatory_tyre_change: Optional[bool] = None
+    pit_stops_completed: Optional[int] = None
     urgent_flag_radio_enabled: Optional[bool] = None
     auto_tactics_enabled: Optional[bool] = None
 
@@ -86,6 +91,8 @@ class RaceStrategyState(BaseModel):
     fuel_laps_remaining: float = 0.0
     refuel_required_l: float = 0.0
     pit_stops_remaining: int = 0
+    pit_stops_completed: int = 0
+    mandatory_stops_remaining: int = 0
     pit_window_laps_left: Optional[float] = None
     fuel_save_possible: bool = False
     fuel_save_deficit_l: float = 0.0
@@ -104,10 +111,15 @@ class RaceStrategyState(BaseModel):
     gap_behind_s: Optional[float] = None
     gap_behind_trend_s: Optional[float] = None  # negative = car behind closing in!
 
-    # Tyres
+    # Tyres & Pace-Estimated Degradation (works even on GT7 without tyre wear sensors!)
     wheels: list[WheelStrategy] = Field(default_factory=list)
     tyre_wear_available: bool = True
     tyre_pressure_available: bool = True
+    stint_laps: int = 0
+    stint_base_lap_s: Optional[float] = None
+    tyre_deg_delta_s: float = 0.0
+    tyre_deg_rate_s_per_lap: float = 0.0
+    tyre_deg_status: Literal["unknown", "fresh", "gradual", "cliff"] = "unknown"
     change_tyres_recommended: bool = False
     tyre_recommendation: str = "Reifendaten werden gesammelt..."
     pressure_adjustments: list[str] = Field(default_factory=list)
@@ -175,10 +187,14 @@ class RaceStrategyEngine:
         self._strategy_seq_initialized: bool = False
         self._tactic_cooldown_mono: float = 0.0
 
-        # Pit Confirm state ("Box this lap" confirmed from wheel / Pitwall)
+        # Pit Confirm & Stint/Mandatory Pit Stop tracking
         self._pit_confirmed: bool = False
         self._pit_confirm_checklist: str = ""
         self._was_in_pit_lane: bool = False
+        self._pit_stops_completed: int = 0
+        self._entered_pit_after_racing: bool = False
+        self._stint_lap_times: list[float] = []
+        self._cliff_tactic_triggered: bool = False
 
         # Manual timer baseline when user sets manual time override
         self._manual_start_mono: float = time.monotonic()
@@ -254,10 +270,25 @@ class RaceStrategyEngine:
             return (f"Runde {completed_lap_num}: Initialer Renn-Strategieplan", True)
 
         if (
+            not self._cliff_tactic_triggered
+            and not self._pit_confirmed
+            and st.tyre_deg_status == "cliff"
+        ):
+            self._cliff_tactic_triggered = True
+            self._last_tactic_lap = completed_lap_num
+            return (
+                f"Runde {completed_lap_num}: Reifen-Einbruch erkannt (+{st.tyre_deg_delta_s:.1f}s/R) — Stopp prüfen",
+                True,
+            )
+
+        if (
             not self._pit_window_plan_done
             and not self._pit_confirmed
             and st.pit_stops_remaining > 0
-            and st.fuel_laps_remaining <= st.config.safety_margin_laps + 4.0
+            and (
+                st.fuel_laps_remaining <= st.config.safety_margin_laps + 4.0
+                or (st.mandatory_stops_remaining > 0 and st.laps_remaining_in_race is not None and st.laps_remaining_in_race <= 4.5)
+            )
         ):
             self._pit_window_plan_done = True
             self._last_tactic_lap = completed_lap_num
@@ -294,6 +325,8 @@ class RaceStrategyEngine:
 
     def update_config(self, patch: RaceConfigUpdate) -> RaceConfig:
         updates = patch.model_dump(exclude_none=True)
+        if "pit_stops_completed" in updates:
+            self._pit_stops_completed = max(0, int(updates.pop("pit_stops_completed")))
         merged = self.config.model_dump()
         merged.update(updates)
         self.config = RaceConfig.model_validate(merged)
@@ -367,22 +400,68 @@ class RaceStrategyEngine:
         )
 
     def reset_pit_confirm_on_pit_exit(self) -> None:
-        """Auto-resets Pit Confirm once the driver leaves the pit lane for a fresh stint."""
+        """Auto-resets Pit Confirm & stint degradation once the driver leaves the pit lane for a fresh stint."""
         self._pit_confirmed = False
         self._pit_confirm_checklist = ""
         self._pit_window_plan_done = False
+        self._cliff_tactic_triggered = False
+        self._stint_lap_times.clear()
+
+    def _compute_pace_degradation(self) -> tuple[int, Optional[float], float, float, Literal["unknown", "fresh", "gradual", "cliff"]]:
+        """
+        Estimates tyre degradation purely from stint lap-time progression (ideal for GT7 where
+        tyre wear telemetry is unavailable). Filters out single-lap traffic/spin outliers.
+        """
+        n = len(self._stint_lap_times)
+        if n == 0:
+            return (0, None, 0.0, 0.0, "unknown")
+        if n < 3:
+            return (n, round(min(self._stint_lap_times), 3), 0.0, 0.0, "fresh")
+
+        # Stint fresh-tyre baseline = fastest lap in the opening 4 laps of the stint
+        opening = self._stint_lap_times[: min(4, n)]
+        base_s = min(opening)
+        base_idx = self._stint_lap_times.index(base_s)
+
+        # Look at last 2-3 laps, filtering single-lap spin/traffic spikes (> +4.5s) unless persistent
+        tail = self._stint_lap_times[-3:]
+        clean_tail = [t for t in tail if t <= base_s + 4.5]
+        if not clean_tail:
+            # All recent laps are >4.5s slower -> extreme tyre cliff or rain
+            clean_tail = tail[-2:]
+
+        recent_avg = sum(clean_tail) / len(clean_tail)
+        deg_delta = max(0.0, recent_avg - base_s)
+        laps_since_best = max(1, (n - 1) - base_idx)
+        deg_rate = deg_delta / laps_since_best
+
+        last_two = self._stint_lap_times[-2:]
+        persistent_cliff = len(last_two) == 2 and all(t >= base_s + 0.85 for t in last_two)
+
+        if deg_delta >= 1.1 and persistent_cliff:
+            status: Literal["unknown", "fresh", "gradual", "cliff"] = "cliff"
+        elif deg_delta >= 0.4:
+            status = "gradual"
+        else:
+            status = "fresh"
+
+        return (n, round(base_s, 3), round(deg_delta, 2), round(deg_rate, 2), status)
 
     def process_live_frame(self, frame: TelemetryFrame) -> Optional[RaceAlert]:
         self._last_frame = frame
         self._last_frame_mono = time.monotonic()
         self._is_demo = False
 
-        # Reset fuel burn history only when switching from an existing game/track/car to a different one
+        # Reset fuel burn & stint history only when switching from an existing game/track/car to a different one
         sig = (frame.game, frame.track_id or frame.track_name, frame.car_id or frame.car_model)
         if any(sig):
             if any(self._race_session_sig) and sig != self._race_session_sig:
                 self._fuel_burns_l.clear()
                 self._lap_times_s.clear()
+                self._stint_lap_times.clear()
+                self._pit_stops_completed = 0
+                self._entered_pit_after_racing = False
+                self._cliff_tactic_triggered = False
                 self._last_valid_fuel_l = 0.0
                 self._last_valid_max_fuel_l = 0.0
                 self._stint_fuel_start_l = 0.0
@@ -393,8 +472,16 @@ class RaceStrategyEngine:
             self._race_session_sig = sig
 
         in_pit_now = bool(frame.is_in_pit_lane or frame.is_in_pit)
-        if self._was_in_pit_lane and not in_pit_now and self._pit_confirmed:
-            self.reset_pit_confirm_on_pit_exit()
+        if in_pit_now and not self._was_in_pit_lane:
+            if len(self._stint_lap_times) >= 1 or self._stint_dist_m >= 800.0 or frame.completed_laps >= 1:
+                self._entered_pit_after_racing = True
+        if self._was_in_pit_lane and not in_pit_now:
+            if self._entered_pit_after_racing:
+                self._pit_stops_completed += 1
+                self._entered_pit_after_racing = False
+                self.reset_pit_confirm_on_pit_exit()
+            elif self._pit_confirmed:
+                self.reset_pit_confirm_on_pit_exit()
         self._was_in_pit_lane = in_pit_now
 
         # Pause-resilient live fuel tracking (ignores transient fuel=0 frames from GT7 pause/menu!)
@@ -497,6 +584,9 @@ class RaceStrategyEngine:
     def on_lap_finished(self, lap_time_s: float, fuel_used_l: float) -> Optional[RaceAlert]:
         if 20.0 < lap_time_s < 600.0:
             self._lap_times_s.append(lap_time_s)
+            self._stint_lap_times.append(lap_time_s)
+            if len(self._stint_lap_times) > 40:
+                self._stint_lap_times = self._stint_lap_times[-40:]
         # Support normal sims (1-5 L/lap) AND GT7 high fuel-consumption multipliers (up to 10x / ~80 L/lap!)
         if 0.2 < fuel_used_l < 85.0:
             self._fuel_burns_l.append(fuel_used_l)
@@ -768,10 +858,12 @@ class RaceStrategyEngine:
             laps_rem_race = float(f.remaining_laps)
             dist_source = "simhub_laps"
 
-        # Fuel & pit window calculation
+        # Fuel & pit window calculation (including Mandatory Pit Stops!)
         safety = self.config.safety_margin_laps
         refuel_req = 0.0
-        pit_stops = 0
+        fuel_pit_stops = 0
+        mandatory_stops_rem = max(0, self.config.mandatory_pit_stops - self._pit_stops_completed)
+        pit_stops = mandatory_stops_rem
         pit_window_left: Optional[float] = None
         fuel_save_possible = False
         fuel_save_deficit = 0.0
@@ -784,41 +876,58 @@ class RaceStrategyEngine:
                 deficit_raw = max(0.0, needed_l - effective_fuel)
                 refuel_req = round(deficit_raw, 1)
                 if refuel_req <= 0.2:
-                    pit_stops = 0
-                    fuel_status = "ok"
-                    pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
+                    fuel_pit_stops = 0
+                    pit_stops = mandatory_stops_rem
+                    if mandatory_stops_rem > 0:
+                        pit_window_left = round(max(0.0, laps_rem_race - 1.0), 1)
+                        if laps_rem_race <= 1.5:
+                            fuel_status = "box_now"
+                            pit_rec = f"PFLICHTSTOPP OFFEN ({mandatory_stops_rem}×) — BOX DIESE RUNDE!"
+                        elif laps_rem_race <= 3.5:
+                            fuel_status = "pit_soon"
+                            pit_rec = f"Sprit reicht, aber noch {mandatory_stops_rem} Pflichtstopp offen (~{laps_rem_race:.0f} R Rest)!"
+                        else:
+                            fuel_status = "ok"
+                            pit_rec = f"Sprit reicht bis Ziel, aber noch {mandatory_stops_rem} Pflichtstopp offen (Stopp flexibel planbar)."
+                    else:
+                        fuel_status = "ok"
+                        pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
                 else:
                     tank_cap = effective_max_fuel if effective_max_fuel > 10.0 else 110.0
-                    pit_stops = max(1, math.ceil(refuel_req / max(tank_cap * 0.9, 20.0)))
+                    fuel_pit_stops = max(1, math.ceil(refuel_req / max(tank_cap * 0.9, 20.0)))
+                    pit_stops = max(fuel_pit_stops, mandatory_stops_rem)
                     pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
 
-                    if refuel_req <= fuel_per_lap * 1.15:
+                    if refuel_req <= fuel_per_lap * 1.15 and mandatory_stops_rem == 0:
                         fuel_save_possible = True
                         fuel_save_deficit = refuel_req
 
+                    mand_note = f" (deckt {mandatory_stops_rem} Pflichtstopp)" if mandatory_stops_rem > 0 else ""
                     if fuel_laps_rem <= safety + 0.4:
                         fuel_status = "box_now"
-                        pit_rec = f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken."
+                        pit_rec = f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken{mand_note}."
                     elif fuel_laps_rem <= safety + 3.2:
                         fuel_status = "pit_soon"
-                        pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L)."
+                        pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L{mand_note})."
                     else:
                         fuel_status = "ok"
-                        pit_rec = f"{pit_stops} Stopp(s) nötig (+{refuel_req:.1f} L), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
+                        pit_rec = f"{pit_stops} Stopp(s) nötig (+{refuel_req:.1f} L{mand_note}), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
             else:
-                # Race length unknown (e.g. practice/open GT7): warn purely by tank range
+                # Race length unknown (e.g. practice/open GT7): warn purely by tank range + mandatory stops
                 pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
+                mand_suffix = f" • {mandatory_stops_rem} Pflichtstopp offen" if mandatory_stops_rem > 0 else ""
                 if fuel_laps_rem <= safety + 0.4:
                     fuel_status = "box_now"
                     pit_rec = f"Tank fast leer ({fuel_laps_rem:.1f} Runden) — BOX DIESE RUNDE!"
                 elif fuel_laps_rem <= safety + 3.0:
                     fuel_status = "pit_soon"
-                    pit_rec = f"Noch ~{fuel_laps_rem:.1f} Runden Sprit im Tank."
+                    pit_rec = f"Noch ~{fuel_laps_rem:.1f} Runden Sprit im Tank{mand_suffix}."
                 else:
                     fuel_status = "ok"
-                    pit_rec = f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde)."
+                    pit_rec = f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde){mand_suffix}."
         elif effective_fuel > 0.05:
-            pit_rec = f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)..."
+            mand_suffix = f" ({mandatory_stops_rem} Pflichtstopp offen)" if mandatory_stops_rem > 0 else ""
+            pit_rec = f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)...{mand_suffix}"
 
         # Active flags
         active_flags: list[str] = []
@@ -884,15 +993,31 @@ class RaceStrategyEngine:
                 )
             )
 
+        stint_laps, stint_base_lap_s, tyre_deg_delta_s, tyre_deg_rate, tyre_deg_status = (
+            self._compute_pace_degradation()
+        )
+        if self.config.mandatory_tyre_change and mandatory_stops_rem > 0:
+            need_tyre_change = True
+            tyre_reasons.insert(0, "Pflicht-Reifenwechsel")
+        if tyre_deg_status == "cliff":
+            need_tyre_change = True
+            tyre_reasons.append(f"Pace-Einbruch +{tyre_deg_delta_s:.1f}s/R")
+
         if not tyre_wear_available:
             if need_tyre_change:
                 tyre_rec = (
-                    "Reifenverschleiß vom Spiel nicht verfügbar — Achtung: "
+                    "Reifenwechsel EMPFOHLEN ("
                     + ", ".join(tyre_reasons[:2])
-                    + " (Wechsel im Spiel-HUD prüfen)."
+                    + " — Verschleiß via Rundenzeiten geschätzt)."
                 )
+            elif tyre_deg_status == "gradual":
+                tyre_rec = (
+                    f"Reifen bauen spürbar ab (+{tyre_deg_delta_s:.2f}s/R seit Stint-Basis • ~{tyre_deg_rate:.2f}s/R Verlust)."
+                )
+            elif stint_laps >= 3:
+                tyre_rec = f"Pace stabil (Stint-Runde {stint_laps}, +{tyre_deg_delta_s:.2f}s zur Basis) — Verschleiß via Rundenzeiten geschätzt."
             else:
-                tyre_rec = "Reifenverschleiß wird von diesem Simulator (z. B. GT7) nicht geliefert — nur Reifentemperatur aktiv."
+                tyre_rec = "Kein Verschleiß-Signal (GT7) — Pace-Degradation startet ab Runde 3 des Stints."
         elif need_tyre_change:
             tyre_rec = "Reifenwechsel beim Stopp EMPFOHLEN (" + ", ".join(tyre_reasons[:2]) + ")."
         else:
@@ -925,6 +1050,8 @@ class RaceStrategyEngine:
             fuel_laps_remaining=round(fuel_laps_rem, 1),
             refuel_required_l=refuel_req,
             pit_stops_remaining=pit_stops,
+            pit_stops_completed=self._pit_stops_completed,
+            mandatory_stops_remaining=mandatory_stops_rem,
             pit_window_laps_left=pit_window_left,
             fuel_save_possible=fuel_save_possible,
             fuel_save_deficit_l=fuel_save_deficit,
@@ -943,6 +1070,11 @@ class RaceStrategyEngine:
             wheels=wheels,
             tyre_wear_available=tyre_wear_available,
             tyre_pressure_available=tyre_pressure_available,
+            stint_laps=stint_laps,
+            stint_base_lap_s=stint_base_lap_s,
+            tyre_deg_delta_s=tyre_deg_delta_s,
+            tyre_deg_rate_s_per_lap=tyre_deg_rate,
+            tyre_deg_status=tyre_deg_status,
             change_tyres_recommended=need_tyre_change,
             tyre_recommendation=tyre_rec,
             pressure_adjustments=press_adj,

@@ -223,7 +223,7 @@ export const api = {
 
   getRaceState: () => req<RaceStrategyState>('/api/race/state'),
 
-  updateRaceConfig: (patch: Partial<RaceConfig>) =>
+  updateRaceConfig: (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) =>
     req<RaceStrategyState>('/api/race/config', {
       method: 'PUT',
       body: JSON.stringify(patch),

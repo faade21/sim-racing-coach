@@ -261,6 +261,8 @@ export interface RaceConfig {
   safety_margin_laps: number
   target_tyre_psi: number
   tyre_change_wear_threshold_pct: number
+  mandatory_pit_stops: number
+  mandatory_tyre_change: boolean
   urgent_flag_radio_enabled: boolean
   auto_tactics_enabled: boolean
 }
@@ -310,6 +312,8 @@ export interface RaceStrategyState {
   fuel_laps_remaining: number
   refuel_required_l: number
   pit_stops_remaining: number
+  pit_stops_completed?: number
+  mandatory_stops_remaining?: number
   pit_window_laps_left: number | null
   fuel_save_possible: boolean
   fuel_save_deficit_l: number
@@ -328,6 +332,11 @@ export interface RaceStrategyState {
   wheels: WheelStrategy[]
   tyre_wear_available?: boolean
   tyre_pressure_available?: boolean
+  stint_laps?: number
+  stint_base_lap_s?: number | null
+  tyre_deg_delta_s?: number
+  tyre_deg_rate_s_per_lap?: number
+  tyre_deg_status?: 'unknown' | 'fresh' | 'gradual' | 'cliff'
   change_tyres_recommended: boolean
   tyre_recommendation: string
   pressure_adjustments: string[]

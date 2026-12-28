@@ -103,7 +103,7 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
     }
   }, [])
 
-  const updateCfg = async (patch: Partial<RaceConfig>) => {
+  const updateCfg = async (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) => {
     const next = await api.updateRaceConfig(patch)
     setState(next)
   }
@@ -339,6 +339,11 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
               </div>
               <div className="text-[10px] text-slate-400 mt-0.5">
                 Stopps offen: {state.pit_stops_remaining}
+                {(state.config.mandatory_pit_stops ?? 0) > 0 && (
+                  <span className="text-amber-300 ml-1">
+                    (Pflicht: {state.pit_stops_completed ?? 0}/{state.config.mandatory_pit_stops})
+                  </span>
+                )}
               </div>
             </div>
 
@@ -544,6 +549,39 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
               Stopp-Druckkorrektur: {state.pressure_adjustments.join(' • ')}
             </div>
           )}
+
+          {/* Pace-Based Tyre Degradation Meter (crucial for GT7 & endurance stints) */}
+          <div className="p-2.5 rounded-lg bg-carbon-950 border border-carbon-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div>
+              <span className="text-[10px] uppercase tracking-wider text-slate-400 block">
+                Pace-Verschleiß (Stint-Runde {state.stint_laps ?? 0})
+              </span>
+              <span className="font-mono text-slate-200">
+                {(state.stint_laps ?? 0) >= 3
+                  ? `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/R vs Basis (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R Abbau)`
+                  : 'Sammelt Stint-Basispace (ab Runde 3)'}
+              </span>
+            </div>
+            <span
+              className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                state.tyre_deg_status === 'cliff'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/50'
+                  : state.tyre_deg_status === 'gradual'
+                    ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                    : state.tyre_deg_status === 'fresh'
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                      : 'bg-carbon-800 text-slate-400 border border-carbon-700'
+              }`}
+            >
+              {state.tyre_deg_status === 'cliff'
+                ? 'REIFEN-CLIFF!'
+                : state.tyre_deg_status === 'gradual'
+                  ? 'BAUT AB'
+                  : state.tyre_deg_status === 'fresh'
+                    ? 'FRISCH / STABIL'
+                    : 'ERMITTLE'}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -797,6 +835,59 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                   {laps} Runden
                 </button>
               ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                Pflicht-Boxenstopps (z. B. GT7 Daily C)
+              </label>
+              <div className="flex items-center gap-1">
+                {[0, 1, 2].map((cnt) => (
+                  <button
+                    key={cnt}
+                    onClick={() => updateCfg({ mandatory_pit_stops: cnt })}
+                    className={`flex-1 py-1 rounded border text-[11px] font-mono ${
+                      (state.config.mandatory_pit_stops ?? 0) === cnt
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
+                        : 'bg-carbon-800 text-slate-400 border-carbon-700'
+                    }`}
+                  >
+                    {cnt === 0 ? 'Keine' : `${cnt}×`}
+                  </button>
+                ))}
+              </div>
+              {(state.config.mandatory_pit_stops ?? 0) > 0 && (
+                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
+                  <span>
+                    Absolviert: <strong className="text-cyan-300">{state.pit_stops_completed ?? 0}</strong> /{' '}
+                    {state.config.mandatory_pit_stops}
+                  </span>
+                  {(state.pit_stops_completed ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateCfg({ pit_stops_completed: 0 })}
+                      className="text-amber-300 hover:underline"
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-col justify-between">
+              <label className="block text-[11px] text-slate-400 mb-1">Reifen-Pflicht</label>
+              <label className="flex items-center gap-2 cursor-pointer text-slate-300 py-1">
+                <input
+                  type="checkbox"
+                  checked={Boolean(state.config.mandatory_tyre_change)}
+                  onChange={(e) => updateCfg({ mandatory_tyre_change: e.target.checked })}
+                  className="rounded border-carbon-600 bg-carbon-950 text-cyan-400"
+                />
+                Pflicht-Reifenwechsel
+              </label>
             </div>
           </div>
 

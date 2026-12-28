@@ -914,4 +914,96 @@ def test_gt7_high_fuel_multiplier_pause_resilience_and_no_tyre_wear(tmp_path: Pa
     assert st.fuel_status == "box_now"
     assert st.tyre_wear_available is False
     assert st.tyre_pressure_available is False
-    assert "nicht geliefert" in st.tyre_recommendation
+    assert "Rundenzeiten geschätzt" in st.tyre_recommendation
+
+
+def test_pace_based_tyre_degradation_and_mandatory_pit_stops(tmp_path: Path, monkeypatch):
+    from app.config import settings
+    from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine
+    from app.race.tactical_advisor import TacticalAdvisorService
+    from app.coach.gemini_coach import GeminiCoachService
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    eng = RaceStrategyEngine()
+    eng.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=12,
+            mandatory_pit_stops=1,
+            mandatory_tyre_change=True,
+        )
+    )
+
+    # Plenty of fuel for all 12 laps (100L, 4 L/lap), zero GT7 wear sensor
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            current_lap=1,
+            speed_kmh=220.0,
+            fuel=95.0,
+            max_fuel=100.0,
+            tyre_temp_fl=80.0,
+            tyre_temp_fr=80.0,
+            tyre_temp_rl=78.0,
+            tyre_temp_rr=78.0,
+        )
+    )
+
+    # Simulate progressive tyre drop-off (+0.0 -> +0.2 -> +0.6 -> +1.2 -> +1.5s/lap -> CLIFF!)
+    # Include a single traffic outlier (+7s) in lap 3 to ensure outlier filtering works cleanly
+    for lt in (110.0, 110.2, 117.5, 110.8, 111.3, 111.6):
+        eng.on_lap_finished(lt, 4.0)
+
+    st = eng.get_state()
+    assert st.tyre_wear_available is False
+    assert st.stint_laps == 6
+    assert st.stint_base_lap_s == 110.0
+    assert st.tyre_deg_delta_s >= 1.1
+    assert st.tyre_deg_status == "cliff"
+    assert st.change_tyres_recommended is True
+    assert st.mandatory_stops_remaining == 1
+    assert st.pit_stops_remaining >= 1
+
+    # Tactical advisor MUST NOT tell driver to "drive to finish without stopping" while mandatory stop is open!
+    advisor = TacticalAdvisorService(GeminiCoachService())
+    plan = advisor.generate_tactical_plans(st)
+    assert len(plan.variants) == 3
+    assert "Kein Stopp nötig" not in plan.variants[0].pit_window
+
+    # Complete the pit stop (enter pit lane after racing -> exit pit lane) -> mandatory count +1 & stint resets!
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            is_in_pit_lane=True,
+            speed_kmh=55.0,
+            fuel=90.0,
+            max_fuel=100.0,
+        )
+    )
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            is_in_pit_lane=False,
+            speed_kmh=140.0,
+            fuel=90.0,
+            max_fuel=100.0,
+        )
+    )
+    st_after = eng.get_state()
+    assert st_after.pit_stops_completed == 1
+    assert st_after.mandatory_stops_remaining == 0
+    assert st_after.stint_laps == 0
+    assert st_after.tyre_deg_status == "unknown"
