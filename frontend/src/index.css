@@ -1,0 +1,132 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme='carbon-cyan'] {
+  --c-950: 8 11 16;
+  --c-900: 13 17 25;
+  --c-800: 19 26 38;
+  --c-700: 28 38 56;
+  --c-600: 39 53 77;
+  --accent-200: 165 243 252;
+  --accent-300: 103 232 249;
+  --accent-400: 34 211 238;
+  --accent-500: 6 182 212;
+}
+
+[data-theme='scuderia-red'] {
+  --c-950: 14 9 10;
+  --c-900: 23 14 16;
+  --c-800: 36 20 23;
+  --c-700: 56 30 35;
+  --c-600: 82 42 48;
+  --accent-200: 254 202 202;
+  --accent-300: 252 165 165;
+  --accent-400: 248 113 113;
+  --accent-500: 220 38 38;
+}
+
+[data-theme='papaya-orange'] {
+  --c-950: 13 13 16;
+  --c-900: 21 21 26;
+  --c-800: 32 32 40;
+  --c-700: 49 49 61;
+  --c-600: 71 71 89;
+  --accent-200: 254 215 170;
+  --accent-300: 253 186 116;
+  --accent-400: 251 146 60;
+  --accent-500: 249 115 22;
+}
+
+[data-theme='racing-green'] {
+  --c-950: 6 15 12;
+  --c-900: 10 24 19;
+  --c-800: 15 37 29;
+  --c-700: 23 56 44;
+  --c-600: 34 80 63;
+  --accent-200: 217 249 157;
+  --accent-300: 163 230 53;
+  --accent-400: 52 211 153;
+  --accent-500: 16 185 129;
+}
+
+[data-theme='midnight-purple'] {
+  --c-950: 11 9 19;
+  --c-900: 18 14 31;
+  --c-800: 28 22 48;
+  --c-700: 44 35 74;
+  --c-600: 65 52 108;
+  --accent-200: 233 213 255;
+  --accent-300: 216 180 254;
+  --accent-400: 192 132 252;
+  --accent-500: 168 85 247;
+}
+
+[data-theme='pitwall-light'] {
+  --c-950: 241 245 249;
+  --c-900: 255 255 255;
+  --c-800: 248 250 252;
+  --c-700: 203 213 225;
+  --c-600: 148 163 184;
+  --accent-200: 14 116 144;
+  --accent-300: 8 145 178;
+  --accent-400: 6 182 212;
+  --accent-500: 2 132 199;
+}
+
+/* Crisp readable ink overrides for the Pitwall Light theme */
+[data-theme='pitwall-light'] body {
+  color: #0f172a;
+}
+[data-theme='pitwall-light'] .text-slate-100,
+[data-theme='pitwall-light'] .text-slate-200 {
+  color: #0f172a !important;
+}
+[data-theme='pitwall-light'] .text-slate-300 {
+  color: #334155 !important;
+}
+[data-theme='pitwall-light'] .text-slate-400,
+[data-theme='pitwall-light'] .text-slate-500 {
+  color: #475569 !important;
+}
+[data-theme='pitwall-light'] .text-amber-200,
+[data-theme='pitwall-light'] .text-amber-300 {
+  color: #b45309 !important;
+}
+[data-theme='pitwall-light'] .text-violet-200,
+[data-theme='pitwall-light'] .text-violet-300 {
+  color: #6d28d9 !important;
+}
+[data-theme='pitwall-light'] .text-rose-200,
+[data-theme='pitwall-light'] .text-rose-300 {
+  color: #be123c !important;
+}
+
+@layer base {
+  body {
+    background-color: rgb(var(--c-950));
+    color: #e2e8f0;
+    font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp theme-aware scrollbar */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: rgb(var(--c-900));
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--c-600));
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--accent-500));
+}

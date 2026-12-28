@@ -1,0 +1,1054 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  Activity,
+  BarChart3,
+  Car,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Eye,
+  Flag,
+  LogIn,
+  LogOut,
+  Map,
+  Palette,
+  PanelLeftOpen,
+  PanelRightOpen,
+  Radio,
+  RefreshCw,
+  RotateCcw,
+  Settings,
+  Shield,
+  Sparkles,
+  VolumeX,
+} from 'lucide-react'
+import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
+import { CoachPanel } from './components/CoachPanel'
+import { CornerTable } from './components/CornerTable'
+import { LiveBoard } from './components/LiveBoard'
+import { LoginModal } from './components/LoginModal'
+import { RaceModeView } from './components/RaceModeView'
+import { SessionSidebar } from './components/SessionSidebar'
+import { SettingsModal, type SettingsTab } from './components/SettingsModal'
+import { TelemetryCharts } from './components/TelemetryCharts'
+import { TrackMap2D } from './components/TrackMap2D'
+import type {
+  AuthMeResponse,
+  CoachDebriefResponse,
+  CornerAnalysis,
+  ImportedReferenceLap,
+  LapComparisonResponse,
+  LapSummary,
+  LiveStatus,
+  SessionSummary,
+} from './types'
+
+interface PanelState {
+  leftOpen: boolean
+  rightOpen: boolean
+  liveCollapsed: boolean
+  kpiCollapsed: boolean
+  trackSectionCollapsed: boolean
+  showTrackMap: boolean
+  telemetryCollapsed: boolean
+}
+
+const DEFAULT_PANELS: PanelState = {
+  leftOpen: true,
+  rightOpen: true,
+  liveCollapsed: true,
+  kpiCollapsed: false,
+  trackSectionCollapsed: false,
+  showTrackMap: true,
+  telemetryCollapsed: false,
+}
+
+const THEMES = [
+  { id: 'carbon-cyan', name: 'Carbon Cyan', swatch: '#22d3ee', bg: '#0d1119' },
+  { id: 'scuderia-red', name: 'Scuderia Rosso', swatch: '#ef4444', bg: '#170e10' },
+  { id: 'papaya-orange', name: 'Papaya McLaren', swatch: '#f97316', bg: '#15151a' },
+  { id: 'racing-green', name: 'British Racing Green', swatch: '#34d399', bg: '#0a1813' },
+  { id: 'midnight-purple', name: 'Midnight Telemetry', swatch: '#c084fc', bg: '#120e1f' },
+  { id: 'pitwall-light', name: 'Pitwall Light', swatch: '#0284c7', bg: '#f1f5f9' },
+] as const
+
+type ThemeId = (typeof THEMES)[number]['id']
+
+function loadTheme(): ThemeId {
+  try {
+    const saved = localStorage.getItem('simcoach_theme_v1') as ThemeId | null
+    if (saved && THEMES.some((t) => t.id === saved)) return saved
+  } catch {
+    // ignore
+  }
+  return 'carbon-cyan'
+}
+
+function loadPanelState(): PanelState {
+  try {
+    const raw = localStorage.getItem('simcoach_panels_v2')
+    if (raw) return { ...DEFAULT_PANELS, ...JSON.parse(raw) }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_PANELS
+}
+
+export default function App() {
+  const [live, setLive] = useState<LiveStatus | null>(null)
+  const [sessions, setSessions] = useState<SessionSummary[]>([])
+  const [carGarage, setCarGarage] = useState<Record<string, string>>({})
+  const [autoGenCars, setAutoGenCars] = useState(false)
+  const [generatingCarSlug, setGeneratingCarSlug] = useState<string | null>(null)
+  const [carImgError, setCarImgError] = useState<string | null>(null)
+  const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
+  const [gameFilter, setGameFilter] = useState('')
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
+  const [laps, setLaps] = useState<LapSummary[]>([])
+  const [selectedLapId, setSelectedLapId] = useState<number | null>(null)
+  const [referenceLapId, setReferenceLapId] = useState<number | null>(null)
+  const [referenceMode, setReferenceMode] = useState<'session_best' | 'all_time_best'>('session_best')
+
+  const [comparison, setComparison] = useState<LapComparisonResponse | null>(null)
+  const [debrief, setDebrief] = useState<CoachDebriefResponse | null>(null)
+  const [loadingDebrief, setLoadingDebrief] = useState(false)
+  const [selectedCorner, setSelectedCorner] = useState<CornerAnalysis | null>(null)
+  const [hoverDistM, setHoverDistM] = useState<number | null>(null)
+
+  const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
+  const [panels, setPanels] = useState<PanelState>(loadPanelState)
+  const [theme, setTheme] = useState<ThemeId>(loadTheme)
+  const [showThemeMenu, setShowThemeMenu] = useState(false)
+  const [appView, setAppView] = useState<'analysis' | 'race'>('analysis')
+  const [auth, setAuth] = useState<AuthMeResponse | null>(null)
+  const [showLoginModal, setShowLoginModal] = useState(false)
+
+  const canEdit = auth ? auth.can_edit : true
+  const isLocked = Boolean(auth && auth.role === 'anonymous')
+
+  const refreshAuth = useCallback(async () => {
+    try {
+      const me = await api.authMe()
+      setAuth(me)
+      return me
+    } catch {
+      return null
+    }
+  }, [])
+
+  useEffect(() => {
+    refreshAuth()
+  }, [refreshAuth])
+
+  const switchAppView = async (view: 'analysis' | 'race') => {
+    setAppView(view)
+    if (!canEdit) return
+    try {
+      await api.updateRaceConfig({ mode: view === 'race' ? 'race' : 'auto' })
+    } catch {
+      // ignore if backend restarting
+    }
+  }
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme)
+    try {
+      localStorage.setItem('simcoach_theme_v1', theme)
+    } catch {
+      // ignore
+    }
+  }, [theme])
+
+  const togglePanel = (key: keyof PanelState) => {
+    setPanels((prev) => {
+      const next = { ...prev, [key]: !prev[key] }
+      try {
+        localStorage.setItem('simcoach_panels_v2', JSON.stringify(next))
+      } catch {
+        // ignore
+      }
+      return next
+    })
+  }
+
+  // Poll live SimHub status every 2.5s
+  useEffect(() => {
+    if (isLocked) return
+    let active = true
+    const poll = async () => {
+      try {
+        const s = await api.getLiveStatus()
+        if (active) setLive(s)
+      } catch {
+        // Backend starting or unauthorized
+      }
+    }
+    poll()
+    const timer = setInterval(poll, 2500)
+    return () => {
+      active = false
+      clearInterval(timer)
+    }
+  }, [isLocked])
+
+  const loadSessionsAndRefs = useCallback(async () => {
+    if (isLocked) return
+    const [list, refs, garage, aiCfg] = await Promise.all([
+      api.listSessions(gameFilter || undefined),
+      api.listReferenceLaps(),
+      api.getCarGarage(),
+      canEdit ? api.getAISettings().catch(() => null) : Promise.resolve(null),
+    ])
+    setSessions(list)
+    setImportedReferences(refs)
+    setCarGarage(garage)
+    if (aiCfg) setAutoGenCars(aiCfg.auto_generate_car_images)
+    if (list.length > 0 && (!selectedSessionId || !list.some((s) => s.id === selectedSessionId))) {
+      setSelectedSessionId(list[0].id)
+    } else if (list.length === 0) {
+      setSelectedSessionId(null)
+    }
+  }, [gameFilter, selectedSessionId, isLocked, canEdit])
+
+  useEffect(() => {
+    loadSessionsAndRefs()
+  }, [loadSessionsAndRefs])
+
+  useEffect(() => {
+    if (!selectedSessionId) {
+      setLaps([])
+      setSelectedLapId(null)
+      return
+    }
+    let cancelled = false
+    api.listLaps(selectedSessionId).then((list) => {
+      if (cancelled) return
+      setLaps(list)
+      setReferenceLapId(null)
+      if (list.length > 0) {
+        setSelectedLapId(list[list.length - 1].id)
+      } else {
+        setSelectedLapId(null)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedSessionId])
+
+  const fetchDebrief = useCallback(
+    async (
+      lapId: number,
+      opts: { forceRefresh?: boolean; generateAudio?: boolean } = {}
+    ) => {
+      setLoadingDebrief(true)
+      try {
+        const d = await api.getDebrief(lapId, {
+          referenceLapId: referenceLapId ?? undefined,
+          referenceMode,
+          forceRefresh: opts.forceRefresh,
+          generateAudio: opts.generateAudio,
+        })
+        setDebrief(d)
+      } finally {
+        setLoadingDebrief(false)
+      }
+    },
+    [referenceLapId, referenceMode]
+  )
+
+  useEffect(() => {
+    if (!selectedLapId) {
+      setComparison(null)
+      setDebrief(null)
+      return
+    }
+    let cancelled = false
+    setSelectedCorner(null)
+    api.compareLap(selectedLapId, referenceMode, referenceLapId ?? undefined).then((comp) => {
+      if (cancelled) return
+      setComparison(comp)
+      fetchDebrief(selectedLapId)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [selectedLapId, referenceMode, referenceLapId, fetchDebrief])
+
+  const focusCornerIndices = useMemo(
+    () => new Set((comparison?.top_focus_corners ?? []).map((c) => c.corner_index)),
+    [comparison]
+  )
+
+  const handleToggleRadio = async () => {
+    if (!live) return
+    const res = await api.toggleRadio(!live.radio_enabled)
+    setLive({ ...live, radio_enabled: res.radio_enabled })
+  }
+
+  const handleCreateDemo = async () => {
+    const s = await api.createDemoSession()
+    await loadSessionsAndRefs()
+    setSelectedSessionId(s.id)
+  }
+
+  const handleDeleteSession = async (sessionId: number) => {
+    await api.deleteSession(sessionId)
+    if (selectedSessionId === sessionId) {
+      setSelectedSessionId(null)
+      setComparison(null)
+      setDebrief(null)
+    }
+    await loadSessionsAndRefs()
+  }
+
+  const handleImportedLap = async (importedLapId: number) => {
+    await loadSessionsAndRefs()
+    setReferenceLapId(importedLapId)
+  }
+
+  const handleSettingsSaved = async () => {
+    const me = await refreshAuth()
+    const [s, aiCfg] = await Promise.all([
+      api.getLiveStatus().catch(() => null),
+      me?.can_edit !== false ? api.getAISettings().catch(() => null) : Promise.resolve(null),
+    ])
+    if (s) setLive(s)
+    if (aiCfg) setAutoGenCars(aiCfg.auto_generate_car_images)
+    if (selectedLapId) {
+      await fetchDebrief(selectedLapId, { forceRefresh: true })
+    }
+  }
+
+  const handleAuthChanged = async () => {
+    await refreshAuth()
+    await loadSessionsAndRefs()
+    const s = await api.getLiveStatus().catch(() => null)
+    if (s) setLive(s)
+  }
+
+  const handleLogout = async () => {
+    await api.authLogout()
+    setSettingsTab(null)
+    await handleAuthChanged()
+  }
+
+  const handleGenerateCarImage = useCallback(
+    async (carModel: string, carId: string, carClass: string, force = false) => {
+      const slug = makeCarSlug(carModel, carId)
+      if (generatingCarSlug === slug) return
+      setGeneratingCarSlug(slug)
+      setCarImgError(null)
+      try {
+        const res = await api.generateCarImage(carModel, carId, carClass, force)
+        if (res.ok && res.image_url) {
+          setCarGarage((prev) => ({ ...prev, [res.slug]: res.image_url! }))
+        } else {
+          setCarImgError(res.message)
+        }
+      } catch (err) {
+        setCarImgError(err instanceof Error ? err.message : String(err))
+      } finally {
+        setGeneratingCarSlug(null)
+      }
+    },
+    [generatingCarSlug]
+  )
+
+  // Optional auto-generation of missing car images (strictly 1x per unique car when enabled)
+  useEffect(() => {
+    if (!canEdit || !autoGenCars || !comparison || !live?.gemini_configured) return
+    const { car_model, car_id, car_class } = comparison.session
+    const slug = makeCarSlug(car_model, car_id)
+    if (!carGarage[slug] && generatingCarSlug !== slug) {
+      handleGenerateCarImage(car_model, car_id, car_class, false)
+    }
+  }, [canEdit, autoGenCars, comparison, live?.gemini_configured, carGarage, generatingCarSlug, handleGenerateCarImage])
+
+  const isSelfCheck = Boolean(comparison && comparison.lap.id === comparison.reference_lap.id)
+  const activeCarSlug = comparison ? makeCarSlug(comparison.session.car_model, comparison.session.car_id) : ''
+  const activeCarImgUrl = activeCarSlug ? carGarage[activeCarSlug] : undefined
+
+  const currentLapIdx = useMemo(
+    () => (selectedLapId ? laps.findIndex((l) => l.id === selectedLapId) : -1),
+    [laps, selectedLapId]
+  )
+  const canPrevLap = currentLapIdx > 0
+  const canNextLap = currentLapIdx >= 0 && currentLapIdx < laps.length - 1
+
+  const stepLap = useCallback(
+    (delta: -1 | 1) => {
+      if (currentLapIdx < 0) return
+      const nextIdx = currentLapIdx + delta
+      if (nextIdx >= 0 && nextIdx < laps.length) {
+        setSelectedLapId(laps[nextIdx].id)
+      }
+    },
+    [currentLapIdx, laps]
+  )
+
+  // Left / Right arrow keys step through laps when not typing in an input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+      if (e.key === 'ArrowLeft') {
+        stepLap(-1)
+      } else if (e.key === 'ArrowRight') {
+        stepLap(1)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [stepLap])
+
+  return (
+    <div className="h-screen w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
+      {/* Top Bar */}
+      <header className="h-12 shrink-0 border-b border-carbon-700 bg-carbon-900 px-4 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <img src="/favicon.svg" alt="AI Racing Coach Logo" className="w-6 h-6 rounded" />
+            <h1 className="text-sm font-bold tracking-tight text-slate-100">
+              AI Racing Sim Coach
+            </h1>
+          </div>
+
+          {/* Primary Mode Switcher: Analysis & Coaching vs. Pitwall Race Mode */}
+          <div className="inline-flex items-center rounded-lg bg-carbon-950 border border-carbon-700 p-0.5 shrink-0">
+            <button
+              onClick={() => switchAppView('analysis')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                appView === 'analysis'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              Analyse
+            </button>
+            <button
+              onClick={() => switchAppView('race')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+                appView === 'race'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+            >
+              <Flag className="w-3.5 h-3.5" />
+              Rennmodus
+            </button>
+          </div>
+
+          <button
+            onClick={() => canEdit && setSettingsTab('simhub')}
+            disabled={!canEdit}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition truncate ${
+              live?.simhub_connected
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+            } ${!canEdit ? 'cursor-default' : ''}`}
+            title={canEdit ? 'Klicken für SimHub Plugin-Diagnose' : 'Live SimHub-Status'}
+          >
+            <Activity className="w-3 h-3 shrink-0" />
+            {live?.simhub_connected
+              ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game} • ${live.speed_kmh} km/h`
+              : live?.plugin_installed
+                ? 'SimHub Plugin bereit (warte auf Fahrt)'
+                : 'SimHub Plugin nicht installiert'}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {/* Theme Switcher */}
+          <div className="relative">
+            <button
+              onClick={() => setShowThemeMenu((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
+                showThemeMenu
+                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
+                  : 'bg-carbon-800 text-slate-300 border-carbon-700 hover:text-slate-100'
+              }`}
+              title="Farbdesign wählen"
+            >
+              <Palette className="w-3.5 h-3.5" />
+              Design
+            </button>
+            {showThemeMenu && (
+              <div
+                className="absolute right-0 mt-1.5 w-52 rounded-lg bg-carbon-900 border border-carbon-600 shadow-2xl p-1.5 z-40 space-y-0.5"
+                onMouseLeave={() => setShowThemeMenu(false)}
+              >
+                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-carbon-700">
+                  Farbdesign
+                </div>
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      setTheme(t.id)
+                      setShowThemeMenu(false)
+                    }}
+                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition ${
+                      theme === t.id
+                        ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
+                        : 'text-slate-300 hover:bg-carbon-800'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <span
+                        className="w-3.5 h-3.5 rounded-full border border-white/20 shrink-0"
+                        style={{ background: `linear-gradient(135deg, ${t.bg} 45%, ${t.swatch} 55%)` }}
+                      />
+                      {t.name}
+                    </span>
+                    {theme === t.id && <span className="text-[10px]">✓</span>}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Post-Lap Pit Radio Toggle (Driver only) */}
+          {canEdit && (
+            <button
+              onClick={handleToggleRadio}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
+                live?.radio_enabled && !live?.radio_muted_by_wheel
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                  : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+              }`}
+              title="Boxenfunk automatisch nach jeder abgeschlossenen Runde"
+            >
+              {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
+                <Radio className="w-3.5 h-3.5" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5" />
+              )}
+              Boxenfunk:{' '}
+              {live?.radio_muted_by_wheel ? 'LENKRAD MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
+            </button>
+          )}
+
+          {/* Full AI, Pit Radio & Access Settings Button (Driver only) */}
+          {canEdit && (
+            <button
+              onClick={() => setSettingsTab('llm')}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
+                live?.gemini_configured
+                  ? 'bg-violet-500/15 text-violet-300 border-violet-500/40 hover:bg-violet-500/25'
+                  : 'bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25'
+              }`}
+            >
+              <Settings className="w-3.5 h-3.5" />
+              {live?.gemini_configured
+                ? `KI & Funk (${live.active_voice || 'OK'})`
+                : 'KI & Funk einrichten'}
+            </button>
+          )}
+
+          {/* Spectator / Driver Role Badge & Login/Logout */}
+          {auth?.auth_enabled && (
+            auth.authenticated ? (
+              <div className="inline-flex items-center gap-1.5">
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border ${
+                    auth.role === 'driver'
+                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
+                      : 'bg-carbon-800 text-slate-300 border-carbon-600'
+                  }`}
+                >
+                  {auth.role === 'driver' ? (
+                    <Shield className="w-3 h-3" />
+                  ) : (
+                    <Eye className="w-3 h-3" />
+                  )}
+                  {auth.role === 'driver' ? `Fahrer: ${auth.username}` : `Beobachter: ${auth.username}`}
+                </span>
+                <button
+                  onClick={handleLogout}
+                  title="Abmelden"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                  <Eye className="w-3 h-3" />
+                  Beobachter (Nur Lesen)
+                </span>
+                <button
+                  onClick={() => setShowLoginModal(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Anmelden
+                </button>
+              </div>
+            )
+          )}
+        </div>
+      </header>
+
+      {/* Main Content: Either Pitwall Race Mode or 3-Column Telemetry Analysis */}
+      {appView === 'race' ? (
+        <div className="flex-1 overflow-y-auto">
+          <RaceModeView geminiConfigured={Boolean(live?.gemini_configured)} canEdit={canEdit} />
+        </div>
+      ) : (
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {/* Left Sliding Drawer / Collapsed Edge Rail */}
+        <div
+          className={`shrink-0 h-full overflow-hidden transition-all duration-200 ease-out flex ${
+            panels.leftOpen ? 'w-80' : 'w-8'
+          }`}
+        >
+          {panels.leftOpen ? (
+            <SessionSidebar
+              sessions={sessions}
+              carGarage={carGarage}
+              canEdit={canEdit}
+              selectedSessionId={selectedSessionId}
+              laps={laps}
+              importedReferences={importedReferences}
+              selectedLapId={selectedLapId}
+              referenceLapId={referenceLapId}
+              referenceMode={referenceMode}
+              gameFilter={gameFilter}
+              onGameFilterChange={setGameFilter}
+              onSelectSession={setSelectedSessionId}
+              onDeleteSession={handleDeleteSession}
+              onSelectLap={setSelectedLapId}
+              onSelectReferenceLap={setReferenceLapId}
+              onReferenceModeChange={setReferenceMode}
+              onCreateDemo={handleCreateDemo}
+              onImportedLap={handleImportedLap}
+              onCollapse={() => togglePanel('leftOpen')}
+            />
+          ) : (
+            <button
+              onClick={() => togglePanel('leftOpen')}
+              title="Sessions & Runden ausschieben"
+              className="w-8 h-full border-r border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
+            >
+              <PanelLeftOpen className="w-4 h-4 shrink-0" />
+              <span
+                className="text-[10px] font-bold tracking-widest uppercase"
+                style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+              >
+                Sessions
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* Center Telemetry Area — every panel has its own inline fold button */}
+        <main className="flex-1 overflow-y-auto p-3 space-y-3 min-w-0">
+          <LiveBoard
+            collapsed={panels.liveCollapsed}
+            onToggleCollapse={() => togglePanel('liveCollapsed')}
+          />
+
+          {!comparison ? (
+            <div className="h-64 flex items-center justify-center text-sm text-slate-500">
+              Wähle links eine Session und Runde aus, um die Telemetrie zu analysieren.
+            </div>
+          ) : (
+            <>
+              {/* Inline Collapsible KPI Strip with Built-in Lap Stepper */}
+              <div className="bg-carbon-900 border border-carbon-700 rounded-lg px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() => togglePanel('kpiCollapsed')}
+                      className="text-xs font-semibold text-slate-200 hover:text-cyan-300 transition shrink-0"
+                    >
+                      Runden-Überblick
+                    </button>
+
+                    {/* Compact Lap Stepper (works even when left sidebar is collapsed!) */}
+                    {laps.length > 0 && (
+                      <div className="inline-flex items-center gap-1 bg-carbon-950 border border-carbon-700 rounded-md px-1 py-0.5">
+                        <button
+                          type="button"
+                          onClick={() => stepLap(-1)}
+                          disabled={!canPrevLap}
+                          title="Vorherige Runde (Pfeiltaste links)"
+                          className="p-0.5 rounded text-slate-300 hover:text-cyan-300 hover:bg-carbon-800 disabled:opacity-30 transition"
+                        >
+                          <ChevronLeft className="w-3.5 h-3.5" />
+                        </button>
+                        <select
+                          value={selectedLapId ?? ''}
+                          onChange={(e) => setSelectedLapId(Number(e.target.value))}
+                          className="bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none cursor-pointer px-1"
+                          title="Runde direkt wählen"
+                        >
+                          {laps.map((l) => {
+                            const isPb =
+                              l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
+                            return (
+                              <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
+                                Runde #{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
+                                {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
+                              </option>
+                            )
+                          })}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => stepLap(1)}
+                          disabled={!canNextLap}
+                          title="Nächste Runde (Pfeiltaste rechts)"
+                          className="p-0.5 rounded text-slate-300 hover:text-cyan-300 hover:bg-carbon-800 disabled:opacity-30 transition"
+                        >
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+
+                    <span
+                      className={`text-xs font-mono tabular-nums font-semibold ${
+                        comparison.total_delta_s > 0.05
+                          ? 'text-rose-400'
+                          : comparison.total_delta_s < -0.05
+                            ? 'text-emerald-400'
+                            : 'text-slate-300'
+                      }`}
+                    >
+                      {formatDelta(comparison.total_delta_s)}
+                    </span>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => togglePanel('kpiCollapsed')}
+                    title={panels.kpiCollapsed ? 'Überblick aufklappen' : 'Überblick einklappen'}
+                    className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+                  >
+                    {panels.kpiCollapsed ? (
+                      <ChevronDown className="w-4 h-4" />
+                    ) : (
+                      <ChevronUp className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+
+                {!panels.kpiCollapsed && (
+                  <div className="grid grid-cols-1 xl:grid-cols-5 gap-2.5 mt-2">
+                    {/* Showroom Car Card (locally cached per car model) */}
+                    <div className="relative bg-carbon-950 border border-carbon-800 rounded-lg overflow-hidden min-h-[96px] group flex flex-col justify-end">
+                      {activeCarImgUrl ? (
+                        <>
+                          <img
+                            src={activeCarImgUrl}
+                            alt={comparison.session.car_model}
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent" />
+                          {canEdit && (
+                            <button
+                              type="button"
+                              disabled={generatingCarSlug === activeCarSlug}
+                              onClick={() =>
+                                handleGenerateCarImage(
+                                  comparison.session.car_model,
+                                  comparison.session.car_id,
+                                  comparison.session.car_class,
+                                  true
+                                )
+                              }
+                              title="Showroom-Bild neu generieren"
+                              className="absolute top-1.5 right-1.5 p-1 rounded bg-black/60 text-slate-200 hover:text-cyan-300 opacity-0 group-hover:opacity-100 transition disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 ${
+                                  generatingCarSlug === activeCarSlug ? 'animate-spin' : ''
+                                }`}
+                              />
+                            </button>
+                          )}
+                          <div className="relative z-10 px-2.5 py-1.5">
+                            <div className="text-[11px] font-bold text-white truncate drop-shadow">
+                              {comparison.session.car_model}
+                            </div>
+                            {comparison.session.car_class && (
+                              <div className="text-[9px] uppercase tracking-wider text-cyan-300 font-semibold">
+                                {comparison.session.car_class}
+                              </div>
+                            )}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="p-2.5 flex flex-col items-center justify-center text-center h-full gap-1.5">
+                          <Car className="w-5 h-5 text-slate-500" />
+                          <div className="text-[11px] font-semibold text-slate-200 truncate max-w-full">
+                            {comparison.session.car_model}
+                          </div>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              disabled={generatingCarSlug === activeCarSlug || !live?.gemini_configured}
+                              onClick={() =>
+                                handleGenerateCarImage(
+                                  comparison.session.car_model,
+                                  comparison.session.car_id,
+                                  comparison.session.car_class,
+                                  false
+                                )
+                              }
+                              title={
+                                live?.gemini_configured
+                                  ? 'Einmalig ein Showroom-Bild für dieses Auto erzeugen'
+                                  : 'Bitte zuerst Gemini API-Key eintragen'
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 disabled:opacity-40 transition"
+                            >
+                              <Sparkles className="w-3 h-3" />
+                              {generatingCarSlug === activeCarSlug ? 'Generiere...' : 'Auto-Bild'}
+                            </button>
+                          )}
+                          {carImgError && (
+                            <span className="text-[9px] text-rose-400 truncate max-w-full" title={carImgError}>
+                              {carImgError}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                        Gewählte Runde #{comparison.lap.lap_number}
+                      </div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-cyan-300 mt-0.5">
+                        {formatLapTime(comparison.lap.lap_time_s)}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                        {comparison.session.track_name}
+                      </div>
+                    </div>
+
+                    <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                        {isSelfCheck
+                          ? 'PB-Selbstcheck (Technik-Modus)'
+                          : `Referenz Runde #${comparison.reference_lap.lap_number}`}
+                      </div>
+                      <div className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-0.5">
+                        {formatLapTime(comparison.reference_lap.lap_time_s)}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5 truncate">
+                        {isSelfCheck
+                          ? 'Prüft absolutes Coasting, Trail-Braking & ABS/TC'
+                          : comparison.session.car_model}
+                      </div>
+                    </div>
+
+                    <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                        Gesamt-Delta
+                      </div>
+                      <div
+                        className={`text-xl font-bold font-mono tabular-nums mt-0.5 ${
+                          comparison.total_delta_s > 0.05
+                            ? 'text-rose-400'
+                            : comparison.total_delta_s < -0.05
+                              ? 'text-emerald-400'
+                              : 'text-slate-200'
+                        }`}
+                      >
+                        {formatDelta(comparison.total_delta_s)}
+                      </div>
+                      <div className="text-[11px] text-slate-400 mt-0.5">
+                        Vmax {comparison.lap.max_speed_kmh.toFixed(0)} km/h
+                      </div>
+                    </div>
+
+                    <div className="bg-carbon-950/70 border border-rose-500/30 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase tracking-wider text-rose-300">
+                        {isSelfCheck ? 'Technik-Potenzial' : 'Top Hebel (Klick zum Zoomen)'}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {comparison.top_focus_corners.map((c) => (
+                          <button
+                            key={c.corner_index}
+                            onClick={() =>
+                              setSelectedCorner(
+                                selectedCorner?.corner_index === c.corner_index ? null : c
+                              )
+                            }
+                            className={`px-2 py-0.5 rounded text-xs font-medium border transition ${
+                              selectedCorner?.corner_index === c.corner_index
+                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
+                                : 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
+                            }`}
+                          >
+                            {c.name}{' '}
+                            {!isSelfCheck && `(${c.time_loss_s > 0 ? '+' : ''}${c.time_loss_s.toFixed(2)}s)`}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Combined Track Map + Corner Analysis Panel (fold together, toggle Map separately) */}
+              <div className="bg-carbon-900 border border-carbon-700 rounded-lg px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => togglePanel('trackSectionCollapsed')}
+                      className="text-xs font-semibold text-slate-200 hover:text-cyan-300 transition"
+                    >
+                      Strecke &amp; Kurven-Analyse ({comparison.corners.length} Kurven)
+                    </button>
+                    {selectedCorner && (
+                      <button
+                        onClick={() => setSelectedCorner(null)}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
+                      >
+                        <RotateCcw className="w-3 h-3" />
+                        {selectedCorner.name} (Reset)
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {!panels.trackSectionCollapsed && (
+                      <button
+                        type="button"
+                        onClick={() => togglePanel('showTrackMap')}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition ${
+                          panels.showTrackMap
+                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25'
+                            : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                        }`}
+                        title="2D-Streckenkarte separat ein- oder ausblenden"
+                      >
+                        <Map className="w-3 h-3" />
+                        {panels.showTrackMap ? 'Karte: AN' : 'Karte: AUS'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => togglePanel('trackSectionCollapsed')}
+                      title={
+                        panels.trackSectionCollapsed
+                          ? 'Strecke & Kurven-Analyse aufklappen'
+                          : 'Strecke & Kurven-Analyse komplett einklappen'
+                      }
+                      className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+                    >
+                      {panels.trackSectionCollapsed ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronUp className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {!panels.trackSectionCollapsed && (
+                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 mt-2 items-stretch">
+                    {panels.showTrackMap && (
+                      <div className="xl:col-span-4">
+                        <TrackMap2D
+                          traces={comparison.traces}
+                          corners={comparison.corners}
+                          selectedCornerIndex={selectedCorner?.corner_index ?? null}
+                          hoverDistM={hoverDistM}
+                          onSelectCorner={setSelectedCorner}
+                        />
+                      </div>
+                    )}
+                    <div className={panels.showTrackMap ? 'xl:col-span-8' : 'xl:col-span-12'}>
+                      <CornerTable
+                        corners={comparison.corners}
+                        focusCornerIndices={focusCornerIndices}
+                        selectedCornerIndex={selectedCorner?.corner_index ?? null}
+                        onSelectCorner={setSelectedCorner}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Synchronized Telemetry Charts (directly foldable on its own header) */}
+              <TelemetryCharts
+                traces={comparison.traces}
+                selectedCorner={selectedCorner}
+                lapLabel={`Runde #${comparison.lap.lap_number}`}
+                refLabel={`Ref #${comparison.reference_lap.lap_number}`}
+                collapsed={panels.telemetryCollapsed}
+                onToggleCollapse={() => togglePanel('telemetryCollapsed')}
+                onHoverDist={setHoverDistM}
+              />
+            </>
+          )}
+        </main>
+
+        {/* Right Sliding Drawer / Collapsed Edge Rail */}
+        {comparison && (
+          <div
+            className={`shrink-0 h-full overflow-hidden transition-all duration-200 ease-out flex ${
+              panels.rightOpen ? 'w-96' : 'w-8'
+            }`}
+          >
+            {panels.rightOpen ? (
+              <CoachPanel
+                comparison={comparison}
+                debrief={debrief}
+                loadingDebrief={loadingDebrief}
+                geminiConfigured={Boolean(live?.gemini_configured)}
+                canEdit={canEdit}
+                onRefreshDebrief={(opts) => fetchDebrief(comparison.lap.id, opts)}
+                onCollapse={() => togglePanel('rightOpen')}
+              />
+            ) : (
+              <button
+                onClick={() => togglePanel('rightOpen')}
+                title="KI-Renningenieur ausschieben"
+                className="w-8 h-full border-l border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-violet-300 transition"
+              >
+                <PanelRightOpen className="w-4 h-4 shrink-0" />
+                <span
+                  className="text-[10px] font-bold tracking-widest uppercase"
+                  style={{ writingMode: 'vertical-rl' }}
+                >
+                  KI-Coach
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+      )}
+
+      {/* Full AI, Pit Radio, SimHub & Access Settings Modal */}
+      {settingsTab && canEdit && (
+        <SettingsModal
+          initialTab={settingsTab}
+          live={live}
+          onClose={() => setSettingsTab(null)}
+          onSaved={handleSettingsSaved}
+        />
+      )}
+
+      {/* Login Modal (mandatory lock-screen when public spectator is off, or on-demand) */}
+      {(isLocked || showLoginModal) && (
+        <LoginModal
+          mandatory={isLocked}
+          onClose={isLocked ? undefined : () => setShowLoginModal(false)}
+          onLoggedIn={handleAuthChanged}
+        />
+      )}
+    </div>
+  )
+}

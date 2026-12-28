@@ -1,0 +1,439 @@
+from __future__ import annotations
+
+from typing import Optional
+
+import numpy as np
+import pandas as pd
+
+from app.analysis.corner_detector import CornerSegment, detect_corners
+from app.models import (
+    CornerAnalysis,
+    CornerIssue,
+    LapComparisonResponse,
+    LapSummary,
+    SessionSummary,
+    TraceSeries,
+    TyreStintSummary,
+)
+
+
+def _first_threshold_dist(dist: np.ndarray, values: np.ndarray, threshold: float) -> Optional[float]:
+    hits = np.where(values >= threshold)[0]
+    if len(hits) == 0:
+        return None
+    return float(dist[int(hits[0])])
+
+
+def _compute_coasting_s(time_arr: np.ndarray, brake: np.ndarray, throttle: np.ndarray) -> float:
+    if len(time_arr) < 2:
+        return 0.0
+    dt = np.diff(time_arr)
+    coasting_mask = (brake[:-1] < 5.0) & (throttle[:-1] < 8.0)
+    return float(np.sum(np.clip(dt[coasting_mask], 0.0, 1.0)))
+
+
+def _compute_flag_time_s(time_arr: np.ndarray, flags: np.ndarray) -> float:
+    if len(time_arr) < 2:
+        return 0.0
+    dt = np.diff(time_arr)
+    mask = flags[:-1] > 0
+    return float(np.sum(np.clip(dt[mask], 0.0, 1.0)))
+
+
+def _compute_trail_brake_score(brake: np.ndarray, apex_rel_idx: int) -> float:
+    """
+    Scores trail-braking smoothness (0..100) from peak brake point toward the apex.
+    Higher score = gradual progressive pressure release into the apex.
+    Lower score = abrupt step drop off the brake well before the apex.
+    """
+    pre = brake[: max(apex_rel_idx + 1, 1)]
+    if len(pre) < 6:
+        return 100.0
+    peak_val = float(np.max(pre))
+    if peak_val < 25.0:
+        return 100.0
+
+    peak_idx = int(np.argmax(pre))
+    tail = pre[peak_idx:]
+    if len(tail) < 4:
+        return 60.0
+
+    # Measure fraction of the peak->apex distance that carries meaningful progressive brake pressure (5%..85% of peak)
+    modulating = np.sum((tail >= 5.0) & (tail <= peak_val * 0.85))
+    mod_ratio = modulating / max(len(tail), 1)
+
+    # Penalize sharp single-step drops (>35% drop in one 2m step)
+    drops = -np.diff(tail)
+    max_drop = float(np.max(drops)) if len(drops) else 0.0
+    sharp_penalty = max(0.0, (max_drop - 22.0) * 1.4)
+
+    # Ideal trail-braking modulation covers ~35%-65% of the peak-to-apex span
+    coverage_score = min(100.0, (mod_ratio / 0.45) * 100.0)
+    return round(float(np.clip(coverage_score - sharp_penalty, 0.0, 100.0)), 1)
+
+
+def _diagnose_corner_issues(
+    *,
+    is_self_analysis: bool,
+    time_loss_s: float,
+    brake_delta_m: Optional[float],
+    coasting_s: float,
+    ref_coasting_s: float,
+    trail_score: float,
+    ref_trail_score: float,
+    peak_brake: float,
+    apex_speed: float,
+    ref_apex_speed: float,
+    throttle_delta_m: Optional[float],
+    abs_time_s: float,
+    tc_time_s: float,
+) -> list[CornerIssue]:
+    issues: list[CornerIssue] = []
+
+    if not is_self_analysis:
+        if brake_delta_m is not None and brake_delta_m <= -6.0:
+            sev = "high" if brake_delta_m <= -10.0 else "medium"
+            issues.append(
+                CornerIssue(
+                    code="EARLY_BRAKE",
+                    label="Zu früh gebremst",
+                    severity=sev,
+                    detail=f"Bremspunkt {abs(brake_delta_m):.0f} m früher als in der Referenzrunde",
+                    metric_value=round(brake_delta_m, 1),
+                    unit="m",
+                )
+            )
+        elif brake_delta_m is not None and brake_delta_m >= 6.0 and apex_speed < ref_apex_speed - 2.5:
+            issues.append(
+                CornerIssue(
+                    code="LATE_BRAKE_OVERSHOOT",
+                    label="Überbremst / zu spät gebremst",
+                    severity="high",
+                    detail=f"{brake_delta_m:.0f} m später gebremst, dadurch {ref_apex_speed - apex_speed:.1f} km/h langsamer am Apex",
+                    metric_value=round(brake_delta_m, 1),
+                    unit="m",
+                )
+            )
+
+    # Coasting: flag relative increase OR absolute bad habit (>0.32s) even on own PB!
+    if (coasting_s >= 0.25 and (coasting_s - ref_coasting_s) >= 0.12) or (is_self_analysis and coasting_s >= 0.30):
+        sev = "high" if coasting_s >= 0.45 else "medium"
+        detail = (
+            f"{coasting_s:.2f} s absolutes Rollen (weder Gas noch Bremse) – direkter Zeitgewinn durch flüssigeren Übergang"
+            if is_self_analysis
+            else f"{coasting_s:.2f} s weder Gas noch Bremse (Ref: {ref_coasting_s:.2f} s)"
+        )
+        issues.append(
+            CornerIssue(
+                code="EXCESS_COASTING",
+                label="Zu langes Rollen (Coasting)",
+                severity=sev,
+                detail=detail,
+                metric_value=round(coasting_s, 2),
+                unit="s",
+            )
+        )
+
+    # Trail-braking: relative drop OR absolute abrupt release (<52/100) in heavy braking zone
+    if peak_brake >= 40.0 and (
+        (not is_self_analysis and (ref_trail_score - trail_score) >= 15.0)
+        or (is_self_analysis and peak_brake >= 55.0 and trail_score < 52.0)
+    ):
+        issues.append(
+            CornerIssue(
+                code="POOR_TRAIL_BRAKE",
+                label="Bremse zu abrupt gelöst",
+                severity="medium",
+                detail=(
+                    f"Trail-Braking-Score {trail_score:.0f}/100 – Bremse sanfter in den Scheitel hineinlösen"
+                    if is_self_analysis
+                    else f"Trail-Braking-Score {trail_score:.0f}/100 (Ref: {ref_trail_score:.0f}/100) – sanfter in den Scheitel hineinlösen"
+                ),
+                metric_value=round(trail_score, 1),
+                unit="pts",
+            )
+        )
+
+    if not is_self_analysis and (ref_apex_speed - apex_speed) >= 3.0:
+        sev = "high" if (ref_apex_speed - apex_speed) >= 5.0 else "medium"
+        issues.append(
+            CornerIssue(
+                code="LOW_APEX_SPEED",
+                label="Niedrige Apex-Geschwindigkeit",
+                severity=sev,
+                detail=f"{ref_apex_speed - apex_speed:.1f} km/h weniger Minimum-Speed am Scheitelpunkt",
+                metric_value=round(apex_speed - ref_apex_speed, 1),
+                unit="km/h",
+            )
+        )
+
+    if not is_self_analysis and throttle_delta_m is not None and throttle_delta_m >= 7.0:
+        sev = "high" if throttle_delta_m >= 12.0 else "medium"
+        issues.append(
+            CornerIssue(
+                code="LATE_THROTTLE",
+                label="Späte Gasannahme am Exit",
+                severity=sev,
+                detail=f"Gasannahme {throttle_delta_m:.0f} m später als in der Referenzrunde",
+                metric_value=round(throttle_delta_m, 1),
+                unit="m",
+            )
+        )
+
+    if abs_time_s >= 0.25:
+        issues.append(
+            CornerIssue(
+                code="ABS_INTERVENTION",
+                label="Langer ABS-Eingriff",
+                severity="medium",
+                detail=f"ABS {abs_time_s:.2f} s aktiv – Bremsdruck etwas feiner dosieren",
+                metric_value=round(abs_time_s, 2),
+                unit="s",
+            )
+        )
+
+    if tc_time_s >= 0.20:
+        issues.append(
+            CornerIssue(
+                code="TC_INTERVENTION",
+                label="Traktionskontrolle bremst Exit",
+                severity="medium",
+                detail=f"TC {tc_time_s:.2f} s aktiv – Auto gerader stellen vor Vollgas",
+                metric_value=round(tc_time_s, 2),
+                unit="s",
+            )
+        )
+
+    # Sort highest severity first
+    sev_order = {"high": 0, "medium": 1, "low": 2}
+    issues.sort(key=lambda x: sev_order.get(x.severity, 3))
+    return issues
+
+
+def _align_to_reference_grid(lap_df: pd.DataFrame, ref_df: pd.DataFrame) -> pd.DataFrame:
+    if len(lap_df) == len(ref_df) and np.allclose(lap_df["dist_m"].to_numpy(), ref_df["dist_m"].to_numpy()):
+        return lap_df
+    ref_dist = ref_df["dist_m"].to_numpy(dtype=np.float64)
+    lap_dist = lap_df["dist_m"].to_numpy(dtype=np.float64)
+    aligned = {"dist_m": ref_dist}
+    for col in lap_df.columns:
+        if col == "dist_m":
+            continue
+        vals = lap_df[col].to_numpy(dtype=np.float64)
+        interp_vals = np.interp(ref_dist, lap_dist, vals)
+        if col in ("gear_num", "abs_active", "tc_active"):
+            aligned[col] = np.rint(interp_vals).astype(int)
+        else:
+            aligned[col] = interp_vals
+    return pd.DataFrame(aligned)
+
+
+def analyze_lap_comparison(
+    *,
+    session: SessionSummary,
+    lap: LapSummary,
+    reference_lap: LapSummary,
+    lap_df: pd.DataFrame,
+    ref_df: pd.DataFrame,
+    max_focus_corners: int = 2,
+) -> LapComparisonResponse:
+    lap_df = _align_to_reference_grid(lap_df, ref_df)
+
+    dist = ref_df["dist_m"].to_numpy(dtype=np.float64)
+    lap_t = lap_df["lap_time_s"].to_numpy(dtype=np.float64)
+    ref_t = ref_df["lap_time_s"].to_numpy(dtype=np.float64)
+    delta_s = lap_t - ref_t
+
+    is_self_analysis = lap.id == reference_lap.id
+
+    corners_seg: list[CornerSegment] = detect_corners(
+        ref_df,
+        track_id=session.track_id,
+        track_name=session.track_name,
+    )
+    corner_results: list[CornerAnalysis] = []
+
+    for seg in corners_seg:
+        s, a, e = seg.start_idx, seg.apex_idx, seg.end_idx
+        sl = slice(s, e + 1)
+
+        d_slice = dist[sl]
+        l_speed = lap_df["speed_kmh"].to_numpy()[sl]
+        r_speed = ref_df["speed_kmh"].to_numpy()[sl]
+        l_brake = lap_df["brake"].to_numpy()[sl]
+        r_brake = ref_df["brake"].to_numpy()[sl]
+        l_throt = lap_df["throttle"].to_numpy()[sl]
+        r_throt = ref_df["throttle"].to_numpy()[sl]
+        l_time = lap_t[sl]
+        r_time = ref_t[sl]
+        l_abs = lap_df["abs_active"].to_numpy()[sl]
+        l_tc = lap_df["tc_active"].to_numpy()[sl]
+
+        apex_rel = max(0, min(len(d_slice) - 1, a - s))
+        time_loss = float(delta_s[e] - delta_s[s])
+
+        l_brake_m = _first_threshold_dist(d_slice[: apex_rel + 1], l_brake[: apex_rel + 1], 8.0)
+        r_brake_m = _first_threshold_dist(d_slice[: apex_rel + 1], r_brake[: apex_rel + 1], 8.0)
+        brake_delta_m = (l_brake_m - r_brake_m) if (l_brake_m is not None and r_brake_m is not None) else None
+
+        l_throt_m = _first_threshold_dist(d_slice[apex_rel:], l_throt[apex_rel:], 25.0)
+        r_throt_m = _first_threshold_dist(d_slice[apex_rel:], r_throt[apex_rel:], 25.0)
+        throt_delta_m = (l_throt_m - r_throt_m) if (l_throt_m is not None and r_throt_m is not None) else None
+
+        l_coast = _compute_coasting_s(l_time, l_brake, l_throt)
+        r_coast = _compute_coasting_s(r_time, r_brake, r_throt)
+        l_trail = _compute_trail_brake_score(l_brake, apex_rel)
+        r_trail = _compute_trail_brake_score(r_brake, apex_rel)
+        l_abs_s = _compute_flag_time_s(l_time, l_abs)
+        l_tc_s = _compute_flag_time_s(l_time, l_tc)
+
+        l_apex_v = float(np.min(l_speed))
+        r_apex_v = float(np.min(r_speed))
+        peak_b = float(np.max(l_brake))
+        r_peak_b = float(np.max(r_brake))
+
+        issues = _diagnose_corner_issues(
+            is_self_analysis=is_self_analysis,
+            time_loss_s=time_loss,
+            brake_delta_m=brake_delta_m,
+            coasting_s=l_coast,
+            ref_coasting_s=r_coast,
+            trail_score=l_trail,
+            ref_trail_score=r_trail,
+            peak_brake=peak_b,
+            apex_speed=l_apex_v,
+            ref_apex_speed=r_apex_v,
+            throttle_delta_m=throt_delta_m,
+            abs_time_s=l_abs_s,
+            tc_time_s=l_tc_s,
+        )
+
+        corner_results.append(
+            CornerAnalysis(
+                corner_index=seg.corner_index,
+                name=seg.name,
+                start_m=seg.start_m,
+                apex_m=seg.apex_m,
+                end_m=seg.end_m,
+                time_loss_s=round(time_loss, 3),
+                entry_speed_kmh=round(float(l_speed[0]), 1),
+                ref_entry_speed_kmh=round(float(r_speed[0]), 1),
+                apex_speed_kmh=round(l_apex_v, 1),
+                ref_apex_speed_kmh=round(r_apex_v, 1),
+                exit_speed_kmh=round(float(l_speed[-1]), 1),
+                ref_exit_speed_kmh=round(float(r_speed[-1]), 1),
+                brake_point_m=round(l_brake_m, 1) if l_brake_m is not None else None,
+                ref_brake_point_m=round(r_brake_m, 1) if r_brake_m is not None else None,
+                brake_point_delta_m=round(brake_delta_m, 1) if brake_delta_m is not None else None,
+                peak_brake_pct=round(peak_b, 1),
+                ref_peak_brake_pct=round(r_peak_b, 1),
+                coasting_s=round(l_coast, 2),
+                ref_coasting_s=round(r_coast, 2),
+                trail_brake_score=l_trail,
+                ref_trail_brake_score=r_trail,
+                throttle_point_delta_m=round(throt_delta_m, 1) if throt_delta_m is not None else None,
+                abs_time_s=round(l_abs_s, 2),
+                tc_time_s=round(l_tc_s, 2),
+                issues=issues,
+            )
+        )
+
+    # Top 1-2 focus corners:
+    # - In normal comparison: ranked by biggest time loss leverage
+    # - In PB Self-Analysis (lap == ref): ranked by absolute technique defects (coasting, ABS/TC, trail-brake)
+    if is_self_analysis:
+        def _technique_penalty(c: CornerAnalysis) -> float:
+            return (
+                c.coasting_s * 3.0
+                + c.abs_time_s * 2.0
+                + c.tc_time_s * 2.0
+                + (max(0.0, 75.0 - c.trail_brake_score) / 100.0 if c.peak_brake_pct >= 50.0 else 0.0)
+                + len(c.issues) * 0.5
+            )
+        ranked = sorted(corner_results, key=_technique_penalty, reverse=True)
+        top_focus = [c for c in ranked if _technique_penalty(c) > 0.25][:max_focus_corners]
+        if not top_focus and ranked:
+            top_focus = ranked[:1]
+    else:
+        ranked = sorted(corner_results, key=lambda c: c.time_loss_s, reverse=True)
+        top_focus = [c for c in ranked if c.time_loss_s >= 0.05][:max_focus_corners]
+        if not top_focus and ranked:
+            top_focus = ranked[:1]
+
+    # Tyre summary
+    fl = float(lap_df["tyre_temp_fl"].mean())
+    fr = float(lap_df["tyre_temp_fr"].mean())
+    rl = float(lap_df["tyre_temp_rl"].mean())
+    rr = float(lap_df["tyre_temp_rr"].mean())
+    tyre_map = {"Vorne Links (FL)": fl, "Vorne Rechts (FR)": fr, "Hinten Links (RL)": rl, "Hinten Rechts (RR)": rr}
+    hottest = max(tyre_map, key=tyre_map.get)
+    spread = max(tyre_map.values()) - min(tyre_map.values())
+    if max(tyre_map.values()) < 5.0:
+        trend_note = "Keine Reifentemperaturdaten für diese Session verfügbar."
+    elif max(tyre_map.values()) > 98.0:
+        trend_note = f"{hottest} läuft heiß ({tyre_map[hottest]:.1f} °C) – auf Überhitzen am Kurveneingang achten."
+    elif spread > 8.0:
+        trend_note = f"{hottest} deutlich wärmer als restliche Reifen (+{spread:.1f} °C Spread)."
+    else:
+        trend_note = "Reifentemperaturen gut ausbalanciert im optimalen Arbeitsfenster."
+
+    tyre_summary = TyreStintSummary(
+        fl_avg_c=round(fl, 1),
+        fr_avg_c=round(fr, 1),
+        rl_avg_c=round(rl, 1),
+        rr_avg_c=round(rr, 1),
+        hottest_tyre=hottest,
+        trend_note=trend_note,
+    )
+
+    # Downsample traces slightly for crisp, super-fast frontend charts (~1400-1800 points max)
+    stride = max(1, len(dist) // 1600)
+    idx = np.arange(0, len(dist), stride)
+    steer_arr = lap_df["steer_deg"].to_numpy()
+    has_steering = bool(np.std(steer_arr) > 0.5)
+
+    # Automatically pick the 2 horizontal ground-plane axes with largest span
+    # (works whether a sim uses X/Z ground like ACC/LMU/GT7 or X/Y ground like iRacing)
+    px = ref_df["pos_x"].to_numpy()[idx]
+    py = ref_df["pos_y"].to_numpy()[idx]
+    pz = ref_df["pos_z"].to_numpy()[idx]
+    axes = [
+        (float(np.ptp(px)), px),
+        (float(np.ptp(py)), py),
+        (float(np.ptp(pz)), pz),
+    ]
+    # Keep relative order of the two largest-span axes so orientation stays natural
+    smallest_axis = int(np.argmin([a[0] for a in axes]))
+    horiz = [axes[i][1] for i in range(3) if i != smallest_axis]
+    map_x, map_y = horiz[0], horiz[1]
+
+    traces = TraceSeries(
+        dist_m=[round(float(v), 1) for v in dist[idx]],
+        delta_s=[round(float(v), 3) for v in delta_s[idx]],
+        lap_speed=[round(float(v), 1) for v in lap_df["speed_kmh"].to_numpy()[idx]],
+        ref_speed=[round(float(v), 1) for v in ref_df["speed_kmh"].to_numpy()[idx]],
+        lap_throttle=[round(float(v), 1) for v in lap_df["throttle"].to_numpy()[idx]],
+        ref_throttle=[round(float(v), 1) for v in ref_df["throttle"].to_numpy()[idx]],
+        lap_brake=[round(float(v), 1) for v in lap_df["brake"].to_numpy()[idx]],
+        ref_brake=[round(float(v), 1) for v in ref_df["brake"].to_numpy()[idx]],
+        lap_gear=[int(v) for v in lap_df["gear_num"].to_numpy()[idx]],
+        ref_gear=[int(v) for v in ref_df["gear_num"].to_numpy()[idx]],
+        lap_steer=[round(float(v), 1) for v in steer_arr[idx]],
+        ref_steer=[round(float(v), 1) for v in ref_df["steer_deg"].to_numpy()[idx]],
+        lap_abs=[int(v) for v in lap_df["abs_active"].to_numpy()[idx]],
+        lap_tc=[int(v) for v in lap_df["tc_active"].to_numpy()[idx]],
+        track_x=[round(float(v), 2) for v in map_x],
+        track_y=[round(float(v), 2) for v in map_y],
+        has_steering=has_steering,
+    )
+
+    return LapComparisonResponse(
+        session=session,
+        lap=lap,
+        reference_lap=reference_lap,
+        total_delta_s=round(float(lap.lap_time_s - reference_lap.lap_time_s), 3),
+        corners=corner_results,
+        top_focus_corners=top_focus,
+        tyre_summary=tyre_summary,
+        traces=traces,
+    )

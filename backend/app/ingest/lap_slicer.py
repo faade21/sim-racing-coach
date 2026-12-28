@@ -1,0 +1,339 @@
+from __future__ import annotations
+
+import logging
+import math
+from dataclasses import dataclass, field
+from typing import Awaitable, Callable, Optional
+
+import numpy as np
+import pandas as pd
+
+from app.models import TelemetryFrame
+from app.storage.db import Database
+from app.storage.parquet_store import save_lap_trace
+
+logger = logging.getLogger(__name__)
+
+GRID_STEP_M = 2.0
+
+
+def parse_gear(gear_str: str) -> int:
+    if not gear_str:
+        return 0
+    g = gear_str.strip().upper()
+    if g == "R":
+        return -1
+    if g == "N":
+        return 0
+    try:
+        return int(g)
+    except ValueError:
+        return 0
+
+
+@dataclass
+class _ActiveLapBuffer:
+    frames: list[TelemetryFrame] = field(default_factory=list)
+    cum_dist_m: list[float] = field(default_factory=list)
+    started_in_pit: bool = False
+    invalidated: bool = False
+    start_fuel: float = 0.0
+    lap_number: int = 1
+
+
+class LapSlicer:
+    """
+    Collects 60Hz TelemetryFrames from SimHub, tracks session boundaries,
+    normalizes completed laps onto a uniform 2-meter distance grid
+    (with automatic 3D-coordinate / speed integration fallback for GT7),
+    and stores them in SQLite + Parquet.
+    """
+
+    def __init__(
+        self,
+        db: Database,
+        on_lap_completed: Optional[Callable[[int, int, bool], Awaitable[None]]] = None,
+    ) -> None:
+        self.db = db
+        self.on_lap_completed = on_lap_completed
+
+        self._session_id: Optional[int] = None
+        self._session_key: Optional[tuple[str, str, str]] = None
+        self._buf: Optional[_ActiveLapBuffer] = None
+        self._last_frame: Optional[TelemetryFrame] = None
+        self._lap_counter: int = 0
+        self._estimated_track_length_m: float = 0.0
+
+    async def process_frame(self, frame: TelemetryFrame) -> Optional[int]:
+        if frame.is_replay:
+            return None
+        if not frame.track_id and not frame.track_name:
+            return None
+
+        track_id = frame.track_id or frame.track_name
+        car_id = frame.car_id or frame.car_model or "UnknownCar"
+        session_key = (frame.game, track_id, car_id)
+
+        # Start new session if game, track, or car changed
+        if session_key != self._session_key:
+            self._start_new_session(frame, session_key)
+
+        if self._buf is None:
+            self._begin_lap(frame)
+
+        assert self._buf is not None
+        prev = self._last_frame
+        completed_lap_id: Optional[int] = None
+
+        if prev is not None and self._is_lap_transition(prev, frame):
+            completed_lap_id = await self._finalize_current_lap(frame)
+            self._begin_lap(frame)
+
+        self._append_frame(frame, prev)
+        self._last_frame = frame
+        return completed_lap_id
+
+    def _start_new_session(self, frame: TelemetryFrame, key: tuple[str, str, str]) -> None:
+        self._session_key = key
+        self._lap_counter = 0
+        self._estimated_track_length_m = max(frame.track_length_m, 0.0)
+        self._session_id = self.db.create_session(
+            game=frame.game,
+            track_id=key[1],
+            track_name=frame.track_name or key[1],
+            track_length_m=self._estimated_track_length_m,
+            car_id=key[2],
+            car_model=frame.car_model or key[2],
+            car_class=frame.car_class,
+            session_type=frame.session_type,
+        )
+        self._buf = None
+        self._last_frame = None
+        logger.info("Started new telemetry session #%s (%s | %s | %s)", self._session_id, *key)
+
+    def _begin_lap(self, frame: TelemetryFrame) -> None:
+        self._lap_counter += 1
+        lap_num = frame.current_lap if frame.current_lap > 0 else self._lap_counter
+        self._buf = _ActiveLapBuffer(
+            started_in_pit=frame.is_in_pit or frame.is_in_pit_lane,
+            invalidated=frame.lap_invalidated or (not frame.is_lap_valid),
+            start_fuel=frame.fuel,
+            lap_number=lap_num,
+        )
+
+    def _append_frame(self, frame: TelemetryFrame, prev: Optional[TelemetryFrame]) -> None:
+        assert self._buf is not None
+        if frame.lap_invalidated or not frame.is_lap_valid:
+            self._buf.invalidated = True
+
+        # Compute incremental distance (used as GT7 / missing TrackPositionPercent fallback)
+        if not self._buf.cum_dist_m:
+            dist = 0.0
+        else:
+            prev_dist = self._buf.cum_dist_m[-1]
+            step = 0.0
+            if (
+                prev is not None
+                and frame.pos_x is not None
+                and frame.pos_z is not None
+                and prev.pos_x is not None
+                and prev.pos_z is not None
+            ):
+                dx = frame.pos_x - prev.pos_x
+                dz = frame.pos_z - prev.pos_z
+                dy = (frame.pos_y - prev.pos_y) if (frame.pos_y is not None and prev.pos_y is not None) else 0.0
+                step = math.sqrt(dx * dx + dy * dy + dz * dz)
+                # Guard against teleport/reset jumps
+                if step > 40.0:
+                    step = 0.0
+            elif prev is not None and frame.ts_ms > prev.ts_ms:
+                dt = min((frame.ts_ms - prev.ts_ms) / 1000.0, 0.25)
+                step = max(frame.speed_kmh, 0.0) / 3.6 * dt
+            dist = prev_dist + step
+
+        self._buf.frames.append(frame)
+        self._buf.cum_dist_m.append(dist)
+
+    def _is_lap_transition(self, prev: TelemetryFrame, curr: TelemetryFrame) -> bool:
+        assert self._buf is not None
+        if len(self._buf.frames) < 40:
+            return False
+
+        # Primary: SimHub completed_laps or current_lap incremented
+        if curr.completed_laps > prev.completed_laps and prev.completed_laps >= 0:
+            return True
+        if curr.current_lap > prev.current_lap and prev.current_lap > 0:
+            return True
+
+        # Secondary: TrackPositionPercent wrap-around (e.g., 0.96 -> 0.02)
+        if prev.track_pos_pct > 0.85 and curr.track_pos_pct < 0.15:
+            elapsed = self._estimate_elapsed_s(self._buf.frames)
+            if elapsed > 20.0:
+                return True
+
+        return False
+
+    @staticmethod
+    def _estimate_elapsed_s(frames: list[TelemetryFrame]) -> float:
+        if len(frames) < 2:
+            return 0.0
+        ts_delta = (frames[-1].ts_ms - frames[0].ts_ms) / 1000.0
+        if ts_delta > 1.0:
+            return ts_delta
+        return max(f.current_lap_time_s for f in frames)
+
+    async def _finalize_current_lap(self, next_frame: TelemetryFrame) -> Optional[int]:
+        assert self._buf is not None and self._session_id is not None
+        frames = self._buf.frames
+        if len(frames) < 60:
+            return None
+
+        # Determine lap time: prefer SimHub's official last_lap_time_s if sane
+        raw_elapsed = self._estimate_elapsed_s(frames)
+        lap_time_s = (
+            next_frame.last_lap_time_s
+            if 15.0 < next_frame.last_lap_time_s < 900.0
+            else max(frames[-1].current_lap_time_s, raw_elapsed)
+        )
+        if lap_time_s < 15.0:
+            return None
+
+        # Determine track length
+        track_len = max(
+            next_frame.track_length_m,
+            self._estimated_track_length_m,
+            self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else 0.0,
+        )
+        if track_len < 300.0:
+            return None
+        if track_len > self._estimated_track_length_m:
+            self._estimated_track_length_m = track_len
+            self.db.update_session_track_length(self._session_id, round(track_len, 1))
+
+        # Build distance axis (prefer TrackPositionPercent/Meters, fallback to cum_dist_m for GT7)
+        pcts = np.array([f.track_pos_pct for f in frames], dtype=np.float64)
+        pct_span = float(np.nanmax(pcts) - np.nanmin(pcts)) if len(pcts) else 0.0
+        if pct_span > 0.65:
+            # Handle occasional leading wrap values from previous lap
+            raw_dist = pcts * track_len
+        else:
+            raw_dist = np.array(self._buf.cum_dist_m, dtype=np.float64)
+            if raw_dist[-1] > 100.0:
+                raw_dist = raw_dist * (track_len / raw_dist[-1])
+
+        df = self._resample_to_distance_grid(frames, raw_dist, track_len, lap_time_s)
+        if df is None or len(df) < 50:
+            return None
+
+        is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
+        is_outlap = self._buf.started_in_pit
+        is_valid = (not self._buf.invalidated) and (not is_outlap) and (not is_inlap)
+
+        tyre_cols = ["tyre_temp_fl", "tyre_temp_fr", "tyre_temp_rl", "tyre_temp_rr"]
+        tyre_vals = df[tyre_cols].to_numpy()
+        valid_tyres = tyre_vals[tyre_vals > 1.0]
+        avg_tyre = float(np.mean(valid_tyres)) if valid_tyres.size else 0.0
+        max_tyre = float(np.max(valid_tyres)) if valid_tyres.size else 0.0
+
+        fuel_used = max(0.0, self._buf.start_fuel - frames[-1].fuel) if self._buf.start_fuel > 0 else 0.0
+        parquet_path = save_lap_trace(self._session_id, self._buf.lap_number, df)
+
+        lap_id = self.db.insert_lap(
+            session_id=self._session_id,
+            lap_number=self._buf.lap_number,
+            lap_time_s=round(lap_time_s, 4),
+            s1_s=next_frame.s1_last_s,
+            s2_s=next_frame.s2_last_s,
+            s3_s=next_frame.s3_last_s,
+            is_valid=is_valid,
+            is_outlap=is_outlap,
+            is_inlap=is_inlap,
+            max_speed_kmh=round(float(df["speed_kmh"].max()), 2),
+            avg_tyre_temp_c=round(avg_tyre, 1),
+            max_tyre_temp_c=round(max_tyre, 1),
+            fuel_used=round(fuel_used, 3),
+            parquet_path=str(parquet_path),
+        )
+
+        logger.info(
+            "Saved lap #%s (id=%s) time=%.3fs valid=%s outlap=%s inlap=%s",
+            self._buf.lap_number,
+            lap_id,
+            lap_time_s,
+            is_valid,
+            is_outlap,
+            is_inlap,
+        )
+
+        if self.on_lap_completed and is_valid:
+            await self.on_lap_completed(self._session_id, lap_id, next_frame.radio_muted)
+
+        return lap_id
+
+    @staticmethod
+    def _resample_to_distance_grid(
+        frames: list[TelemetryFrame],
+        raw_dist: np.ndarray,
+        track_len: float,
+        lap_time_s: float,
+    ) -> Optional[pd.DataFrame]:
+        # Build monotonic time axis from timestamps or current_lap_time_s
+        t0 = frames[0].ts_ms
+        t_raw = np.array([(f.ts_ms - t0) / 1000.0 for f in frames], dtype=np.float64)
+        if t_raw[-1] <= 0.1:
+            t_raw = np.array([f.current_lap_time_s for f in frames], dtype=np.float64)
+        if t_raw[-1] > 1.0:
+            t_raw = t_raw * (lap_time_s / t_raw[-1])
+
+        # Filter to monotonic forward progression along distance
+        order = np.argsort(raw_dist, kind="mergesort")
+        d_sorted = raw_dist[order]
+        # Keep unique distance points
+        keep = np.concatenate(([True], np.diff(d_sorted) > 0.05))
+        idx = order[keep]
+        if len(idx) < 30:
+            return None
+
+        d_clean = raw_dist[idx]
+        grid = np.arange(0.0, track_len, GRID_STEP_M, dtype=np.float64)
+
+        def interp(vals: list[float]) -> np.ndarray:
+            arr = np.array(vals, dtype=np.float64)[idx]
+            return np.interp(grid, d_clean, arr)
+
+        def interp_opt(vals: list[Optional[float]], default: float = 0.0) -> np.ndarray:
+            arr = np.array([default if v is None else float(v) for v in vals], dtype=np.float64)[idx]
+            return np.interp(grid, d_clean, arr)
+
+        steer_raw = [
+            f.steer_angle_deg if f.steer_angle_deg is not None else (f.steer_input * 90.0 if f.steer_input is not None else 0.0)
+            for f in frames
+        ]
+
+        data = {
+            "dist_m": grid,
+            "lap_time_s": np.interp(grid, d_clean, t_raw[idx]),
+            "speed_kmh": interp([f.speed_kmh for f in frames]),
+            "throttle": np.clip(interp([f.throttle for f in frames]), 0.0, 100.0),
+            "brake": np.clip(interp([f.brake for f in frames]), 0.0, 100.0),
+            "clutch": np.clip(interp([f.clutch for f in frames]), 0.0, 100.0),
+            "gear_num": np.rint(interp([float(parse_gear(f.gear)) for f in frames])).astype(int),
+            "rpms": interp([f.rpms for f in frames]),
+            "steer_deg": interp(steer_raw),
+            "accel_surge_g": interp_opt([f.accel_surge_g for f in frames]),
+            "accel_sway_g": interp_opt([f.accel_sway_g for f in frames]),
+            "abs_active": (interp([float(f.abs_active) for f in frames]) > 0.25).astype(int),
+            "tc_active": (interp([float(f.tc_active) for f in frames]) > 0.25).astype(int),
+            "pos_x": interp_opt([f.pos_x for f in frames]),
+            "pos_y": interp_opt([f.pos_y for f in frames]),
+            "pos_z": interp_opt([f.pos_z for f in frames]),
+            "tyre_temp_fl": interp([f.tyre_temp_fl for f in frames]),
+            "tyre_temp_fr": interp([f.tyre_temp_fr for f in frames]),
+            "tyre_temp_rl": interp([f.tyre_temp_rl for f in frames]),
+            "tyre_temp_rr": interp([f.tyre_temp_rr for f in frames]),
+            "brake_temp_fl": interp([f.brake_temp_fl for f in frames]),
+            "brake_temp_fr": interp([f.brake_temp_fr for f in frames]),
+            "brake_temp_rl": interp([f.brake_temp_rl for f in frames]),
+            "brake_temp_rr": interp([f.brake_temp_rr for f in frames]),
+        }
+        return pd.DataFrame(data)

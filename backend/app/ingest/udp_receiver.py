@@ -1,0 +1,214 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import socket
+import time
+from collections import deque
+from pathlib import Path
+from typing import Awaitable, Callable, Optional
+
+from app.config import resolve_voice_name, settings
+from app.ingest.lap_slicer import LapSlicer
+from app.models import LiveStatus, TelemetryFrame
+from app.race.strategy_engine import RaceAlert, RaceStrategyEngine
+
+logger = logging.getLogger(__name__)
+SIMHUB_PLUGIN_DLL = Path(r"C:\Program Files (x86)\SimHub\SimRacingCoach.SimHubPlugin.dll")
+
+
+class _TelemetryUDPProtocol(asyncio.DatagramProtocol):
+    def __init__(self, receiver: "TelemetryUDPReceiver") -> None:
+        self.receiver = receiver
+
+    def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
+        self.receiver.handle_datagram(data)
+
+
+class TelemetryUDPReceiver:
+    def __init__(
+        self,
+        lap_slicer: LapSlicer,
+        race_engine: Optional[RaceStrategyEngine] = None,
+        on_urgent_race_alert: Optional[Callable[[RaceAlert, bool], Awaitable[None]]] = None,
+        on_live_tactical_trigger: Optional[Callable[[str, bool, bool], Awaitable[None]]] = None,
+    ) -> None:
+        self.lap_slicer = lap_slicer
+        self.race_engine = race_engine
+        self.on_urgent_race_alert = on_urgent_race_alert
+        self.on_live_tactical_trigger = on_live_tactical_trigger
+        self._transport: Optional[asyncio.DatagramTransport] = None
+        self._packet_times: deque[float] = deque(maxlen=120)
+        self._total_packets: int = 0
+        self._last_frame: Optional[TelemetryFrame] = None
+        self._last_packet_mono: float = 0.0
+        self._feedback_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._queue: asyncio.Queue[TelemetryFrame] = asyncio.Queue(maxsize=256)
+        self._worker_task: Optional[asyncio.Task] = None
+
+        self.radio_enabled: bool = settings.get_ai_settings().pit_radio_enabled
+        self.last_radio_script: str = ""
+        self.last_radio_audio_url: Optional[str] = None
+
+    async def start(self) -> None:
+        loop = asyncio.get_running_loop()
+        self._transport, _ = await loop.create_datagram_endpoint(
+            lambda: _TelemetryUDPProtocol(self),
+            local_addr=(settings.telemetry_udp_host, settings.telemetry_udp_port),
+        )
+        self._worker_task = asyncio.create_task(self._worker_loop())
+        logger.info(
+            "Listening for SimHub UDP telemetry on %s:%s",
+            settings.telemetry_udp_host,
+            settings.telemetry_udp_port,
+        )
+
+    async def stop(self) -> None:
+        if self._worker_task:
+            self._worker_task.cancel()
+            try:
+                await self._worker_task
+            except asyncio.CancelledError:
+                pass
+        if self._transport:
+            self._transport.close()
+        self._feedback_sock.close()
+
+    def handle_datagram(self, data: bytes) -> None:
+        now = time.monotonic()
+        self._last_packet_mono = now
+        self._total_packets += 1
+        self._packet_times.append(now)
+
+        try:
+            payload = json.loads(data.decode("utf-8"))
+            # Coalesce null string fields quickly and construct without full Pydantic overhead at 30Hz
+            for k in (
+                "game",
+                "session_type",
+                "track_id",
+                "track_name",
+                "car_id",
+                "car_model",
+                "car_class",
+                "gear",
+                "tyre_compound",
+                "car_ahead_name",
+                "car_ahead_class",
+                "car_behind_name",
+                "car_behind_class",
+            ):
+                if payload.get(k) is None:
+                    payload[k] = ""
+            frame = TelemetryFrame.model_construct(**payload)
+            self._last_frame = frame
+            if self._queue.full():
+                try:
+                    self._queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    pass
+            self._queue.put_nowait(frame)
+        except Exception as exc:
+            logger.debug("Dropped malformed UDP telemetry packet: %s", exc)
+
+    async def _worker_loop(self) -> None:
+        last_heartbeat = 0.0
+        while True:
+            frame = await self._queue.get()
+            try:
+                if self.race_engine is not None:
+                    urgent = self.race_engine.process_live_frame(frame)
+                    if urgent is not None and self.on_urgent_race_alert is not None:
+                        await self.on_urgent_race_alert(urgent, frame.radio_muted)
+                    tactic_trig = self.race_engine.check_live_tactical_trigger(frame)
+                    if tactic_trig is not None and self.on_live_tactical_trigger is not None:
+                        reason, force_speak = tactic_trig
+                        await self.on_live_tactical_trigger(reason, force_speak, frame.radio_muted)
+                await self.lap_slicer.process_frame(frame)
+            except Exception as exc:
+                logger.exception("Error processing telemetry frame: %s", exc)
+
+            now = time.monotonic()
+            if now - last_heartbeat > 5.0:
+                last_heartbeat = now
+                self.send_simhub_feedback(tip=None, delta=None)
+
+    def send_simhub_feedback(self, tip: Optional[str] = None, delta: Optional[str] = None) -> None:
+        lines: list[str] = ["alive=1"]
+        if tip is not None:
+            clean_tip = tip.replace("\n", " ").strip()[:180]
+            lines.append(f"tip={clean_tip}")
+        if delta is not None:
+            lines.append(f"delta={delta.strip()}")
+        try:
+            payload = ("\n".join(lines) + "\n").encode("utf-8")
+            self._feedback_sock.sendto(
+                payload,
+                (settings.telemetry_udp_host, settings.simhub_feedback_port),
+            )
+        except OSError:
+            pass
+
+    def get_live_status(self) -> LiveStatus:
+        now = time.monotonic()
+        connected = (now - self._last_packet_mono) < 3.0 if self._last_packet_mono > 0 else False
+        recent = [t for t in self._packet_times if now - t <= 2.0]
+        fps = round(len(recent) / 2.0, 1) if connected else 0.0
+        f = self._last_frame if connected else None
+        ai_st = settings.get_ai_settings()
+        voice = resolve_voice_name(ai_st.tts_provider, ai_st.tts_voice_gender, ai_st.tts_voice_name)
+        return LiveStatus(
+            simhub_connected=connected,
+            packets_per_sec=fps,
+            total_packets_received=self._total_packets,
+            plugin_installed=SIMHUB_PLUGIN_DLL.exists(),
+            game=f.game if f else "",
+            track_name=f.track_name if f else "",
+            car_model=f.car_model if f else "",
+            current_lap=f.current_lap if f else 0,
+            speed_kmh=round(f.speed_kmh, 1) if f else 0.0,
+            throttle=round(f.throttle, 1) if f else 0.0,
+            brake=round(f.brake, 1) if f else 0.0,
+            track_pos_pct=round(f.track_pos_pct * 100.0, 1) if f else 0.0,
+            radio_enabled=self.radio_enabled,
+            radio_muted_by_wheel=bool(f.radio_muted) if f else False,
+            gemini_configured=settings.has_valid_ai_key(),
+            active_model=ai_st.ai_model,
+            active_voice=voice,
+            last_radio_script=self.last_radio_script,
+            last_radio_audio_url=self.last_radio_audio_url,
+        )
+
+    def get_live_telemetry_snapshot(self) -> dict:
+        now = time.monotonic()
+        connected = (now - self._last_packet_mono) < 3.0 if self._last_packet_mono > 0 else False
+        recent = [t for t in self._packet_times if now - t <= 2.0]
+        fps = round(len(recent) / 2.0, 1) if connected else 0.0
+        f = self._last_frame if connected else None
+        return {
+            "simhub_connected": connected,
+            "packets_per_sec": fps,
+            "total_packets_received": self._total_packets,
+            "game": f.game if f else "",
+            "track_name": f.track_name if f else "",
+            "car_model": f.car_model if f else "",
+            "current_lap": f.current_lap if f else 0,
+            "current_lap_time_s": round(f.current_lap_time_s, 3) if f else 0.0,
+            "last_lap_time_s": round(f.last_lap_time_s, 3) if f else 0.0,
+            "speed_kmh": round(f.speed_kmh, 1) if f else 0.0,
+            "throttle": round(f.throttle, 1) if f else 0.0,
+            "brake": round(f.brake, 1) if f else 0.0,
+            "gear": f.gear if f else "N",
+            "rpms": round(f.rpms, 0) if f else 0.0,
+            "max_rpm": round(f.max_rpm, 0) if f else 8000.0,
+            "steer_deg": round(f.steer_angle_deg, 1) if (f and f.steer_angle_deg is not None) else 0.0,
+            "abs_active": bool(f.abs_active) if f else False,
+            "tc_active": bool(f.tc_active) if f else False,
+            "track_pos_pct": round(f.track_pos_pct * 100.0, 1) if f else 0.0,
+            "tyre_temp_fl": round(f.tyre_temp_fl, 1) if f else 0.0,
+            "tyre_temp_fr": round(f.tyre_temp_fr, 1) if f else 0.0,
+            "tyre_temp_rl": round(f.tyre_temp_rl, 1) if f else 0.0,
+            "tyre_temp_rr": round(f.tyre_temp_rr, 1) if f else 0.0,
+            "last_radio_script": self.last_radio_script,
+        }

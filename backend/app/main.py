@@ -1,0 +1,255 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.analysis.delta_engine import analyze_lap_comparison
+from app.api.routes import build_api_router
+from app.coach.gemini_coach import GeminiCoachService
+from app.coach.pit_radio import PitRadioService
+from app.config import PROJECT_ROOT, settings
+from app.ingest.demo_generator import seed_demo_session_if_empty
+from app.ingest.lap_slicer import LapSlicer
+from app.ingest.udp_receiver import TelemetryUDPReceiver
+from app.race.strategy_engine import RaceAlert, RaceStrategyEngine
+from app.race.tactical_advisor import TacticalAdvisorService
+from app.storage.db import Database
+from app.storage.parquet_store import load_lap_trace
+
+settings.data_dir.mkdir(parents=True, exist_ok=True)
+_log_handlers: list[logging.Handler] = [
+    logging.FileHandler(settings.data_dir / "backend.log", mode="a", encoding="utf-8")
+]
+if hasattr(logging, "StreamHandler"):
+    import sys
+    if sys.stderr is not None:
+        _log_handlers.append(logging.StreamHandler(sys.stderr))
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    handlers=_log_handlers,
+)
+logger = logging.getLogger(__name__)
+
+
+def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
+    db = Database()
+    coach = GeminiCoachService()
+    radio = PitRadioService()
+    race_engine = RaceStrategyEngine()
+    tactical_advisor = TacticalAdvisorService(coach)
+
+    # Forward declaration so callbacks can update live status & SimHub overlay
+    receiver_holder: list[TelemetryUDPReceiver] = []
+
+    async def _run_auto_tactical_update(reason: str, force_speak: bool, radio_muted_by_wheel: bool) -> None:
+        receiver = receiver_holder[0] if receiver_holder else None
+
+        def _compute_and_optionally_speak() -> None:
+            import time as _time
+
+            st = race_engine.get_state()
+            plan = tactical_advisor.generate_tactical_plans(st, focus_note=reason)
+            plan_changed = race_engine.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
+
+            should_speak = force_speak or plan_changed
+            if not should_speak or not plan.radio_summary:
+                return
+            if receiver and (not receiver.radio_enabled or radio_muted_by_wheel):
+                return
+
+            wav_path = radio.synthesize_radio_wav(
+                plan.radio_summary,
+                filename_stem=f"auto_tactics_{int(_time.time())}",
+            )
+            if wav_path:
+                plan.audio_url = f"/api/audio/{Path(wav_path).name}"
+                race_engine.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
+            if receiver:
+                receiver.last_radio_script = plan.radio_summary
+                receiver.last_radio_audio_url = plan.audio_url
+                receiver.send_simhub_feedback(tip=plan.radio_summary, delta=plan.recommended_plan)
+            if wav_path:
+                radio.play_wav_locally(wav_path)
+
+        await asyncio.to_thread(_compute_and_optionally_speak)
+
+    async def _broadcast_race_alert(alert: RaceAlert, radio_muted_by_wheel: bool) -> None:
+        receiver = receiver_holder[0] if receiver_holder else None
+        if receiver and (not receiver.radio_enabled or radio_muted_by_wheel):
+            return
+
+        def _speak() -> None:
+            import time as _time
+            from app.config import resolve_voice_name
+
+            st = settings.get_ai_settings()
+            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+
+            # 0-ms local audio cache for fixed recurring flag alerts (zero API latency & cost!)
+            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE"}
+            if alert.kind in cacheable_flags:
+                stem = f"cached_{alert.kind.lower()}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+                cached_wav = settings.audio_dir / f"{stem}.wav"
+                wav_path = cached_wav if cached_wav.exists() else radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
+            else:
+                stem = f"race_{alert.kind.lower()}_{int(_time.time())}"
+                wav_path = radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
+
+            if receiver:
+                receiver.last_radio_script = alert.radio_script
+                receiver.last_radio_audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                receiver.send_simhub_feedback(tip=alert.radio_script, delta=alert.kind)
+            if wav_path:
+                radio.play_wav_locally(wav_path)
+
+        await asyncio.to_thread(_speak)
+
+    async def on_lap_completed(session_id: int, lap_id: int, radio_muted_by_wheel: bool) -> None:
+        """
+        Post-lap pipeline:
+        - In Race Mode: strictly strategy, fuel, pitstop, tyres, and gaps (NO driving-style tips).
+        - In Practice / Quali Mode: top 1-2 driving-technique leverage corners.
+        """
+        receiver = receiver_holder[0] if receiver_holder else None
+        lap_row = db.get_lap_row(lap_id)
+        if lap_row:
+            race_alert = race_engine.on_lap_finished(
+                lap_time_s=float(lap_row["lap_time_s"]),
+                fuel_used_l=float(lap_row["fuel_used"]),
+            )
+            if race_engine.is_race_mode_active():
+                # Check hands-free post-lap tactical update (Lap 2, Pit Window, or every 5 laps)
+                tactic_trig = race_engine.check_post_lap_tactical_trigger(int(lap_row["lap_number"]))
+                if tactic_trig is not None:
+                    reason, force_speak = tactic_trig
+                    # Critical BOX_NOW always takes radio priority over general strategy chatter
+                    if race_alert is not None and race_alert.kind == "BOX_NOW":
+                        await _broadcast_race_alert(race_alert, radio_muted_by_wheel)
+                        await _run_auto_tactical_update(reason, False, radio_muted_by_wheel)
+                    else:
+                        await _run_auto_tactical_update(reason, force_speak, radio_muted_by_wheel)
+                elif race_alert is not None:
+                    await _broadcast_race_alert(race_alert, radio_muted_by_wheel)
+                return
+
+        if receiver and (not receiver.radio_enabled or radio_muted_by_wheel):
+            logger.info("Lap %s completed; pit radio muted/disabled.", lap_id)
+            return
+
+        ref_id = db.get_best_reference_lap_id(session_id, exclude_lap_id=lap_id, all_time=False)
+        if ref_id is None:
+            if receiver:
+                receiver.send_simhub_feedback(tip="Erste Referenzrunde gespeichert!", delta="REF")
+            return
+
+        session = db.get_session(session_id)
+        laps = db.list_laps(session_id)
+        lap_map = {l.id: l for l in laps}
+        ref_row = db.get_lap_row(ref_id)
+        if not session or not lap_row or not ref_row or lap_id not in lap_map or ref_id not in lap_map:
+            return
+
+        def _run_analysis_and_radio() -> None:
+            comp = analyze_lap_comparison(
+                session=session,
+                lap=lap_map[lap_id],
+                reference_lap=lap_map[ref_id],
+                lap_df=load_lap_trace(lap_row["parquet_path"]),
+                ref_df=load_lap_trace(ref_row["parquet_path"]),
+                max_focus_corners=settings.get_ai_settings().pit_radio_max_focus_corners,
+            )
+            debrief = coach.generate_lap_debrief(comp)
+            wav_path = radio.synthesize_radio_wav(
+                debrief["radio_script"],
+                filename_stem=f"lap_{lap_id}_ref_{ref_id}",
+            )
+            db.save_debrief(
+                lap_id=lap_id,
+                reference_lap_id=ref_id,
+                headline=debrief["headline"],
+                radio_script=debrief["radio_script"],
+                detailed_markdown=debrief["detailed_markdown"],
+                focus_corners=debrief["focus_corners"],
+                model_used=debrief["model_used"],
+                audio_path=str(wav_path) if wav_path else None,
+            )
+
+            if receiver:
+                receiver.last_radio_script = debrief["radio_script"]
+                receiver.last_radio_audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                receiver.send_simhub_feedback(
+                    tip=debrief["radio_script"],
+                    delta=f"{comp.total_delta_s:+.2f}s",
+                )
+
+            if wav_path:
+                radio.play_wav_locally(wav_path)
+
+        await asyncio.to_thread(_run_analysis_and_radio)
+
+    lap_slicer = LapSlicer(db=db, on_lap_completed=on_lap_completed)
+    receiver = TelemetryUDPReceiver(
+        lap_slicer=lap_slicer,
+        race_engine=race_engine,
+        on_urgent_race_alert=_broadcast_race_alert,
+        on_live_tactical_trigger=_run_auto_tactical_update,
+    )
+    receiver_holder.append(receiver)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        if seed_demo:
+            demo_sid = seed_demo_session_if_empty(db)
+            if demo_sid:
+                logger.info("Seeded initial ACC Spa demo session #%s", demo_sid)
+        if start_udp:
+            await receiver.start()
+        try:
+            yield
+        finally:
+            if start_udp:
+                await receiver.stop()
+
+    app = FastAPI(
+        title="AI Racing Sim Driver Coach API",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+    app.include_router(build_api_router(db, receiver, coach, radio, race_engine))
+
+    # Serve built React dashboard directly from FastAPI so only 1 background process is needed
+    dist_dir = PROJECT_ROOT / "frontend" / "dist"
+    assets_dir = dist_dir / "assets"
+    if assets_dir.exists():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    if (dist_dir / "favicon.svg").exists():
+        @app.get("/favicon.svg", include_in_schema=False)
+        def serve_favicon():
+            return FileResponse(str(dist_dir / "favicon.svg"), media_type="image/svg+xml")
+
+    if (dist_dir / "index.html").exists():
+        @app.get("/", include_in_schema=False)
+        def serve_dashboard_root():
+            return FileResponse(str(dist_dir / "index.html"))
+
+    return app
+
+
+app = create_app()

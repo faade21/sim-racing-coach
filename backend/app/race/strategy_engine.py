@@ -1,0 +1,750 @@
+from __future__ import annotations
+
+import math
+import time
+from collections import deque
+from datetime import datetime, timezone
+from typing import Literal, Optional
+
+from pydantic import BaseModel, Field
+
+from app.models import TelemetryFrame
+
+
+class RaceConfig(BaseModel):
+    mode: Literal["auto", "practice", "race"] = "auto"
+    distance_override_mode: Literal["auto", "time_min", "laps"] = "auto"
+    distance_override_value: float = 30.0
+    safety_margin_laps: float = 1.0
+    target_tyre_psi: float = 26.8
+    tyre_change_wear_threshold_pct: float = 40.0
+    urgent_flag_radio_enabled: bool = True
+    auto_tactics_enabled: bool = True
+
+
+class RaceConfigUpdate(BaseModel):
+    mode: Optional[Literal["auto", "practice", "race"]] = None
+    distance_override_mode: Optional[Literal["auto", "time_min", "laps"]] = None
+    distance_override_value: Optional[float] = None
+    safety_margin_laps: Optional[float] = None
+    target_tyre_psi: Optional[float] = None
+    tyre_change_wear_threshold_pct: Optional[float] = None
+    urgent_flag_radio_enabled: Optional[bool] = None
+    auto_tactics_enabled: Optional[bool] = None
+
+
+class RaceAlert(BaseModel):
+    timestamp: str
+    kind: str  # "FLAG_YELLOW" | "FLAG_BLUE" | "FLAG_FCY" | "FLAG_WHITE" | "BOX_NOW" | "PIT_SOON" | "FUEL_SAVE" | "GAP_UPDATE"
+    severity: Literal["critical", "warning", "info"]
+    title: str
+    radio_script: str
+    urgent: bool = False
+
+
+class WheelStrategy(BaseModel):
+    position: str
+    temp_c: float
+    pressure_psi: float
+    pressure_delta_psi: float
+    wear_pct: float
+    status: Literal["ok", "warm", "hot", "cold", "worn"]
+
+
+class RaceStrategyState(BaseModel):
+    active_mode: Literal["practice", "race"]
+    config: RaceConfig
+    simhub_connected: bool = False
+    is_simulated_demo: bool = False
+
+    game: str = ""
+    track_name: str = ""
+    car_model: str = ""
+    session_type: str = ""
+    position: int = 0
+    class_position: int = 0
+    opponents_count: int = 0
+    current_lap: int = 0
+    session_time_left_s: float = 0.0
+    laps_remaining_in_race: Optional[float] = None
+    distance_source: str = "auto"  # "simhub_time" | "simhub_laps" | "manual_time" | "manual_laps" | "unknown"
+    pit_speed_limit_kmh: Optional[float] = None
+    tyre_compound: str = ""
+
+    # Flags
+    active_flags: list[str] = Field(default_factory=list)
+    faster_car_behind: bool = False
+
+    # Fuel & Pit Strategy
+    fuel_l: float = 0.0
+    max_fuel_l: float = 0.0
+    fuel_per_lap_l: float = 0.0
+    fuel_laps_remaining: float = 0.0
+    refuel_required_l: float = 0.0
+    pit_stops_remaining: int = 0
+    pit_window_laps_left: Optional[float] = None
+    fuel_save_possible: bool = False
+    fuel_save_deficit_l: float = 0.0
+    fuel_status: Literal["ok", "pit_soon", "box_now", "unknown"] = "unknown"
+    pit_recommendation: str = "Warte auf Telemetriedaten..."
+
+    # Traffic & Gaps
+    car_ahead_name: str = ""
+    car_ahead_class: str = ""
+    car_ahead_pos: int = 0
+    gap_ahead_s: Optional[float] = None
+    gap_ahead_trend_s: Optional[float] = None  # negative = closing in!
+    car_behind_name: str = ""
+    car_behind_class: str = ""
+    car_behind_pos: int = 0
+    gap_behind_s: Optional[float] = None
+    gap_behind_trend_s: Optional[float] = None  # negative = car behind closing in!
+
+    # Tyres
+    wheels: list[WheelStrategy] = Field(default_factory=list)
+    change_tyres_recommended: bool = False
+    tyre_recommendation: str = "Reifendaten werden gesammelt..."
+    pressure_adjustments: list[str] = Field(default_factory=list)
+
+    # Recent Race Engineer Radio Alerts
+    recent_alerts: list[RaceAlert] = Field(default_factory=list)
+
+    # Latest hands-free Tactical Strategy Plan (auto-pushed over WS)
+    latest_tactical_plan: Optional[dict] = None
+    last_tactical_trigger: str = ""
+    last_tactical_updated_at: str = ""
+
+
+def _utc_hhmmss() -> str:
+    return datetime.now(timezone.utc).strftime("%H:%M:%S")
+
+
+class RaceStrategyEngine:
+    """
+    Deterministic Race Engineer & Pitwall Strategy Engine.
+    - In Race Mode: zero driving-style tips; focuses strictly on flags, traffic gaps,
+      fuel/refuel math, pit windows, and tyre/pressure strategy.
+    - Auto-reads remaining race time/laps from SimHub (ACC, iRacing, LMU, GT7),
+      with optional manual override if a sim doesn't report race length.
+    """
+
+    def __init__(self) -> None:
+        self.config = RaceConfig()
+        self._last_frame: Optional[TelemetryFrame] = None
+        self._last_frame_mono: float = 0.0
+        self._is_demo: bool = False
+
+        self._lap_times_s: deque[float] = deque(maxlen=6)
+        self._fuel_burns_l: deque[float] = deque(maxlen=6)
+        self._prev_lap_gap_ahead: Optional[float] = None
+        self._prev_lap_gap_behind: Optional[float] = None
+        self._gap_ahead_trend_s: Optional[float] = None
+        self._gap_behind_trend_s: Optional[float] = None
+
+        self._alert_cooldowns: dict[str, float] = {}
+        self._white_flag_announced: bool = False
+        self._recent_alerts: deque[RaceAlert] = deque(maxlen=12)
+
+        # Hands-free automatic tactical planner state
+        self._latest_tactical_plan: Optional[dict] = None
+        self._last_tactical_trigger: str = ""
+        self._last_tactical_updated_at: str = ""
+        self._last_recommended_plan: str = ""
+        self._initial_plan_done: bool = False
+        self._pit_window_plan_done: bool = False
+        self._last_tactic_lap: int = 0
+        self._last_strategy_req_seq: int = 0
+        self._tactic_cooldown_mono: float = 0.0
+
+        # Manual timer baseline when user sets manual time override
+        self._manual_start_mono: float = time.monotonic()
+        self._manual_start_lap: int = 0
+
+    def set_tactical_plan(self, plan_dict: dict, trigger_reason: str) -> bool:
+        """Stores the latest Plan A/B/C for live WS broadcast; returns True if recommended plan changed."""
+        new_rec = str(plan_dict.get("recommended_plan") or "")
+        changed = bool(self._last_recommended_plan and new_rec and new_rec != self._last_recommended_plan)
+        self._last_recommended_plan = new_rec
+        self._latest_tactical_plan = plan_dict
+        self._last_tactical_trigger = trigger_reason
+        self._last_tactical_updated_at = _utc_hhmmss()
+        self._tactic_cooldown_mono = time.monotonic()
+        return changed
+
+    def check_live_tactical_trigger(self, frame: TelemetryFrame) -> Optional[tuple[str, bool]]:
+        """
+        Hands-free real-time tactical triggers (no clicking required):
+        - Steering-wheel button 'RequestStrategyUpdate' -> immediate spoken Plan A/B/C
+        - Full Course Yellow while a pit stop is still needed -> immediate FCY stop evaluation
+        Returns (trigger_reason, force_speak) or None.
+        """
+        # 1. Steering wheel button request (works even outside cooldown)
+        if frame.strategy_request_seq > self._last_strategy_req_seq:
+            self._last_strategy_req_seq = frame.strategy_request_seq
+            return ("Lenkrad-Taste: Aktuelles Strategie-Update", True)
+
+        if not self.is_race_mode_active() or not self.config.auto_tactics_enabled:
+            return None
+
+        now = time.monotonic()
+        if now - self._tactic_cooldown_mono < 30.0:
+            return None
+
+        # 2. Full Course Yellow opportunistic pit-stop evaluation
+        if frame.flag_fcy and self._can_fire_alert("TACTIC_FCY", 90.0):
+            st = self.get_state()
+            if st.pit_stops_remaining > 0:
+                return ("Full Course Yellow ausgelöst — FCY-Boxenstopp prüfen", True)
+
+        return None
+
+    def check_post_lap_tactical_trigger(self, completed_lap_num: int) -> Optional[tuple[str, bool]]:
+        """
+        Hands-free post-lap tactical triggers (runs automatically after Start/Finish):
+        - Lap 2: Initial full race strategy once real burn & lap time exist (speaks once)
+        - Entering Pit Window (<= 4 laps fuel left, 1x per stint): speaks recommendation
+        - Every 5 laps: Silent Pitwall refresh (speaks ONLY if recommended plan changed!)
+        """
+        if not self.is_race_mode_active() or not self.config.auto_tactics_enabled:
+            return None
+
+        st = self.get_state()
+        # Reset pit-window flag after a pit stop refilled the tank
+        if st.fuel_laps_remaining > st.config.safety_margin_laps + 6.0:
+            self._pit_window_plan_done = False
+
+        if not self._initial_plan_done and completed_lap_num >= 2 and len(self._fuel_burns_l) >= 1:
+            self._initial_plan_done = True
+            self._last_tactic_lap = completed_lap_num
+            return (f"Runde {completed_lap_num}: Initialer Renn-Strategieplan", True)
+
+        if (
+            not self._pit_window_plan_done
+            and st.pit_stops_remaining > 0
+            and st.fuel_laps_remaining <= st.config.safety_margin_laps + 4.0
+        ):
+            self._pit_window_plan_done = True
+            self._last_tactic_lap = completed_lap_num
+            return (f"Runde {completed_lap_num}: Boxenfenster nähert sich ({st.fuel_laps_remaining:.1f} R Sprit)", True)
+
+        if completed_lap_num - self._last_tactic_lap >= 5:
+            self._last_tactic_lap = completed_lap_num
+            return (f"Runde {completed_lap_num}: Automatisches Stint-Update", False)
+
+        return None
+
+    def update_config(self, patch: RaceConfigUpdate) -> RaceConfig:
+        updates = patch.model_dump(exclude_none=True)
+        merged = self.config.model_dump()
+        merged.update(updates)
+        self.config = RaceConfig.model_validate(merged)
+        if "distance_override_mode" in updates or "distance_override_value" in updates:
+            self._manual_start_mono = time.monotonic()
+            self._manual_start_lap = self._last_frame.current_lap if self._last_frame else 0
+        return self.config
+
+    def is_race_mode_active(self) -> bool:
+        if self.config.mode == "race":
+            return True
+        if self.config.mode == "practice":
+            return False
+        # Auto mode: switch to race mode when SimHub reports Race session
+        if self._last_frame and self._last_frame.session_is_race:
+            return True
+        return False
+
+    def _can_fire_alert(self, kind: str, cooldown_s: float) -> bool:
+        now = time.monotonic()
+        last = self._alert_cooldowns.get(kind, 0.0)
+        if now - last >= cooldown_s:
+            self._alert_cooldowns[kind] = now
+            return True
+        return False
+
+    def _record_alert(self, alert: RaceAlert) -> RaceAlert:
+        self._recent_alerts.appendleft(alert)
+        return alert
+
+    def process_live_frame(self, frame: TelemetryFrame) -> Optional[RaceAlert]:
+        self._last_frame = frame
+        self._last_frame_mono = time.monotonic()
+        self._is_demo = False
+
+        if not self.is_race_mode_active() or not self.config.urgent_flag_radio_enabled:
+            return None
+
+        # Urgent real-time warnings (immediate pit radio, strict cooldowns so zero spam)
+        if frame.flag_fcy and self._can_fire_alert("FLAG_FCY", 35.0):
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="FLAG_FCY",
+                    severity="critical",
+                    title="Full Course Yellow",
+                    radio_script="Full Course Yellow! Tempo reduzieren, Pit-Limiter bereithalten.",
+                    urgent=True,
+                )
+            )
+
+        if frame.flag_yellow and self._can_fire_alert("FLAG_YELLOW", 20.0):
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="FLAG_YELLOW",
+                    severity="warning",
+                    title="Gelbe Flagge voraus",
+                    radio_script="Achtung, gelbe Flagge voraus. Vorsicht vor stehenden Fahrzeugen.",
+                    urgent=True,
+                )
+            )
+
+        if (frame.flag_blue or frame.faster_car_behind) and self._can_fire_alert("FLAG_BLUE", 20.0):
+            cls = f" ({frame.car_behind_class})" if frame.car_behind_class else ""
+            gap = f" auf {frame.gap_behind_s:.1f} Sekunden" if frame.gap_behind_s is not None else ""
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="FLAG_BLUE",
+                    severity="warning",
+                    title=f"Blaue Flagge / Schnelleres Auto{cls}",
+                    radio_script=f"Blaue Flagge! Schnelleres Auto{cls} ist{gap} hinter dir, sauber vorbeilassen.",
+                    urgent=True,
+                )
+            )
+
+        if frame.flag_white and not self._white_flag_announced:
+            self._white_flag_announced = True
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="FLAG_WHITE",
+                    severity="info",
+                    title="Weiße Flagge — Letzte Runde",
+                    radio_script="Weiße Flagge, letzte Runde! Sauber ins Ziel bringen.",
+                    urgent=True,
+                )
+            )
+
+        return None
+
+    def on_lap_finished(self, lap_time_s: float, fuel_used_l: float) -> Optional[RaceAlert]:
+        if 20.0 < lap_time_s < 600.0:
+            self._lap_times_s.append(lap_time_s)
+        if 0.2 < fuel_used_l < 15.0:
+            self._fuel_burns_l.append(fuel_used_l)
+
+        # Update lap-over-lap closing rates for car ahead & behind
+        f = self._last_frame
+        if f is not None:
+            if f.gap_ahead_s is not None:
+                if self._prev_lap_gap_ahead is not None:
+                    self._gap_ahead_trend_s = round(f.gap_ahead_s - self._prev_lap_gap_ahead, 2)
+                self._prev_lap_gap_ahead = f.gap_ahead_s
+            if f.gap_behind_s is not None:
+                if self._prev_lap_gap_behind is not None:
+                    self._gap_behind_trend_s = round(f.gap_behind_s - self._prev_lap_gap_behind, 2)
+                self._prev_lap_gap_behind = f.gap_behind_s
+
+        if not self.is_race_mode_active():
+            return None
+
+        state = self.get_state()
+        return self._build_post_lap_race_alert(state)
+
+    def _build_post_lap_race_alert(self, state: RaceStrategyState) -> Optional[RaceAlert]:
+        # Priority 1: BOX THIS LAP
+        if state.fuel_status == "box_now":
+            tyre_txt = "Reifen wechseln" if state.change_tyres_recommended else "ohne Reifenwechsel"
+            limit_txt = f", Pit-Limit {int(state.pit_speed_limit_kmh)}" if state.pit_speed_limit_kmh else ""
+            refuel_txt = f"{state.refuel_required_l:.0f} Liter nachtanken" if state.refuel_required_l > 0.5 else "Tank prüfen"
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="BOX_NOW",
+                    severity="critical",
+                    title="BOX THIS LAP",
+                    radio_script=f"Box diese Runde! {refuel_txt}, {tyre_txt}{limit_txt}.",
+                    urgent=False,
+                )
+            )
+
+        # Priority 2: Pit window approaching (<= 3.2 laps fuel left)
+        if state.fuel_status == "pit_soon" and state.pit_window_laps_left is not None:
+            laps_left = max(1, int(round(state.fuel_laps_remaining)))
+            tyre_txt = "Reifenwechsel einplanen" if state.change_tyres_recommended else "Reifen halten noch"
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="PIT_SOON",
+                    severity="warning",
+                    title=f"Boxenstopp in ~{laps_left} Runden",
+                    radio_script=(
+                        f"Noch etwa {laps_left} Runden Sprit. Stopp vorbereiten: "
+                        f"{state.refuel_required_l:.0f} Liter tanken, {tyre_txt}."
+                    ),
+                    urgent=False,
+                )
+            )
+
+        # Priority 3: Fuel-saving opportunity to avoid an extra stop
+        if state.fuel_save_possible and self._can_fire_alert("FUEL_SAVE", 180.0):
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="FUEL_SAVE",
+                    severity="info",
+                    title="Fuel-Saving spart Boxenstopp",
+                    radio_script=(
+                        f"Dir fehlen nur {state.fuel_save_deficit_l:.1f} Liter bis ins Ziel. "
+                        "Mit leichtem Lift and Coast sparst du dir den Extra-Boxenstopp."
+                    ),
+                    urgent=False,
+                )
+            )
+
+        # Priority 4: Position & Traffic Gaps (ahead/behind + closing trend)
+        parts: list[str] = []
+        if state.position > 0:
+            parts.append(f"P{state.position}")
+        if state.gap_ahead_s is not None and state.gap_ahead_s < 15.0:
+            trend = ""
+            if state.gap_ahead_trend_s is not None and state.gap_ahead_trend_s <= -0.15:
+                trend = f", du holst {abs(state.gap_ahead_trend_s):.1f} Sekunden auf"
+            parts.append(f"nach vorn {state.gap_ahead_s:.1f} Sekunden{trend}")
+        if state.gap_behind_s is not None and state.gap_behind_s < 10.0:
+            trend = ""
+            if state.gap_behind_trend_s is not None and state.gap_behind_trend_s <= -0.15:
+                trend = f", kommt {abs(state.gap_behind_trend_s):.1f} näher"
+            parts.append(f"nach hinten {state.gap_behind_s:.1f} Sekunden{trend}")
+
+        hot_wheels = [w.position for w in state.wheels if w.status == "hot"]
+        if hot_wheels:
+            parts.append(f"Achtung: {'/'.join(hot_wheels)} überhitzen")
+
+        if not parts:
+            return None
+
+        script = ". ".join(parts[:2]) + "."
+        return self._record_alert(
+            RaceAlert(
+                timestamp=_utc_hhmmss(),
+                kind="GAP_UPDATE",
+                severity="info",
+                title="Runden-Status & Abstände",
+                radio_script=script,
+                urgent=False,
+            )
+        )
+
+    def simulate_demo_scenario(self, scenario: str = "pit_window") -> RaceAlert:
+        """Populates realistic live GT3 race telemetry so the user can test Race Mode offline."""
+        self.config.mode = "race"
+        self._is_demo = True
+        self._last_frame_mono = time.monotonic()
+        self._lap_times_s = deque([138.2, 138.5, 137.9, 138.4], maxlen=6)
+        self._fuel_burns_l = deque([3.18, 3.22, 3.15, 3.20], maxlen=6)
+        self._gap_ahead_trend_s = -0.34
+        self._gap_behind_trend_s = -0.22
+
+        fuel_val = 9.2
+        flag_yellow = False
+        flag_blue = False
+        flag_fcy = False
+        faster_behind = False
+        gap_behind = 2.1
+        car_behind_cls = "GT3"
+
+        if scenario == "box_now":
+            fuel_val = 4.1
+        elif scenario == "fuel_save":
+            fuel_val = 28.2
+        elif scenario == "yellow_flag":
+            fuel_val = 22.0
+            flag_yellow = True
+        elif scenario == "blue_flag":
+            fuel_val = 24.0
+            flag_blue = True
+            faster_behind = True
+            gap_behind = 1.3
+            car_behind_cls = "Hypercar"
+
+        frame = TelemetryFrame(
+            ts_ms=int(time.time() * 1000),
+            game="AssettoCorsaCompetizione",
+            session_type="Race",
+            track_id="spa_2024",
+            track_name="Circuit de Spa-Francorchamps",
+            track_length_m=7004.0,
+            car_id="porsche_992_gt3_r",
+            car_model="Porsche 992 GT3 R",
+            car_class="GT3",
+            current_lap=14,
+            completed_laps=13,
+            current_lap_time_s=64.2,
+            last_lap_time_s=138.4,
+            session_is_race=True,
+            session_limited_by_time=True,
+            session_time_left_s=1280.0,  # ~21:20 left (~10 laps)
+            position=5,
+            class_position=4,
+            opponents_count=28,
+            pit_speed_limit_kmh=60.0,
+            tyre_compound="DHE Dry",
+            flag_yellow=flag_yellow,
+            flag_blue=flag_blue,
+            flag_fcy=flag_fcy,
+            flag_green=not (flag_yellow or flag_blue or flag_fcy),
+            car_ahead_name="M. Engel",
+            car_ahead_class="GT3",
+            car_ahead_pos=4,
+            gap_ahead_s=1.45,
+            car_behind_name="K. Estre" if not faster_behind else "A. Fuoco (499P)",
+            car_behind_class=car_behind_cls,
+            car_behind_pos=6 if not faster_behind else 1,
+            gap_behind_s=gap_behind,
+            faster_car_behind=faster_behind,
+            speed_kmh=234.0,
+            fuel=fuel_val,
+            max_fuel=120.0,
+            tyre_temp_fl=96.4 if scenario == "box_now" else 89.2,
+            tyre_temp_fr=91.0,
+            tyre_temp_rl=86.5,
+            tyre_temp_rr=85.8,
+            tyre_press_fl=27.3,
+            tyre_press_fr=26.9,
+            tyre_press_rl=26.6,
+            tyre_press_rr=26.5,
+            tyre_wear_fl=34.0 if scenario == "box_now" else 68.0,
+            tyre_wear_fr=44.0 if scenario == "box_now" else 74.0,
+            tyre_wear_rl=58.0,
+            tyre_wear_rr=61.0,
+        )
+        self._last_frame = frame
+
+        # Clear cooldowns for demo trigger so user gets instant feedback
+        self._alert_cooldowns.clear()
+        if flag_yellow or flag_blue or flag_fcy:
+            alert = self.process_live_frame(frame)
+            if alert:
+                return alert
+        state = self.get_state()
+        alert = self._build_post_lap_race_alert(state)
+        assert alert is not None
+        return alert
+
+    def get_state(self) -> RaceStrategyState:
+        now = time.monotonic()
+        connected = self._is_demo or (self._last_frame_mono > 0 and (now - self._last_frame_mono) < 4.0)
+        f = self._last_frame if connected else None
+        active_mode: Literal["practice", "race"] = "race" if self.is_race_mode_active() else "practice"
+
+        if f is None:
+            return RaceStrategyState(
+                active_mode=active_mode,
+                config=self.config,
+                simhub_connected=False,
+                is_simulated_demo=False,
+                recent_alerts=list(self._recent_alerts),
+            )
+
+        # Average lap time & fuel burn per lap
+        avg_lap_s = (
+            sum(self._lap_times_s) / len(self._lap_times_s)
+            if self._lap_times_s
+            else (f.last_lap_time_s if f.last_lap_time_s > 20.0 else (f.best_lap_time_s if f.best_lap_time_s > 20.0 else 120.0))
+        )
+        if self._fuel_burns_l:
+            fuel_per_lap = sum(self._fuel_burns_l) / len(self._fuel_burns_l)
+        elif f.sim_est_fuel_laps and f.sim_est_fuel_laps > 0.2 and f.fuel > 0:
+            fuel_per_lap = f.fuel / f.sim_est_fuel_laps
+        else:
+            fuel_per_lap = 3.0
+
+        fuel_laps_rem = (f.fuel / fuel_per_lap) if fuel_per_lap > 0.05 else 0.0
+
+        # Determine remaining race laps automatically from SimHub (or optional manual override)
+        laps_rem_race: Optional[float] = None
+        dist_source = "unknown"
+        if self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
+            elapsed = max(0.0, now - self._manual_start_mono)
+            rem_s = max(0.0, self.config.distance_override_value * 60.0 - elapsed)
+            laps_rem_race = math.ceil(rem_s / max(avg_lap_s, 30.0))
+            dist_source = "manual_time"
+        elif self.config.distance_override_mode == "laps" and self.config.distance_override_value > 0:
+            done = max(0, f.current_lap - self._manual_start_lap)
+            laps_rem_race = max(0.0, self.config.distance_override_value - done)
+            dist_source = "manual_laps"
+        elif f.session_time_left_s > 1.0:
+            laps_rem_race = math.ceil(f.session_time_left_s / max(avg_lap_s, 30.0))
+            dist_source = "simhub_time"
+        elif f.remaining_laps > 0:
+            laps_rem_race = float(f.remaining_laps)
+            dist_source = "simhub_laps"
+
+        # Fuel & pit window calculation
+        safety = self.config.safety_margin_laps
+        refuel_req = 0.0
+        pit_stops = 0
+        pit_window_left: Optional[float] = None
+        fuel_save_possible = False
+        fuel_save_deficit = 0.0
+        fuel_status: Literal["ok", "pit_soon", "box_now", "unknown"] = "unknown"
+        pit_rec = "Spritdaten werden erfasst..."
+
+        if f.fuel > 0.0:
+            if laps_rem_race is not None:
+                needed_l = (laps_rem_race + safety) * fuel_per_lap
+                deficit_raw = max(0.0, needed_l - f.fuel)
+                refuel_req = round(deficit_raw, 1)
+                if refuel_req <= 0.2:
+                    pit_stops = 0
+                    fuel_status = "ok"
+                    pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
+                else:
+                    tank_cap = f.max_fuel if f.max_fuel > 10.0 else 110.0
+                    pit_stops = max(1, math.ceil(refuel_req / max(tank_cap * 0.9, 20.0)))
+                    pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
+
+                    if refuel_req <= fuel_per_lap * 1.15:
+                        fuel_save_possible = True
+                        fuel_save_deficit = refuel_req
+
+                    if fuel_laps_rem <= safety + 0.4:
+                        fuel_status = "box_now"
+                        pit_rec = f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken."
+                    elif fuel_laps_rem <= safety + 3.2:
+                        fuel_status = "pit_soon"
+                        pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L)."
+                    else:
+                        fuel_status = "ok"
+                        pit_rec = f"1 Stopp nötig (+{refuel_req:.1f} L), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
+            else:
+                # Race length unknown (e.g. practice/open GT7): warn purely by tank range
+                pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
+                if fuel_laps_rem <= safety + 0.4:
+                    fuel_status = "box_now"
+                    pit_rec = f"Tank fast leer ({fuel_laps_rem:.1f} Runden) — BOX DIESE RUNDE!"
+                elif fuel_laps_rem <= safety + 3.0:
+                    fuel_status = "pit_soon"
+                    pit_rec = f"Noch ~{fuel_laps_rem:.1f} Runden Sprit im Tank."
+                else:
+                    fuel_status = "ok"
+                    pit_rec = f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde)."
+
+        # Active flags
+        active_flags: list[str] = []
+        if f.flag_fcy:
+            active_flags.append("FCY")
+        if f.flag_yellow:
+            active_flags.append("YELLOW")
+        if f.flag_blue or f.faster_car_behind:
+            active_flags.append("BLUE")
+        if f.flag_white:
+            active_flags.append("WHITE")
+        if f.flag_black:
+            active_flags.append("BLACK")
+        if f.flag_checkered:
+            active_flags.append("CHECKERED")
+        if not active_flags and f.flag_green:
+            active_flags.append("GREEN")
+
+        # 4-wheel Tyre & Pressure Strategy
+        target_psi = self.config.target_tyre_psi
+        wear_thresh = self.config.tyre_change_wear_threshold_pct
+        wheel_defs = [
+            ("FL", f.tyre_temp_fl, f.tyre_press_fl, f.tyre_wear_fl),
+            ("FR", f.tyre_temp_fr, f.tyre_press_fr, f.tyre_wear_fr),
+            ("RL", f.tyre_temp_rl, f.tyre_press_rl, f.tyre_wear_rl),
+            ("RR", f.tyre_temp_rr, f.tyre_press_rr, f.tyre_wear_rr),
+        ]
+        wheels: list[WheelStrategy] = []
+        press_adj: list[str] = []
+        need_tyre_change = False
+        tyre_reasons: list[str] = []
+
+        for pos, temp, psi, wear in wheel_defs:
+            p_delta = round(psi - target_psi, 2) if psi > 5.0 else 0.0
+            status: Literal["ok", "warm", "hot", "cold", "worn"] = "ok"
+            if 0.1 < wear <= wear_thresh:
+                status = "worn"
+                need_tyre_change = True
+                tyre_reasons.append(f"{pos} Verschleiß ({wear:.0f}%)")
+            elif temp >= 98.0:
+                status = "hot"
+                need_tyre_change = True
+                tyre_reasons.append(f"{pos} überhitzt ({temp:.0f}°C)")
+            elif temp >= 92.0:
+                status = "warm"
+            elif 1.0 < temp < 65.0:
+                status = "cold"
+
+            if psi > 5.0 and abs(p_delta) >= 0.35:
+                corr = -p_delta
+                press_adj.append(f"{pos}: {corr:+.1f} PSI")
+
+            wheels.append(
+                WheelStrategy(
+                    position=pos,
+                    temp_c=round(temp, 1),
+                    pressure_psi=round(psi, 2),
+                    pressure_delta_psi=p_delta,
+                    wear_pct=round(wear, 1),
+                    status=status,
+                )
+            )
+
+        if need_tyre_change:
+            tyre_rec = "Reifenwechsel beim Stopp EMPFOHLEN (" + ", ".join(tyre_reasons[:2]) + ")."
+        else:
+            tyre_rec = "Reifen im grünen Fenster — beim Stopp reicht reines Nachtanken (Splash & Dash)."
+
+        return RaceStrategyState(
+            active_mode=active_mode,
+            config=self.config,
+            simhub_connected=connected,
+            is_simulated_demo=self._is_demo,
+            game=f.game,
+            track_name=f.track_name or f.track_id,
+            car_model=f.car_model or f.car_id,
+            session_type=f.session_type,
+            position=f.position,
+            class_position=f.class_position,
+            opponents_count=f.opponents_count,
+            current_lap=f.current_lap,
+            session_time_left_s=round(f.session_time_left_s, 1),
+            laps_remaining_in_race=laps_rem_race,
+            distance_source=dist_source,
+            pit_speed_limit_kmh=f.pit_speed_limit_kmh,
+            tyre_compound=f.tyre_compound,
+            active_flags=active_flags,
+            faster_car_behind=f.faster_car_behind,
+            fuel_l=round(f.fuel, 2),
+            max_fuel_l=round(f.max_fuel, 1),
+            fuel_per_lap_l=round(fuel_per_lap, 2),
+            fuel_laps_remaining=round(fuel_laps_rem, 1),
+            refuel_required_l=refuel_req,
+            pit_stops_remaining=pit_stops,
+            pit_window_laps_left=pit_window_left,
+            fuel_save_possible=fuel_save_possible,
+            fuel_save_deficit_l=fuel_save_deficit,
+            fuel_status=fuel_status,
+            pit_recommendation=pit_rec,
+            car_ahead_name=f.car_ahead_name,
+            car_ahead_class=f.car_ahead_class,
+            car_ahead_pos=f.car_ahead_pos,
+            gap_ahead_s=round(f.gap_ahead_s, 2) if f.gap_ahead_s is not None else None,
+            gap_ahead_trend_s=self._gap_ahead_trend_s,
+            car_behind_name=f.car_behind_name,
+            car_behind_class=f.car_behind_class,
+            car_behind_pos=f.car_behind_pos,
+            gap_behind_s=round(f.gap_behind_s, 2) if f.gap_behind_s is not None else None,
+            gap_behind_trend_s=self._gap_behind_trend_s,
+            wheels=wheels,
+            change_tyres_recommended=need_tyre_change,
+            tyre_recommendation=tyre_rec,
+            pressure_adjustments=press_adj,
+            recent_alerts=list(self._recent_alerts),
+            latest_tactical_plan=self._latest_tactical_plan,
+            last_tactical_trigger=self._last_tactical_trigger,
+            last_tactical_updated_at=self._last_tactical_updated_at,
+        )

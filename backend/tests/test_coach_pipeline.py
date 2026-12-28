@@ -1,0 +1,429 @@
+from __future__ import annotations
+
+import asyncio
+import math
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from app.analysis.delta_engine import analyze_lap_comparison
+from app.ingest.demo_generator import create_demo_session
+from app.ingest.lap_slicer import LapSlicer
+from app.main import create_app
+from app.models import TelemetryFrame
+from app.storage.db import Database
+from app.storage.parquet_store import load_lap_trace
+
+
+def test_demo_session_analysis_identifies_top_two_focus_corners(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("app.config.settings.data_dir", tmp_path)
+    db = Database(tmp_path / "test.db")
+    sid = create_demo_session(db)
+
+    session = db.get_session(sid)
+    assert session is not None
+    laps = db.list_laps(sid)
+    assert len(laps) == 6
+
+    # Lap 4 is clean PB, Lap 6 has deliberate mistakes in La Source & Bruxelles
+    lap4 = next(l for l in laps if l.lap_number == 4)
+    lap6 = next(l for l in laps if l.lap_number == 6)
+    assert lap6.lap_time_s > lap4.lap_time_s
+
+    row4 = db.get_lap_row(lap4.id)
+    row6 = db.get_lap_row(lap6.id)
+    assert row4 and row6
+
+    comp = analyze_lap_comparison(
+        session=session,
+        lap=lap6,
+        reference_lap=lap4,
+        lap_df=load_lap_trace(row6["parquet_path"]),
+        ref_df=load_lap_trace(row4["parquet_path"]),
+        max_focus_corners=2,
+    )
+
+    assert len(comp.corners) >= 6
+    assert len(comp.top_focus_corners) == 2
+    focus_names = [c.name for c in comp.top_focus_corners]
+    assert any("La Source" in name for name in focus_names)
+    assert any("Bruxelles" in name for name in focus_names)
+
+    la_source = next(c for c in comp.corners if "La Source" in c.name)
+    assert la_source.time_loss_s > 0.15
+    assert la_source.brake_point_delta_m is not None and la_source.brake_point_delta_m < -6.0
+    assert la_source.coasting_s > 0.25
+    assert any(iss.code == "EARLY_BRAKE" for iss in la_source.issues)
+
+
+def test_gt7_coordinate_fallback_and_post_lap_trigger_only_once(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("app.config.settings.data_dir", tmp_path)
+    db = Database(tmp_path / "gt7.db")
+
+    triggered_laps: list[int] = []
+
+    async def on_lap(session_id: int, lap_id: int, muted: bool) -> None:
+        triggered_laps.append(lap_id)
+
+    slicer = LapSlicer(db=db, on_lap_completed=on_lap)
+
+    async def simulate_gt7_lap():
+        radius = 250.0  # ~1570m oval
+        steps = 200
+        # Lap 1: track_pos_pct intentionally 0 (GT7 fallback via 3D coords)
+        for i in range(steps):
+            theta = (i / steps) * 2.0 * math.pi
+            frame = TelemetryFrame(
+                ts_ms=1000 + i * 200,
+                game="GranTurismo7",
+                track_id="tsukuba",
+                track_name="Tsukuba Circuit",
+                track_length_m=0.0,
+                car_id="gt3_rs",
+                car_model="Porsche 911 GT3 RS",
+                current_lap=1,
+                completed_laps=0,
+                current_lap_time_s=i * 0.2,
+                track_pos_pct=0.0,
+                pos_x=radius * math.cos(theta),
+                pos_y=0.0,
+                pos_z=radius * math.sin(theta),
+                speed_kmh=140.0 + 30.0 * math.sin(theta * 2.0),
+                throttle=90.0 if math.sin(theta * 2.0) >= 0 else 0.0,
+                brake=0.0 if math.sin(theta * 2.0) >= 0 else 70.0,
+                gear="4",
+                is_lap_valid=True,
+                is_in_pit=False,
+                is_in_pit_lane=False,
+            )
+            await slicer.process_frame(frame)
+
+        # Mid-lap: post-lap callback MUST NOT have fired yet!
+        assert len(triggered_laps) == 0
+
+        # Cross Start/Finish into Lap 2
+        finish_frame = TelemetryFrame(
+            ts_ms=1000 + steps * 200,
+            game="GranTurismo7",
+            track_id="tsukuba",
+            track_name="Tsukuba Circuit",
+            track_length_m=0.0,
+            car_id="gt3_rs",
+            car_model="Porsche 911 GT3 RS",
+            current_lap=2,
+            completed_laps=1,
+            current_lap_time_s=0.1,
+            last_lap_time_s=40.0,
+            track_pos_pct=0.0,
+            pos_x=radius,
+            pos_y=0.0,
+            pos_z=0.0,
+            speed_kmh=150.0,
+            throttle=100.0,
+            gear="4",
+            is_lap_valid=True,
+        )
+        await slicer.process_frame(finish_frame)
+
+    asyncio.run(simulate_gt7_lap())
+    assert len(triggered_laps) == 1
+    sessions = db.list_sessions(game="GranTurismo7")
+    assert len(sessions) == 1
+    assert sessions[0].track_length_m > 1200.0
+
+
+def test_fastapi_endpoints_end_to_end(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr("app.config.settings.data_dir", tmp_path)
+    monkeypatch.setattr("app.config.settings.gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=True)
+    with TestClient(app) as client:
+        r = client.get("/api/health")
+        assert r.status_code == 200
+        assert r.json()["status"] == "ok"
+
+        sessions = client.get("/api/sessions").json()
+        assert len(sessions) == 1
+        sid = sessions[0]["id"]
+
+        laps = client.get(f"/api/sessions/{sid}/laps").json()
+        assert len(laps) == 6
+        lap6_id = laps[-1]["id"]
+
+        comp = client.get(f"/api/laps/{lap6_id}/compare").json()
+        assert comp["total_delta_s"] > 0.3
+        assert len(comp["top_focus_corners"]) == 2
+        assert len(comp["traces"]["dist_m"]) > 500
+
+        debrief = client.post(f"/api/laps/{lap6_id}/debrief", json={}).json()
+        assert debrief["radio_script"]
+        assert debrief["detailed_markdown"]
+        assert len(debrief["focus_corners"]) >= 1
+
+        chat = client.post(
+            "/api/coach/chat",
+            json={"lap_id": lap6_id, "question": "Wo verliere ich am meisten Zeit?"},
+        ).json()
+        assert "answer" in chat and len(chat["answer"]) > 20
+
+
+def test_ai_settings_api_and_pit_radio_dsp(tmp_path: Path, monkeypatch):
+    import numpy as np
+    from app.coach.pit_radio import apply_pit_radio_dsp
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        res = client.put(
+            "/api/settings/ai",
+            json={
+                "ai_provider": "openai_compatible",
+                "ai_api_key": "sk-test-secret-123456",
+                "ai_base_url": "https://api.example.com/v1",
+                "ai_model": "gpt-4o-mini",
+                "tts_provider": "gemini",
+                "tts_voice_gender": "female",
+                "radio_effect_preset": "gt3",
+                "radio_beep_enabled": True,
+            },
+        )
+        assert res.status_code == 200
+        data = res.json()
+        assert data["ai_provider"] == "openai_compatible"
+        assert data["ai_api_key_set"] is True
+        assert "secret" not in data["ai_api_key_preview"]
+        assert data["ai_base_url"] == "https://api.example.com/v1"
+        assert data["tts_voice_gender"] == "female"
+        assert data["tts_voice_name"] == "Kore"
+        assert data["radio_effect_preset"] == "gt3"
+
+    # Verify pit-radio DSP preserves valid 16-bit audio and adds start/end radio beeps
+    sr = 24000
+    t = np.linspace(0, 0.5, sr // 2, dtype=np.float32)
+    sine_i16 = (np.sin(2.0 * np.pi * 600.0 * t) * 16000.0).astype(np.int16)
+
+    dry = apply_pit_radio_dsp(sine_i16, sample_rate=sr, preset="off", beep_enabled=True)
+    gt3 = apply_pit_radio_dsp(sine_i16, sample_rate=sr, preset="gt3", beep_enabled=True)
+    heavy = apply_pit_radio_dsp(sine_i16, sample_rate=sr, preset="heavy", beep_enabled=False)
+
+    assert len(dry) == len(sine_i16)
+    assert len(gt3) > len(sine_i16)  # includes start chirp + end roger-beep + squelch
+    assert len(heavy) == len(sine_i16)
+    assert int(np.max(np.abs(gt3))) > 5000
+    assert int(np.max(np.abs(heavy))) > 5000
+
+
+def test_lap_export_import_and_session_delete(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=True)
+    with TestClient(app) as client:
+        sessions = client.get("/api/sessions").json()
+        sid = sessions[0]["id"]
+        laps = client.get(f"/api/sessions/{sid}/laps").json()
+        best_lap = next(l for l in laps if l["lap_number"] == 4)
+
+        # Export lap
+        exp = client.get(f"/api/laps/{best_lap['id']}/export?driver_label=ProDriver")
+        assert exp.status_code == 200
+        exported = exp.json()
+        assert exported["driver_label"] == "ProDriver"
+        assert len(exported["trace"]["dist_m"]) > 500
+
+        # Import exported lap as reference
+        imp = client.post("/api/laps/import", json=exported)
+        assert imp.status_code == 200
+        imp_data = imp.json()
+        assert imp_data["lap_id"] != best_lap["id"]
+
+        refs = client.get("/api/reference-laps").json()
+        assert len(refs) == 1
+        assert refs[0]["driver_label"] == "ProDriver"
+
+        # Compare lap 6 against imported reference lap
+        lap6 = next(l for l in laps if l["lap_number"] == 6)
+        comp = client.get(f"/api/laps/{lap6['id']}/compare?reference_lap_id={imp_data['lap_id']}").json()
+        assert comp["total_delta_s"] > 0.3
+
+        # Delete imported session
+        d = client.delete(f"/api/sessions/{imp_data['session_id']}")
+        assert d.status_code == 200
+        assert client.get("/api/reference-laps").json() == []
+
+
+def test_car_garage_local_cache_and_endpoints(tmp_path: Path, monkeypatch):
+    from app.coach.car_garage import make_car_slug
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    slug = make_car_slug("Porsche 992 GT3 R")
+    assert slug == "porsche_992_gt3_r"
+
+    # Seed a mock PNG in local car garage cache
+    settings.car_images_dir.mkdir(parents=True, exist_ok=True)
+    fake_png = b"\x89PNG\r\n\x1a\n" + b"0" * 200
+    (settings.car_images_dir / f"{slug}.png").write_bytes(fake_png)
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        garage = client.get("/api/cars/garage").json()
+        assert slug in garage
+
+        img = client.get(f"/api/cars/image/{slug}")
+        assert img.status_code == 200
+        assert img.headers["content-type"] == "image/png"
+
+        # Requesting generate without force returns instant local cache hit
+        gen = client.post("/api/cars/generate", json={"car_model": "Porsche 992 GT3 R"}).json()
+        assert gen["ok"] is True
+        assert gen["cached"] is True
+
+        # Deleting removes it cleanly
+        assert client.delete(f"/api/cars/image/{slug}").json()["deleted"] is True
+        assert client.get("/api/cars/garage").json() == {}
+
+
+def test_race_mode_strategy_flags_and_fuel_math(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # Simulate BOX NOW scenario
+        res_box = client.post("/api/race/simulate", json={"scenario": "box_now", "generate_audio": False})
+        assert res_box.status_code == 200
+        body = res_box.json()
+        assert body["alert"]["kind"] == "BOX_NOW"
+        assert body["state"]["fuel_status"] == "box_now"
+        assert body["state"]["refuel_required_l"] > 10.0
+        assert body["state"]["change_tyres_recommended"] is True
+
+        # Simulate BLUE FLAG / faster car behind urgent alert
+        res_blue = client.post("/api/race/simulate", json={"scenario": "blue_flag", "generate_audio": False})
+        assert res_blue.status_code == 200
+        blue_body = res_blue.json()
+        assert blue_body["alert"]["kind"] == "FLAG_BLUE"
+        assert blue_body["alert"]["urgent"] is True
+        assert blue_body["state"]["faster_car_behind"] is True
+        assert "BLUE" in blue_body["state"]["active_flags"]
+
+        # Update manual distance override & target PSI
+        cfg = client.put(
+            "/api/race/config",
+            json={"distance_override_mode": "laps", "distance_override_value": 15, "target_tyre_psi": 27.0},
+        )
+        assert cfg.status_code == 200
+        assert cfg.json()["distance_source"] == "manual_laps"
+        assert cfg.json()["config"]["target_tyre_psi"] == 27.0
+
+        # Request tactical Plan A / B / C variants
+        tactics = client.post(
+            "/api/race/tactics",
+            json={"focus_note": "Undercut prüfen", "generate_audio": False},
+        )
+        assert tactics.status_code == 200
+        t_data = tactics.json()
+        assert len(t_data["variants"]) == 3
+        assert sum(1 for v in t_data["variants"] if v["recommended"]) == 1
+        assert t_data["radio_summary"]
+
+
+def test_auth_spectator_and_driver_login(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    app = create_app(start_udp=False, seed_demo=True)
+    with TestClient(app) as client:
+        # 1. Default: auth disabled -> full driver access
+        me = client.get("/api/auth/me").json()
+        assert me["auth_enabled"] is False
+        assert me["can_edit"] is True
+
+        # 2. Configure driver password + enable auth with public LAN spectator
+        cfg = client.put(
+            "/api/auth/config",
+            json={
+                "auth_enabled": True,
+                "allow_public_spectator": True,
+                "driver_username": "driver",
+                "driver_password": "secret-race-password",
+            },
+        )
+        assert cfg.status_code == 200
+
+        # 3. Unauthenticated request is now read-only Spectator
+        spec_me = client.get("/api/auth/me").json()
+        assert spec_me["auth_enabled"] is True
+        assert spec_me["role"] == "spectator"
+        assert spec_me["can_edit"] is False
+
+        sessions = client.get("/api/sessions")
+        assert sessions.status_code == 200
+        sid = sessions.json()[0]["id"]
+        laps = client.get(f"/api/sessions/{sid}/laps").json()
+        lap_id = laps[-1]["id"]
+
+        assert client.get("/api/race/state").status_code == 200
+        assert client.post(f"/api/laps/{lap_id}/debrief", json={}).status_code == 200
+
+        # Mutating / paid endpoints must return 403 for Spectator
+        assert client.get("/api/settings/ai").status_code == 403
+        assert client.post("/api/sessions/demo").status_code == 403
+        assert client.put("/api/race/config", json={"mode": "race"}).status_code == 403
+        assert client.post("/api/coach/chat", json={"lap_id": lap_id, "question": "Test?"}).status_code == 403
+
+        # 4. Login as Driver -> Bearer token unlocks full access
+        login = client.post(
+            "/api/auth/login",
+            json={"username": "driver", "password": "secret-race-password"},
+        )
+        assert login.status_code == 200
+        driver_headers = {"Authorization": f"Bearer {login.json()['token']}"}
+
+        drv_me = client.get("/api/auth/me", headers=driver_headers).json()
+        assert drv_me["role"] == "driver"
+        assert drv_me["can_edit"] is True
+        assert client.get("/api/settings/ai", headers=driver_headers).status_code == 200
+
+        # 5. Disable public spectator & create dedicated spectator user
+        client.put(
+            "/api/auth/config",
+            json={"allow_public_spectator": False},
+            headers=driver_headers,
+        )
+        client.post(
+            "/api/auth/users",
+            json={"username": "spotter", "password": "spotter-pass", "role": "spectator"},
+            headers=driver_headers,
+        )
+
+        # Unauthenticated now gets anonymous / 401
+        anon_me = client.get("/api/auth/me").json()
+        assert anon_me["role"] == "anonymous"
+        assert client.get("/api/sessions").status_code == 401
+
+        # Spotter login grants read access (200) but still blocks driver edits (403)
+        spot_login = client.post(
+            "/api/auth/login",
+            json={"username": "spotter", "password": "spotter-pass"},
+        )
+        assert spot_login.status_code == 200
+        spot_headers = {"Authorization": f"Bearer {spot_login.json()['token']}"}
+        assert client.get("/api/sessions", headers=spot_headers).status_code == 200
+        assert client.get("/api/settings/ai", headers=spot_headers).status_code == 403

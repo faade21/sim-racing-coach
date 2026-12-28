@@ -1,0 +1,407 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from app.config import settings
+from app.models import LapSummary, SessionSummary
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+class Database:
+    def __init__(self, db_path: Optional[Path] = None) -> None:
+        self.db_path = db_path or settings.db_path
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._init_schema()
+
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(str(self.db_path))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def _init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    game TEXT NOT NULL,
+                    track_id TEXT NOT NULL,
+                    track_name TEXT NOT NULL,
+                    track_length_m REAL NOT NULL DEFAULT 0,
+                    car_id TEXT NOT NULL,
+                    car_model TEXT NOT NULL,
+                    car_class TEXT NOT NULL DEFAULT '',
+                    session_type TEXT NOT NULL DEFAULT '',
+                    started_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    is_demo INTEGER NOT NULL DEFAULT 0
+                );
+
+                CREATE TABLE IF NOT EXISTS laps (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                    lap_number INTEGER NOT NULL,
+                    lap_time_s REAL NOT NULL,
+                    s1_s REAL,
+                    s2_s REAL,
+                    s3_s REAL,
+                    is_valid INTEGER NOT NULL DEFAULT 1,
+                    is_outlap INTEGER NOT NULL DEFAULT 0,
+                    is_inlap INTEGER NOT NULL DEFAULT 0,
+                    max_speed_kmh REAL NOT NULL DEFAULT 0,
+                    avg_tyre_temp_c REAL NOT NULL DEFAULT 0,
+                    max_tyre_temp_c REAL NOT NULL DEFAULT 0,
+                    fuel_used REAL NOT NULL DEFAULT 0,
+                    parquet_path TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS debriefs (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    lap_id INTEGER NOT NULL REFERENCES laps(id) ON DELETE CASCADE,
+                    reference_lap_id INTEGER NOT NULL,
+                    headline TEXT NOT NULL,
+                    radio_script TEXT NOT NULL,
+                    detailed_markdown TEXT NOT NULL,
+                    focus_corners_json TEXT NOT NULL DEFAULT '[]',
+                    model_used TEXT NOT NULL,
+                    audio_path TEXT,
+                    created_at TEXT NOT NULL,
+                    UNIQUE(lap_id, reference_lap_id)
+                );
+
+                CREATE INDEX IF NOT EXISTS idx_laps_session ON laps(session_id);
+                CREATE INDEX IF NOT EXISTS idx_sessions_combo ON sessions(game, track_id, car_id);
+                """
+            )
+            # Lightweight non-destructive schema migration for imported reference laps
+            cols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)").fetchall()}
+            if "is_imported" not in cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0")
+            if "driver_label" not in cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN driver_label TEXT NOT NULL DEFAULT ''")
+
+    def create_session(
+        self,
+        *,
+        game: str,
+        track_id: str,
+        track_name: str,
+        track_length_m: float,
+        car_id: str,
+        car_model: str,
+        car_class: str = "",
+        session_type: str = "",
+        is_demo: bool = False,
+        is_imported: bool = False,
+        driver_label: str = "",
+    ) -> int:
+        now = _utc_now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO sessions (
+                    game, track_id, track_name, track_length_m,
+                    car_id, car_model, car_class, session_type,
+                    started_at, updated_at, is_demo, is_imported, driver_label
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    game,
+                    track_id,
+                    track_name,
+                    track_length_m,
+                    car_id,
+                    car_model,
+                    car_class,
+                    session_type,
+                    now,
+                    now,
+                    1 if is_demo else 0,
+                    1 if is_imported else 0,
+                    driver_label,
+                ),
+            )
+            return int(cur.lastrowid)
+
+    def update_session_track_length(self, session_id: int, track_length_m: float) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET track_length_m = ?, updated_at = ? WHERE id = ?",
+                (track_length_m, _utc_now(), session_id),
+            )
+
+    def insert_lap(
+        self,
+        *,
+        session_id: int,
+        lap_number: int,
+        lap_time_s: float,
+        s1_s: Optional[float],
+        s2_s: Optional[float],
+        s3_s: Optional[float],
+        is_valid: bool,
+        is_outlap: bool,
+        is_inlap: bool,
+        max_speed_kmh: float,
+        avg_tyre_temp_c: float,
+        max_tyre_temp_c: float,
+        fuel_used: float,
+        parquet_path: str,
+    ) -> int:
+        now = _utc_now()
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                INSERT INTO laps (
+                    session_id, lap_number, lap_time_s, s1_s, s2_s, s3_s,
+                    is_valid, is_outlap, is_inlap, max_speed_kmh,
+                    avg_tyre_temp_c, max_tyre_temp_c, fuel_used,
+                    parquet_path, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    lap_number,
+                    lap_time_s,
+                    s1_s,
+                    s2_s,
+                    s3_s,
+                    1 if is_valid else 0,
+                    1 if is_outlap else 0,
+                    1 if is_inlap else 0,
+                    max_speed_kmh,
+                    avg_tyre_temp_c,
+                    max_tyre_temp_c,
+                    fuel_used,
+                    parquet_path,
+                    now,
+                ),
+            )
+            conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (now, session_id),
+            )
+            return int(cur.lastrowid)
+
+    def list_sessions(self, game: Optional[str] = None) -> list[SessionSummary]:
+        query = """
+            SELECT
+                s.*,
+                COUNT(l.id) AS lap_count,
+                MIN(CASE WHEN l.is_valid = 1 AND l.is_outlap = 0 AND l.is_inlap = 0 THEN l.lap_time_s END) AS best_lap_time_s
+            FROM sessions s
+            LEFT JOIN laps l ON l.session_id = s.id
+        """
+        params: list[object] = []
+        if game:
+            query += " WHERE LOWER(s.game) = LOWER(?)"
+            params.append(game)
+        query += " GROUP BY s.id ORDER BY s.updated_at DESC"
+
+        with self._connect() as conn:
+            rows = conn.execute(query, params).fetchall()
+
+        return [
+            SessionSummary(
+                id=row["id"],
+                game=row["game"],
+                track_id=row["track_id"],
+                track_name=row["track_name"],
+                track_length_m=row["track_length_m"],
+                car_id=row["car_id"],
+                car_model=row["car_model"],
+                car_class=row["car_class"],
+                session_type=row["session_type"],
+                started_at=row["started_at"],
+                updated_at=row["updated_at"],
+                is_demo=bool(row["is_demo"]),
+                is_imported=bool(row["is_imported"]) if "is_imported" in row.keys() else False,
+                driver_label=row["driver_label"] if "driver_label" in row.keys() else "",
+                lap_count=int(row["lap_count"] or 0),
+                best_lap_time_s=row["best_lap_time_s"],
+            )
+            for row in rows
+        ]
+
+    def get_session(self, session_id: int) -> Optional[SessionSummary]:
+        sessions = [s for s in self.list_sessions() if s.id == session_id]
+        return sessions[0] if sessions else None
+
+    def list_laps(self, session_id: int) -> list[LapSummary]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM laps WHERE session_id = ? ORDER BY lap_number ASC, id ASC",
+                (session_id,),
+            ).fetchall()
+
+        valid_times = [
+            row["lap_time_s"]
+            for row in rows
+            if row["is_valid"] and not row["is_outlap"] and not row["is_inlap"]
+        ]
+        best_time = min(valid_times) if valid_times else None
+
+        return [
+            LapSummary(
+                id=row["id"],
+                session_id=row["session_id"],
+                lap_number=row["lap_number"],
+                lap_time_s=row["lap_time_s"],
+                s1_s=row["s1_s"],
+                s2_s=row["s2_s"],
+                s3_s=row["s3_s"],
+                is_valid=bool(row["is_valid"]),
+                is_outlap=bool(row["is_outlap"]),
+                is_inlap=bool(row["is_inlap"]),
+                max_speed_kmh=row["max_speed_kmh"],
+                avg_tyre_temp_c=row["avg_tyre_temp_c"],
+                max_tyre_temp_c=row["max_tyre_temp_c"],
+                fuel_used=row["fuel_used"],
+                delta_to_best_s=round(row["lap_time_s"] - best_time, 3) if best_time is not None else None,
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
+
+    def get_lap_row(self, lap_id: int) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM laps WHERE id = ?", (lap_id,)).fetchone()
+        return dict(row) if row else None
+
+    def get_best_reference_lap_id(
+        self,
+        session_id: int,
+        exclude_lap_id: Optional[int] = None,
+        all_time: bool = False,
+    ) -> Optional[int]:
+        session = self.get_session(session_id)
+        if not session:
+            return None
+
+        with self._connect() as conn:
+            if all_time:
+                query = """
+                    SELECT l.id
+                    FROM laps l
+                    JOIN sessions s ON s.id = l.session_id
+                    WHERE s.game = ? AND s.track_id = ? AND s.car_id = ?
+                      AND l.is_valid = 1 AND l.is_outlap = 0 AND l.is_inlap = 0
+                """
+                params: list[object] = [session.game, session.track_id, session.car_id]
+            else:
+                query = """
+                    SELECT l.id
+                    FROM laps l
+                    WHERE l.session_id = ?
+                      AND l.is_valid = 1 AND l.is_outlap = 0 AND l.is_inlap = 0
+                """
+                params = [session_id]
+
+            if exclude_lap_id is not None:
+                query += " AND l.id != ?"
+                params.append(exclude_lap_id)
+
+            query += " ORDER BY l.lap_time_s ASC LIMIT 1"
+            row = conn.execute(query, params).fetchone()
+            return int(row["id"]) if row else None
+
+    def save_debrief(
+        self,
+        *,
+        lap_id: int,
+        reference_lap_id: int,
+        headline: str,
+        radio_script: str,
+        detailed_markdown: str,
+        focus_corners: list[str],
+        model_used: str,
+        audio_path: Optional[str] = None,
+    ) -> None:
+        now = _utc_now()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO debriefs (
+                    lap_id, reference_lap_id, headline, radio_script,
+                    detailed_markdown, focus_corners_json, model_used, audio_path, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(lap_id, reference_lap_id) DO UPDATE SET
+                    headline = excluded.headline,
+                    radio_script = excluded.radio_script,
+                    detailed_markdown = excluded.detailed_markdown,
+                    focus_corners_json = excluded.focus_corners_json,
+                    model_used = excluded.model_used,
+                    audio_path = COALESCE(excluded.audio_path, debriefs.audio_path),
+                    created_at = excluded.created_at
+                """,
+                (
+                    lap_id,
+                    reference_lap_id,
+                    headline,
+                    radio_script,
+                    detailed_markdown,
+                    json.dumps(focus_corners, ensure_ascii=False),
+                    model_used,
+                    audio_path,
+                    now,
+                ),
+            )
+
+    def get_debrief(self, lap_id: int, reference_lap_id: int) -> Optional[dict]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM debriefs WHERE lap_id = ? AND reference_lap_id = ?",
+                (lap_id, reference_lap_id),
+            ).fetchone()
+        if not row:
+            return None
+        d = dict(row)
+        d["focus_corners"] = json.loads(d.pop("focus_corners_json") or "[]")
+        return d
+
+    def has_any_sessions(self) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT COUNT(*) AS cnt FROM sessions").fetchone()
+            return bool(row and row["cnt"] > 0)
+
+    def list_imported_reference_laps(self) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    l.id AS lap_id,
+                    l.session_id,
+                    l.lap_number,
+                    l.lap_time_s,
+                    s.game,
+                    s.track_id,
+                    s.track_name,
+                    s.car_model,
+                    s.driver_label,
+                    l.created_at
+                FROM laps l
+                JOIN sessions s ON s.id = l.session_id
+                WHERE s.is_imported = 1
+                ORDER BY l.lap_time_s ASC
+                """
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def delete_session(self, session_id: int) -> list[str]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT parquet_path FROM laps WHERE session_id = ?",
+                (session_id,),
+            ).fetchall()
+            paths = [r["parquet_path"] for r in rows if r["parquet_path"]]
+            conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        return paths

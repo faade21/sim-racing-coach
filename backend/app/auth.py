@@ -1,0 +1,271 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import secrets
+import time
+from pathlib import Path
+from typing import Literal, Optional
+
+from fastapi import HTTPException, Request
+from pydantic import BaseModel, Field
+
+from app.config import settings
+
+
+RoleType = Literal["driver", "spectator", "anonymous"]
+
+
+class StoredUser(BaseModel):
+    username: str
+    role: Literal["driver", "spectator"]
+    salt: str
+    password_hash: str
+
+
+class AuthStoreState(BaseModel):
+    auth_enabled: bool = False
+    allow_public_spectator: bool = True
+    users: dict[str, StoredUser] = Field(default_factory=dict)
+
+
+class AuthMeResponse(BaseModel):
+    auth_enabled: bool
+    allow_public_spectator: bool
+    authenticated: bool
+    username: str
+    role: RoleType
+    can_edit: bool
+    users: list[dict[str, str]] = Field(default_factory=list)
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class AuthSetupRequest(BaseModel):
+    auth_enabled: Optional[bool] = None
+    allow_public_spectator: Optional[bool] = None
+    driver_username: Optional[str] = None
+    driver_password: Optional[str] = None
+
+
+class CreateUserRequest(BaseModel):
+    username: str
+    password: str
+    role: Literal["driver", "spectator"] = "spectator"
+
+
+def _hash_password(password: str, salt: str) -> str:
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return dk.hex()
+
+
+class AuthManager:
+    """
+    Lightweight local Driver/Admin & Read-Only Spectator authentication manager.
+    - Stores salted PBKDF2-SHA256 hashes in data/auth.json (never committed to Git).
+    - When auth_enabled=False: seamless full Driver access (no setup friction).
+    - When auth_enabled=True & allow_public_spectator=True: anyone on LAN can watch
+      read-only (Beobachter) while Driver/Admin actions require login.
+    - When auth_enabled=True & allow_public_spectator=False: login required even to watch.
+    """
+
+    def __init__(self) -> None:
+        self._state: Optional[AuthStoreState] = None
+        # token -> (username, role, expires_mono)
+        self._sessions: dict[str, tuple[str, Literal["driver", "spectator"], float]] = {}
+
+    @property
+    def _path(self) -> Path:
+        return settings.data_dir / "auth.json"
+
+    def _load(self) -> AuthStoreState:
+        if self._state is not None:
+            return self._state
+        if self._path.exists():
+            try:
+                raw = json.loads(self._path.read_text(encoding="utf-8"))
+                self._state = AuthStoreState.model_validate(raw)
+                return self._state
+            except Exception:
+                pass
+        self._state = AuthStoreState()
+        return self._state
+
+    def _save(self) -> None:
+        st = self._load()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._path.write_text(json.dumps(st.model_dump(), indent=2, ensure_ascii=False), encoding="utf-8")
+
+    def reset_cache(self) -> None:
+        self._state = None
+        self._sessions.clear()
+
+    def _extract_token(self, request: Request) -> str:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            return auth_header[7:].strip()
+        return request.query_params.get("token", "").strip()
+
+    def resolve_identity(self, request: Request) -> tuple[bool, str, RoleType]:
+        st = self._load()
+        if not st.auth_enabled:
+            return (True, "driver", "driver")
+
+        token = self._extract_token(request)
+        if token and token in self._sessions:
+            uname, role, exp = self._sessions[token]
+            if time.monotonic() < exp and uname in st.users:
+                return (True, uname, role)
+            self._sessions.pop(token, None)
+
+        if st.allow_public_spectator:
+            return (False, "Beobachter", "spectator")
+        return (False, "", "anonymous")
+
+    def get_me(self, request: Request) -> AuthMeResponse:
+        st = self._load()
+        authenticated, username, role = self.resolve_identity(request)
+        can_edit = (not st.auth_enabled) or (role == "driver")
+        user_list = (
+            [{"username": u.username, "role": u.role} for u in st.users.values()]
+            if can_edit
+            else []
+        )
+        return AuthMeResponse(
+            auth_enabled=st.auth_enabled,
+            allow_public_spectator=st.allow_public_spectator,
+            authenticated=authenticated,
+            username=username,
+            role=role,
+            can_edit=can_edit,
+            users=user_list,
+        )
+
+    def require_driver(self, request: Request) -> str:
+        st = self._load()
+        if not st.auth_enabled:
+            return "driver"
+        authenticated, username, role = self.resolve_identity(request)
+        if not authenticated or role != "driver":
+            raise HTTPException(
+                status_code=403,
+                detail="Nur im Fahrer-/Admin-Modus erlaubt. Bitte zuerst anmelden.",
+            )
+        return username
+
+    def require_read_access(self, request: Request) -> RoleType:
+        st = self._load()
+        if not st.auth_enabled:
+            return "driver"
+        _auth, _user, role = self.resolve_identity(request)
+        if role == "anonymous":
+            raise HTTPException(
+                status_code=401,
+                detail="Anmeldung erforderlich.",
+            )
+        return role
+
+    def can_access_websocket(self, token: str) -> bool:
+        st = self._load()
+        if not st.auth_enabled or st.allow_public_spectator:
+            return True
+        tok = (token or "").strip()
+        if tok and tok in self._sessions:
+            uname, _role, exp = self._sessions[tok]
+            if time.monotonic() < exp and uname in st.users:
+                return True
+            self._sessions.pop(tok, None)
+        return False
+
+    def login(self, username: str, password: str) -> dict:
+        st = self._load()
+        key = username.strip().lower()
+        user = st.users.get(key)
+        if not user:
+            raise HTTPException(status_code=401, detail="Ungültiger Benutzername oder Passwort.")
+        expected = _hash_password(password, user.salt)
+        if not hmac.compare_digest(expected, user.password_hash):
+            raise HTTPException(status_code=401, detail="Ungültiger Benutzername oder Passwort.")
+
+        token = secrets.token_urlsafe(32)
+        # Valid for 7 days
+        self._sessions[token] = (key, user.role, time.monotonic() + 7 * 86400)
+        return {"token": token, "username": user.username, "role": user.role}
+
+    def logout(self, request: Request) -> None:
+        token = self._extract_token(request)
+        if token:
+            self._sessions.pop(token, None)
+
+    def configure(self, req: AuthSetupRequest, request: Request) -> AuthMeResponse:
+        st = self._load()
+        # Once auth is enabled, only a logged-in driver can change auth settings
+        if st.auth_enabled:
+            self.require_driver(request)
+
+        if req.driver_password is not None and req.driver_password.strip():
+            uname = (req.driver_username or "driver").strip()
+            key = uname.lower()
+            salt = secrets.token_hex(16)
+            st.users[key] = StoredUser(
+                username=uname,
+                role="driver",
+                salt=salt,
+                password_hash=_hash_password(req.driver_password.strip(), salt),
+            )
+
+        if req.allow_public_spectator is not None:
+            st.allow_public_spectator = req.allow_public_spectator
+
+        if req.auth_enabled is not None:
+            if req.auth_enabled and not any(u.role == "driver" for u in st.users.values()):
+                raise HTTPException(
+                    status_code=400,
+                    detail="Bitte zuerst ein Fahrer-Passwort festlegen, bevor der Login-Modus aktiviert wird.",
+                )
+            st.auth_enabled = req.auth_enabled
+
+        self._save()
+        return self.get_me(request)
+
+    def add_user(self, req: CreateUserRequest, request: Request) -> AuthMeResponse:
+        st = self._load()
+        if st.auth_enabled:
+            self.require_driver(request)
+        uname = req.username.strip()
+        if not uname or len(req.password.strip()) < 3:
+            raise HTTPException(status_code=400, detail="Benutzername und Passwort (min. 3 Zeichen) erforderlich.")
+        key = uname.lower()
+        salt = secrets.token_hex(16)
+        st.users[key] = StoredUser(
+            username=uname,
+            role=req.role,
+            salt=salt,
+            password_hash=_hash_password(req.password.strip(), salt),
+        )
+        self._save()
+        return self.get_me(request)
+
+    def delete_user(self, username: str, request: Request) -> AuthMeResponse:
+        st = self._load()
+        if st.auth_enabled:
+            self.require_driver(request)
+        key = username.strip().lower()
+        target = st.users.get(key)
+        if not target:
+            raise HTTPException(status_code=404, detail="Benutzer nicht gefunden.")
+        if target.role == "driver":
+            drivers = [u for u in st.users.values() if u.role == "driver"]
+            if len(drivers) <= 1 and st.auth_enabled:
+                raise HTTPException(status_code=400, detail="Der letzte Fahrer-Account kann nicht gelöscht werden.")
+        st.users.pop(key, None)
+        # Invalidate sessions of deleted user
+        for tok, (u, _, _) in list(self._sessions.items()):
+            if u == key:
+                self._sessions.pop(tok, None)
+        self._save()
+        return self.get_me(request)

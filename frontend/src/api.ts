@@ -1,0 +1,265 @@
+import type {
+  AISettingsPublic,
+  AISettingsUpdate,
+  AuthMeResponse,
+  CoachDebriefResponse,
+  ImportedReferenceLap,
+  LapComparisonResponse,
+  LapSummary,
+  LiveStatus,
+  RaceAlert,
+  RaceConfig,
+  RaceStrategyState,
+  SessionSummary,
+  TacticalPlanResponse,
+} from './types'
+
+const TOKEN_STORAGE_KEY = 'simcoach_auth_token_v1'
+
+export function getAuthToken(): string {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY) || ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAuthToken(token: string): void {
+  try {
+    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)
+    else localStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // ignore
+  }
+}
+
+async function req<T>(url: string, options?: RequestInit): Promise<T> {
+  const token = getAuthToken()
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options?.headers as Record<string, string>) || {}),
+  }
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+
+  const res = await fetch(url, {
+    ...options,
+    headers,
+  })
+  if (!res.ok) {
+    const text = await res.text()
+    throw new Error(text || `HTTP ${res.status}`)
+  }
+  return res.json() as Promise<T>
+}
+
+export const api = {
+  authMe: () => req<AuthMeResponse>('/api/auth/me'),
+
+  authLogin: async (username: string, password: string) => {
+    const res = await req<{ token: string; username: string; role: string }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    })
+    setAuthToken(res.token)
+    return res
+  },
+
+  authLogout: async () => {
+    try {
+      await req<{ ok: boolean }>('/api/auth/logout', { method: 'POST' })
+    } finally {
+      setAuthToken('')
+    }
+  },
+
+  authConfigure: (patch: {
+    auth_enabled?: boolean
+    allow_public_spectator?: boolean
+    driver_username?: string
+    driver_password?: string
+  }) =>
+    req<AuthMeResponse>('/api/auth/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  authCreateUser: (username: string, password: string, role: 'driver' | 'spectator') =>
+    req<AuthMeResponse>('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, role }),
+    }),
+
+  authDeleteUser: (username: string) =>
+    req<AuthMeResponse>(`/api/auth/users/${encodeURIComponent(username)}`, {
+      method: 'DELETE',
+    }),
+
+  getLiveStatus: () => req<LiveStatus>('/api/live'),
+
+  toggleRadio: (enabled: boolean) =>
+    req<{ radio_enabled: boolean }>('/api/live/radio', {
+      method: 'POST',
+      body: JSON.stringify({ enabled }),
+    }),
+
+  saveGeminiKey: (gemini_api_key: string) =>
+    req<{ gemini_configured: boolean }>('/api/settings/gemini-key', {
+      method: 'POST',
+      body: JSON.stringify({ gemini_api_key }),
+    }),
+
+  getAISettings: () => req<AISettingsPublic>('/api/settings/ai'),
+
+  updateAISettings: (patch: AISettingsUpdate) =>
+    req<AISettingsPublic>('/api/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  testLLM: () =>
+    req<{ ok: boolean; provider: string; model: string; latency_ms: number; message: string }>(
+      '/api/settings/test-llm',
+      { method: 'POST' }
+    ),
+
+  testRadio: (sample_text?: string) =>
+    req<{ ok: boolean; audio_url: string | null; voice_name: string; preset: string; message: string }>(
+      '/api/settings/test-radio',
+      {
+        method: 'POST',
+        body: JSON.stringify(sample_text ? { sample_text } : {}),
+      }
+    ),
+
+  listSessions: (game?: string) =>
+    req<SessionSummary[]>(game ? `/api/sessions?game=${encodeURIComponent(game)}` : '/api/sessions'),
+
+  createDemoSession: () =>
+    req<SessionSummary>('/api/sessions/demo', { method: 'POST' }),
+
+  deleteSession: (sessionId: number) =>
+    req<{ deleted: number }>(`/api/sessions/${sessionId}`, { method: 'DELETE' }),
+
+  listReferenceLaps: () => req<ImportedReferenceLap[]>('/api/reference-laps'),
+
+  importLap: (payload: Record<string, unknown>) =>
+    req<{ session_id: number; lap_id: number; driver_label: string; lap_time_s: number; track_name: string }>(
+      '/api/laps/import',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  exportLapUrl: (lapId: number) => `/api/laps/${lapId}/export`,
+
+  getCarGarage: () => req<Record<string, string>>('/api/cars/garage'),
+
+  generateCarImage: (car_model: string, car_id = '', car_class = '', force = false) =>
+    req<{ ok: boolean; slug: string; image_url: string | null; model_used: string; cached: boolean; message: string }>(
+      '/api/cars/generate',
+      {
+        method: 'POST',
+        body: JSON.stringify({ car_model, car_id, car_class, force }),
+      }
+    ),
+
+  getRaceState: () => req<RaceStrategyState>('/api/race/state'),
+
+  updateRaceConfig: (patch: Partial<RaceConfig>) =>
+    req<RaceStrategyState>('/api/race/config', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  simulateRaceScenario: (scenario: string, generate_audio = false) =>
+    req<{ alert: RaceAlert; audio_url: string | null; state: RaceStrategyState }>('/api/race/simulate', {
+      method: 'POST',
+      body: JSON.stringify({ scenario, generate_audio }),
+    }),
+
+  generateTacticalPlans: (focus_note = '', generate_audio = false) =>
+    req<TacticalPlanResponse>('/api/race/tactics', {
+      method: 'POST',
+      body: JSON.stringify({ focus_note, generate_audio }),
+    }),
+
+  listLaps: (sessionId: number) => req<LapSummary[]>(`/api/sessions/${sessionId}/laps`),
+
+  compareLap: (
+    lapId: number,
+    referenceMode: 'session_best' | 'all_time_best' = 'session_best',
+    referenceLapId?: number
+  ) => {
+    const params = new URLSearchParams({ reference_mode: referenceMode })
+    if (referenceLapId) params.set('reference_lap_id', String(referenceLapId))
+    return req<LapComparisonResponse>(`/api/laps/${lapId}/compare?${params.toString()}`)
+  },
+
+  getDebrief: (
+    lapId: number,
+    opts: {
+      referenceLapId?: number
+      referenceMode?: 'session_best' | 'all_time_best'
+      forceRefresh?: boolean
+      generateAudio?: boolean
+      playLocally?: boolean
+    } = {}
+  ) =>
+    req<CoachDebriefResponse>(`/api/laps/${lapId}/debrief`, {
+      method: 'POST',
+      body: JSON.stringify({
+        reference_lap_id: opts.referenceLapId ?? null,
+        reference_mode: opts.referenceMode ?? 'session_best',
+        force_refresh: opts.forceRefresh ?? false,
+        generate_audio: opts.generateAudio ?? false,
+        play_locally: opts.playLocally ?? false,
+      }),
+    }),
+
+  chatWithCoach: (
+    lapId: number,
+    question: string,
+    history: Array<{ role: string; content: string }>,
+    referenceLapId?: number
+  ) =>
+    req<{ answer: string; model_used: string }>('/api/coach/chat', {
+      method: 'POST',
+      body: JSON.stringify({
+        lap_id: lapId,
+        reference_lap_id: referenceLapId ?? null,
+        question,
+        history,
+      }),
+    }),
+}
+
+export function formatLapTime(seconds: number | null | undefined): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) return '—'
+  const mins = Math.floor(seconds / 60)
+  const rem = seconds - mins * 60
+  return `${mins}:${rem.toFixed(3).padStart(6, '0')}`
+}
+
+export function formatDelta(delta: number | null | undefined): string {
+  if (delta == null || !Number.isFinite(delta)) return '—'
+  const sign = delta > 0 ? '+' : ''
+  return `${sign}${delta.toFixed(3)}s`
+}
+
+export function shortGameBadge(game: string): string {
+  const g = game.toLowerCase()
+  if (g.includes('competizione') || g === 'acc') return 'ACC'
+  if (g.includes('iracing')) return 'iRacing'
+  if (g.includes('lemans') || g.includes('lmu')) return 'LMU'
+  if (g.includes('gran') || g.includes('gt7')) return 'GT7'
+  return game.slice(0, 10)
+}
+
+export function makeCarSlug(carModel: string, carId = ''): string {
+  const raw = (carModel || carId || 'unknown_car').trim().toLowerCase()
+  const slug = raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  return slug || 'unknown_car'
+}

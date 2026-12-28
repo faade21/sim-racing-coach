@@ -1,0 +1,269 @@
+import React, { useRef, useState } from 'react'
+import { Bot, PanelRightClose, Radio, RefreshCw, Send, Sparkles, Volume2 } from 'lucide-react'
+import { api } from '../api'
+import type { CoachDebriefResponse, LapComparisonResponse } from '../types'
+
+interface Props {
+  comparison: LapComparisonResponse
+  debrief: CoachDebriefResponse | null
+  loadingDebrief: boolean
+  geminiConfigured: boolean
+  canEdit: boolean
+  onRefreshDebrief: (opts: { forceRefresh?: boolean; generateAudio?: boolean }) => Promise<void>
+  onCollapse: () => void
+}
+
+interface ChatMsg {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+const QUICK_QUESTIONS = [
+  'Was ist mein wichtigster Hebel für die nächste Runde?',
+  'Wie kann ich mein Trail-Braking verbessern?',
+  'Wie entwickeln sich meine Reifentemperaturen?',
+]
+
+export const CoachPanel: React.FC<Props> = ({
+  comparison,
+  debrief,
+  loadingDebrief,
+  geminiConfigured,
+  canEdit,
+  onRefreshDebrief,
+  onCollapse,
+}) => {
+  const [messages, setMessages] = useState<ChatMsg[]>([])
+  const [input, setInput] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [synthAudio, setSynthAudio] = useState(false)
+  const audioRef = useRef<HTMLAudioElement>(null)
+
+  const handlePlayPitRadio = async () => {
+    setSynthAudio(true)
+    try {
+      await onRefreshDebrief({ generateAudio: true })
+      setTimeout(() => {
+        if (audioRef.current) {
+          audioRef.current.load()
+          audioRef.current.play().catch(() => {})
+        }
+      }, 150)
+    } finally {
+      setSynthAudio(false)
+    }
+  }
+
+  const sendQuestion = async (q: string) => {
+    const trimmed = q.trim()
+    if (!trimmed || asking) return
+    const nextHistory: ChatMsg[] = [...messages, { role: 'user', content: trimmed }]
+    setMessages(nextHistory)
+    setInput('')
+    setAsking(true)
+    try {
+      const res = await api.chatWithCoach(
+        comparison.lap.id,
+        trimmed,
+        messages,
+        comparison.reference_lap.id
+      )
+      setMessages([...nextHistory, { role: 'assistant', content: res.answer }])
+    } catch (err) {
+      setMessages([
+        ...nextHistory,
+        { role: 'assistant', content: `Fehler: ${err instanceof Error ? err.message : String(err)}` },
+      ])
+    } finally {
+      setAsking(false)
+    }
+  }
+
+  return (
+    <section className="w-96 shrink-0 border-l border-carbon-700 bg-carbon-900 flex flex-col h-full overflow-hidden">
+      {/* Header */}
+      <div className="p-3 border-b border-carbon-700 flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className="w-7 h-7 rounded-md bg-violet-500/20 border border-violet-500/40 flex items-center justify-center">
+            <Bot className="w-4 h-4 text-violet-300" />
+          </div>
+          <div>
+            <h2 className="text-xs font-bold text-slate-100">KI-Renningenieur</h2>
+            <p className="text-[10px] text-slate-400">
+              {debrief?.model_used === 'deterministic-fallback'
+                ? 'Lokale Telemetrie-Analyse (Gemini Key optional)'
+                : debrief?.model_used || (geminiConfigured ? 'Gemini Cloud aktiv' : 'Bereit')}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {canEdit && (
+            <button
+              onClick={() => onRefreshDebrief({ forceRefresh: true })}
+              disabled={loadingDebrief}
+              className="p-1.5 rounded bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-cyan-300 disabled:opacity-50 transition"
+              title="Runden-Debriefing neu generieren"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingDebrief ? 'animate-spin' : ''}`} />
+            </button>
+          )}
+          <button
+            onClick={onCollapse}
+            title="KI-Coach-Spalte nach rechts einschieben"
+            className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+          >
+            <PanelRightClose className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+
+      {/* Scrollable Debrief Content */}
+      <div className="flex-1 overflow-y-auto p-3 space-y-3">
+        {/* Post-Lap Pit Radio Preview Box */}
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+          <div className="flex items-center justify-between mb-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5" />
+              Boxenfunk nach Zieldurchfahrt
+            </span>
+            {canEdit && (
+              <button
+                onClick={handlePlayPitRadio}
+                disabled={synthAudio || !geminiConfigured}
+                title={
+                  geminiConfigured
+                    ? 'Boxenfunk über Gemini Cloud-TTS anhören'
+                    : 'Gemini API-Key oben eintragen für Sprachausgabe'
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/20 text-amber-200 border border-amber-500/40 hover:bg-amber-500/30 disabled:opacity-40 transition"
+              >
+                <Volume2 className="w-3 h-3" />
+                {synthAudio ? 'Lädt...' : 'Anhören'}
+              </button>
+            )}
+          </div>
+          <p className="text-xs text-slate-200 italic leading-relaxed">
+            „{debrief?.radio_script || 'Lade Auswertung...'}“
+          </p>
+          {debrief?.audio_url && (
+            <audio
+              ref={audioRef}
+              controls
+              src={debrief.audio_url}
+              className="w-full h-7 mt-2 opacity-90"
+            />
+          )}
+        </div>
+
+        {/* Detailed Debrief */}
+        <div className="rounded-lg border border-carbon-700 bg-carbon-800/60 p-3">
+          <div className="flex items-center gap-1.5 mb-2">
+            <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+            <span className="text-xs font-semibold text-slate-100">
+              {debrief?.headline || 'Auswertung wird erstellt...'}
+            </span>
+          </div>
+          <div className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed space-y-1">
+            {loadingDebrief ? 'Analysiere Kurven-Deltas und Bremspunkte...' : debrief?.detailed_markdown}
+          </div>
+        </div>
+
+        {/* Tyre Status Card */}
+        <div className="rounded-lg border border-carbon-700 bg-carbon-800/40 p-3">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+            Reifentemperaturen (Ø Runde)
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums">
+            {[
+              ['FL', comparison.tyre_summary.fl_avg_c],
+              ['FR', comparison.tyre_summary.fr_avg_c],
+              ['RL', comparison.tyre_summary.rl_avg_c],
+              ['RR', comparison.tyre_summary.rr_avg_c],
+            ].map(([pos, temp]) => {
+              const t = Number(temp)
+              const color =
+                t > 96 ? 'text-rose-400 border-rose-500/40' : t > 88 ? 'text-amber-300 border-amber-500/30' : 'text-emerald-400 border-emerald-500/30'
+              return (
+                <div
+                  key={String(pos)}
+                  className={`px-2.5 py-1.5 rounded bg-carbon-900 border ${color} flex items-center justify-between`}
+                >
+                  <span className="text-slate-400">{pos}</span>
+                  <span className="font-semibold">{t > 0 ? `${t.toFixed(1)}°C` : '—'}</span>
+                </div>
+              )
+            })}
+          </div>
+          <p className="text-[11px] text-slate-400 mt-2">{comparison.tyre_summary.trend_note}</p>
+        </div>
+
+        {/* Interactive Coach Q&A */}
+        <div className="pt-2 border-t border-carbon-700">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
+            Rückfragen zur Runde
+          </div>
+          {messages.length === 0 && (
+            <div className="flex flex-wrap gap-1.5 mb-2">
+              {QUICK_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => sendQuestion(q)}
+                  className="text-left text-[11px] px-2 py-1 rounded bg-carbon-800 border border-carbon-700 text-slate-300 hover:border-cyan-500/50 hover:text-cyan-200 transition"
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="space-y-2">
+            {messages.map((m, i) => (
+              <div
+                key={i}
+                className={`p-2.5 rounded-lg text-xs leading-relaxed whitespace-pre-wrap ${
+                  m.role === 'user'
+                    ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-100 ml-6'
+                    : 'bg-carbon-800 border border-carbon-700 text-slate-200 mr-4'
+                }`}
+              >
+                {m.content}
+              </div>
+            ))}
+            {asking && (
+              <div className="text-xs text-slate-400 animate-pulse">Renningenieur analysiert...</div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Chat Input (Driver/Admin only) */}
+      {canEdit ? (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault()
+            sendQuestion(input)
+          }}
+          className="p-2.5 border-t border-carbon-700 bg-carbon-950 flex gap-2"
+        >
+          <input
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Frage zu einer Kurve oder Fahrtechnik..."
+            className="flex-1 bg-carbon-800 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
+          />
+          <button
+            type="submit"
+            disabled={asking || !input.trim()}
+            className="px-2.5 py-1.5 rounded bg-cyan-500 text-carbon-950 font-semibold hover:bg-cyan-400 disabled:opacity-40 transition"
+          >
+            <Send className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      ) : (
+        <div className="p-2.5 border-t border-carbon-700 bg-carbon-950 text-[11px] text-slate-500 text-center">
+          Beobachter-Modus (Nur Lesen) — zum Chatten oben anmelden.
+        </div>
+      )}
+    </section>
+  )
+}

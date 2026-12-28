@@ -1,0 +1,698 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import re
+import time
+from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import FileResponse, JSONResponse
+from pydantic import BaseModel
+
+from app.analysis.delta_engine import analyze_lap_comparison
+from app.auth import AuthManager, AuthMeResponse, AuthSetupRequest, CreateUserRequest, LoginRequest
+from app.coach.car_garage import CarGarageService
+from app.coach.gemini_coach import GeminiCoachService
+from app.coach.pit_radio import PitRadioService
+from app.config import (
+    AISettingsPublic,
+    AISettingsUpdate,
+    PROJECT_ROOT,
+    resolve_voice_name,
+    settings,
+)
+from app.ingest.demo_generator import create_demo_session
+from app.ingest.udp_receiver import TelemetryUDPReceiver
+from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine, RaceStrategyState
+from app.race.tactical_advisor import TacticalAdvisorService, TacticalPlanResponse
+from app.models import (
+    ChatRequest,
+    ChatResponse,
+    CoachDebriefResponse,
+    LapComparisonResponse,
+    LapSummary,
+    LiveStatus,
+    SessionSummary,
+)
+from app.storage.db import Database
+from app.storage.parquet_store import load_lap_trace, save_lap_trace
+
+logger = logging.getLogger(__name__)
+
+
+class RadioToggleRequest(BaseModel):
+    enabled: bool
+
+
+class ApiKeyUpdateRequest(BaseModel):
+    gemini_api_key: str
+
+
+class RadioTestRequest(BaseModel):
+    sample_text: str = (
+        "Boxenfunk Check. Runde sechs war acht Zehntel langsamer. "
+        "Fokus nur auf La Source und Bruxelles: zwölf Meter später bremsen und ohne Rollen in den Scheitel. Ende."
+    )
+    play_locally: bool = False
+
+
+class DebriefRequest(BaseModel):
+    reference_lap_id: Optional[int] = None
+    reference_mode: str = "session_best"
+    force_refresh: bool = False
+    generate_audio: bool = False
+    play_locally: bool = False
+
+
+class LapImportPayload(BaseModel):
+    format_version: int = 1
+    driver_label: str = "Importierte Referenz"
+    game: str = "Unknown"
+    track_id: str = ""
+    track_name: str = ""
+    track_length_m: float = 0.0
+    car_id: str = ""
+    car_model: str = ""
+    car_class: str = ""
+    lap_number: int = 1
+    lap_time_s: float
+    s1_s: Optional[float] = None
+    s2_s: Optional[float] = None
+    s3_s: Optional[float] = None
+    max_speed_kmh: float = 0.0
+    avg_tyre_temp_c: float = 0.0
+    max_tyre_temp_c: float = 0.0
+    trace: dict[str, list]
+
+
+class CarImageRequest(BaseModel):
+    car_model: str
+    car_id: str = ""
+    car_class: str = ""
+    force: bool = False
+
+
+class RaceSimulateRequest(BaseModel):
+    scenario: str = "pit_window"
+    generate_audio: bool = False
+
+
+class TacticalPlanRequest(BaseModel):
+    focus_note: str = ""
+    generate_audio: bool = False
+
+
+def build_api_router(
+    db: Database,
+    receiver: TelemetryUDPReceiver,
+    coach: GeminiCoachService,
+    radio: PitRadioService,
+    race_engine: Optional[RaceStrategyEngine] = None,
+) -> APIRouter:
+    router = APIRouter(prefix="/api")
+    garage = CarGarageService()
+    race = race_engine or RaceStrategyEngine()
+    tactical_advisor = TacticalAdvisorService(coach)
+    auth = AuthManager()
+
+    def _resolve_comparison(
+        lap_id: int,
+        reference_lap_id: Optional[int] = None,
+        reference_mode: str = "session_best",
+    ) -> LapComparisonResponse:
+        lap_row = db.get_lap_row(lap_id)
+        if not lap_row:
+            raise HTTPException(status_code=404, detail="Runde nicht gefunden.")
+
+        session = db.get_session(lap_row["session_id"])
+        if not session:
+            raise HTTPException(status_code=404, detail="Session nicht gefunden.")
+
+        laps = db.list_laps(session.id)
+        lap_map = {l.id: l for l in laps}
+        lap_summary = lap_map.get(lap_id)
+        if not lap_summary:
+            raise HTTPException(status_code=404, detail="Runden-Metadaten nicht gefunden.")
+
+        ref_id = reference_lap_id
+        if ref_id is None:
+            ref_id = db.get_best_reference_lap_id(
+                session.id,
+                exclude_lap_id=None,
+                all_time=(reference_mode == "all_time_best"),
+            )
+        if ref_id is None:
+            ref_id = lap_id
+
+        ref_row = db.get_lap_row(ref_id)
+        if not ref_row:
+            raise HTTPException(status_code=404, detail="Referenzrunde nicht gefunden.")
+
+        ref_summary = lap_map.get(ref_id)
+        if not ref_summary:
+            ref_laps = db.list_laps(ref_row["session_id"])
+            ref_summary = next((l for l in ref_laps if l.id == ref_id), lap_summary)
+
+        lap_df = load_lap_trace(lap_row["parquet_path"])
+        ref_df = load_lap_trace(ref_row["parquet_path"])
+
+        return analyze_lap_comparison(
+            session=session,
+            lap=lap_summary,
+            reference_lap=ref_summary,
+            lap_df=lap_df,
+            ref_df=ref_df,
+            max_focus_corners=settings.get_ai_settings().pit_radio_max_focus_corners,
+        )
+
+    @router.get("/health")
+    def health() -> dict:
+        return {"status": "ok", "gemini_configured": settings.has_valid_ai_key()}
+
+    # --- Auth & Spectator / Driver Mode ---
+    @router.get("/auth/me", response_model=AuthMeResponse)
+    def auth_me(request: Request) -> AuthMeResponse:
+        return auth.get_me(request)
+
+    @router.post("/auth/login")
+    def auth_login(req: LoginRequest) -> dict:
+        return auth.login(req.username, req.password)
+
+    @router.post("/auth/logout")
+    def auth_logout(request: Request) -> dict:
+        auth.logout(request)
+        return {"ok": True}
+
+    @router.put("/auth/config", response_model=AuthMeResponse)
+    def auth_configure(req: AuthSetupRequest, request: Request) -> AuthMeResponse:
+        return auth.configure(req, request)
+
+    @router.post("/auth/users", response_model=AuthMeResponse)
+    def auth_add_user(req: CreateUserRequest, request: Request) -> AuthMeResponse:
+        return auth.add_user(req, request)
+
+    @router.delete("/auth/users/{username}", response_model=AuthMeResponse)
+    def auth_delete_user(username: str, request: Request) -> AuthMeResponse:
+        return auth.delete_user(username, request)
+
+    @router.get("/live", response_model=LiveStatus)
+    def live_status(request: Request) -> LiveStatus:
+        auth.require_read_access(request)
+        return receiver.get_live_status()
+
+    @router.post("/live/radio")
+    def toggle_radio(req: RadioToggleRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        receiver.radio_enabled = req.enabled
+        settings.update_ai_settings(AISettingsUpdate(pit_radio_enabled=req.enabled))
+        return {"radio_enabled": receiver.radio_enabled}
+
+    @router.get("/settings/ai", response_model=AISettingsPublic)
+    def get_ai_settings(request: Request) -> AISettingsPublic:
+        auth.require_driver(request)
+        return settings.get_public_ai_settings()
+
+    @router.put("/settings/ai", response_model=AISettingsPublic)
+    def update_ai_settings(req: AISettingsUpdate, request: Request) -> AISettingsPublic:
+        auth.require_driver(request)
+        updated = settings.update_ai_settings(req)
+        receiver.radio_enabled = updated.pit_radio_enabled
+        return settings.get_public_ai_settings()
+
+    @router.post("/settings/test-llm")
+    def test_llm_connection(request: Request) -> dict:
+        auth.require_driver(request)
+        return coach.test_connection()
+
+    @router.post("/settings/test-radio")
+    def test_pit_radio(req: RadioTestRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        st = settings.get_ai_settings()
+        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+        stem = f"radio_test_{int(time.time())}"
+        wav_path = radio.synthesize_radio_wav(req.sample_text, filename_stem=stem)
+        if not wav_path:
+            return {
+                "ok": False,
+                "audio_url": None,
+                "voice_name": voice,
+                "preset": st.radio_effect_preset,
+                "message": "TTS-Synthese fehlgeschlagen. Prüfe API-Key, TTS-Modell und Endpunkt.",
+            }
+        if req.play_locally:
+            radio.play_wav_locally(wav_path)
+        return {
+            "ok": True,
+            "audio_url": f"/api/audio/{wav_path.name}",
+            "voice_name": voice,
+            "preset": st.radio_effect_preset,
+            "message": f"Boxenfunk-Test erfolgreich ({voice} • Preset: {st.radio_effect_preset}).",
+        }
+
+    @router.post("/settings/gemini-key")
+    def update_gemini_key(req: ApiKeyUpdateRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        key = req.gemini_api_key.strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="API-Key darf nicht leer sein.")
+        settings.update_ai_settings(AISettingsUpdate(ai_api_key=key))
+
+        # Keep .env synced as well
+        env_path = PROJECT_ROOT / ".env"
+        lines: list[str] = []
+        if env_path.exists():
+            lines = env_path.read_text(encoding="utf-8").splitlines()
+        updated = False
+        for i, line in enumerate(lines):
+            if line.startswith("GEMINI_API_KEY="):
+                lines[i] = f"GEMINI_API_KEY={key}"
+                updated = True
+                break
+        if not updated:
+            lines.append(f"GEMINI_API_KEY={key}")
+        env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return {"gemini_configured": True}
+
+    @router.get("/sessions", response_model=list[SessionSummary])
+    def list_sessions(request: Request, game: Optional[str] = Query(default=None)) -> list[SessionSummary]:
+        auth.require_read_access(request)
+        return db.list_sessions(game=game)
+
+    @router.post("/sessions/demo", response_model=SessionSummary)
+    def generate_demo_session(request: Request) -> SessionSummary:
+        auth.require_driver(request)
+        sid = create_demo_session(db)
+        session = db.get_session(sid)
+        assert session is not None
+        return session
+
+    @router.delete("/sessions/{session_id}")
+    def delete_session(session_id: int, request: Request) -> dict:
+        auth.require_driver(request)
+        parquet_paths = db.delete_session(session_id)
+        for p_str in parquet_paths:
+            try:
+                p = Path(p_str)
+                if p.exists():
+                    p.unlink()
+            except OSError:
+                pass
+        return {"deleted": session_id}
+
+    @router.get("/reference-laps")
+    def list_reference_laps(request: Request) -> list[dict]:
+        auth.require_read_access(request)
+        return db.list_imported_reference_laps()
+
+    @router.get("/laps/{lap_id}/export")
+    def export_lap(lap_id: int, request: Request, driver_label: str = Query(default="")) -> JSONResponse:
+        auth.require_read_access(request)
+        lap_row = db.get_lap_row(lap_id)
+        if not lap_row:
+            raise HTTPException(status_code=404, detail="Runde nicht gefunden.")
+        session = db.get_session(lap_row["session_id"])
+        if not session:
+            raise HTTPException(status_code=404, detail="Session nicht gefunden.")
+
+        df = load_lap_trace(lap_row["parquet_path"])
+        trace_dict: dict[str, list] = {}
+        for col in df.columns:
+            if col in ("gear_num", "abs_active", "tc_active"):
+                trace_dict[col] = [int(v) for v in df[col].tolist()]
+            else:
+                trace_dict[col] = [round(float(v), 4) for v in df[col].tolist()]
+
+        payload = {
+            "format_version": 1,
+            "driver_label": driver_label.strip() or session.driver_label or "Geteilte Runde",
+            "game": session.game,
+            "track_id": session.track_id,
+            "track_name": session.track_name,
+            "track_length_m": session.track_length_m,
+            "car_id": session.car_id,
+            "car_model": session.car_model,
+            "car_class": session.car_class,
+            "lap_number": int(lap_row["lap_number"]),
+            "lap_time_s": float(lap_row["lap_time_s"]),
+            "s1_s": lap_row["s1_s"],
+            "s2_s": lap_row["s2_s"],
+            "s3_s": lap_row["s3_s"],
+            "max_speed_kmh": float(lap_row["max_speed_kmh"]),
+            "avg_tyre_temp_c": float(lap_row["avg_tyre_temp_c"]),
+            "max_tyre_temp_c": float(lap_row["max_tyre_temp_c"]),
+            "trace": trace_dict,
+        }
+
+        safe_track = re.sub(r"[^A-Za-z0-9_-]+", "_", session.track_name or session.track_id or "track").strip("_")
+        mins = int(lap_row["lap_time_s"] // 60)
+        secs = lap_row["lap_time_s"] - mins * 60
+        fname = f"{safe_track}_{mins}m{secs:06.3f}s.coachlap.json"
+        return JSONResponse(
+            content=payload,
+            headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+        )
+
+    @router.post("/laps/import")
+    def import_lap(payload: LapImportPayload, request: Request) -> dict:
+        auth.require_driver(request)
+        required_cols = ("dist_m", "lap_time_s", "speed_kmh", "throttle", "brake")
+        for col in required_cols:
+            if col not in payload.trace or len(payload.trace[col]) < 20:
+                raise HTTPException(status_code=400, detail=f"Ungültige Lap-Datei: Spalte '{col}' fehlt oder zu kurz.")
+
+        n = len(payload.trace["dist_m"])
+        df_data: dict[str, list] = {}
+        default_cols = {
+            "clutch": 0.0,
+            "gear_num": 3,
+            "rpms": 6000.0,
+            "steer_deg": 0.0,
+            "accel_surge_g": 0.0,
+            "accel_sway_g": 0.0,
+            "abs_active": 0,
+            "tc_active": 0,
+            "pos_x": 0.0,
+            "pos_y": 0.0,
+            "pos_z": 0.0,
+            "tyre_temp_fl": 0.0,
+            "tyre_temp_fr": 0.0,
+            "tyre_temp_rl": 0.0,
+            "tyre_temp_rr": 0.0,
+            "brake_temp_fl": 0.0,
+            "brake_temp_fr": 0.0,
+            "brake_temp_rl": 0.0,
+            "brake_temp_rr": 0.0,
+        }
+        for col in list(required_cols) + list(default_cols.keys()):
+            if col in payload.trace and len(payload.trace[col]) == n:
+                df_data[col] = payload.trace[col]
+            else:
+                df_data[col] = [default_cols.get(col, 0.0)] * n
+
+        df = pd.DataFrame(df_data)
+        track_len = payload.track_length_m or float(df["dist_m"].iloc[-1])
+
+        sid = db.create_session(
+            game=payload.game,
+            track_id=payload.track_id or payload.track_name or "imported_track",
+            track_name=payload.track_name or payload.track_id or "Importierte Strecke",
+            track_length_m=track_len,
+            car_id=payload.car_id or payload.car_model or "imported_car",
+            car_model=payload.car_model or payload.car_id or "Importiertes Auto",
+            car_class=payload.car_class,
+            session_type="Imported Reference",
+            is_demo=False,
+            is_imported=True,
+            driver_label=payload.driver_label.strip() or "Referenz",
+        )
+        parquet_path = save_lap_trace(sid, payload.lap_number, df)
+        lap_id = db.insert_lap(
+            session_id=sid,
+            lap_number=payload.lap_number,
+            lap_time_s=round(payload.lap_time_s, 4),
+            s1_s=payload.s1_s,
+            s2_s=payload.s2_s,
+            s3_s=payload.s3_s,
+            is_valid=True,
+            is_outlap=False,
+            is_inlap=False,
+            max_speed_kmh=payload.max_speed_kmh or round(float(df["speed_kmh"].max()), 1),
+            avg_tyre_temp_c=payload.avg_tyre_temp_c,
+            max_tyre_temp_c=payload.max_tyre_temp_c,
+            fuel_used=0.0,
+            parquet_path=str(parquet_path),
+        )
+        return {
+            "session_id": sid,
+            "lap_id": lap_id,
+            "driver_label": payload.driver_label,
+            "lap_time_s": payload.lap_time_s,
+            "track_name": payload.track_name,
+        }
+
+    @router.websocket("/ws/live")
+    async def websocket_live(ws: WebSocket) -> None:
+        if not auth.can_access_websocket(ws.query_params.get("token", "")):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        try:
+            while True:
+                snap = receiver.get_live_telemetry_snapshot()
+                await ws.send_text(json.dumps(snap))
+                # 10 Hz while driving live, 1 Hz when offline/idle
+                await asyncio.sleep(0.1 if snap["simhub_connected"] else 1.0)
+        except WebSocketDisconnect:
+            return
+        except Exception:
+            return
+
+    @router.get("/sessions/{session_id}/laps", response_model=list[LapSummary])
+    def list_session_laps(session_id: int, request: Request) -> list[LapSummary]:
+        auth.require_read_access(request)
+        return db.list_laps(session_id)
+
+    @router.get("/laps/{lap_id}/compare", response_model=LapComparisonResponse)
+    def compare_lap(
+        lap_id: int,
+        request: Request,
+        reference_lap_id: Optional[int] = Query(default=None),
+        reference_mode: str = Query(default="session_best"),
+    ) -> LapComparisonResponse:
+        auth.require_read_access(request)
+        return _resolve_comparison(lap_id, reference_lap_id, reference_mode)
+
+    @router.post("/laps/{lap_id}/debrief", response_model=CoachDebriefResponse)
+    def generate_debrief(lap_id: int, req: DebriefRequest, request: Request) -> CoachDebriefResponse:
+        role = auth.require_read_access(request)
+        comp = _resolve_comparison(lap_id, req.reference_lap_id, req.reference_mode)
+        ref_id = comp.reference_lap.id
+
+        st = settings.get_ai_settings()
+        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+        audio_stem = f"lap_{lap_id}_ref_{ref_id}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+
+        cached = db.get_debrief(lap_id, ref_id)
+        # Spectators can read cached debriefs/audio, but cannot force new paid Gemini/TTS generations
+        if role != "driver":
+            if cached:
+                cached_audio = cached.get("audio_path")
+                audio_url = f"/api/audio/{Path(cached_audio).name}" if cached_audio and Path(cached_audio).exists() else None
+                return CoachDebriefResponse(
+                    lap_id=lap_id,
+                    reference_lap_id=ref_id,
+                    headline=cached["headline"],
+                    radio_script=cached["radio_script"],
+                    detailed_markdown=cached["detailed_markdown"],
+                    focus_corners=cached["focus_corners"],
+                    model_used=cached["model_used"],
+                    audio_url=audio_url,
+                    generated_at=cached["created_at"],
+                )
+            from app.coach.gemini_coach import _deterministic_fallback
+            fb = _deterministic_fallback(comp)
+            return CoachDebriefResponse(
+                lap_id=lap_id,
+                reference_lap_id=ref_id,
+                headline=fb["headline"],
+                radio_script=fb["radio_script"],
+                detailed_markdown=fb["detailed_markdown"],
+                focus_corners=fb["focus_corners"],
+                model_used="spectator-read-only",
+                audio_url=None,
+                generated_at="",
+            )
+        if not req.force_refresh and cached:
+            # If user clicked "Anhören" and voice/preset changed, synthesize fresh audio using cached script!
+            cached_audio = cached.get("audio_path")
+            needs_new_audio = req.generate_audio and (
+                not cached_audio or Path(cached_audio).stem != audio_stem or not Path(cached_audio).exists()
+            )
+            if not needs_new_audio:
+                audio_url = f"/api/audio/{Path(cached_audio).name}" if cached_audio and Path(cached_audio).exists() else None
+                if req.play_locally and cached_audio and Path(cached_audio).exists():
+                    radio.play_wav_locally(Path(cached_audio))
+                return CoachDebriefResponse(
+                    lap_id=lap_id,
+                    reference_lap_id=ref_id,
+                    headline=cached["headline"],
+                    radio_script=cached["radio_script"],
+                    detailed_markdown=cached["detailed_markdown"],
+                    focus_corners=cached["focus_corners"],
+                    model_used=cached["model_used"],
+                    audio_url=audio_url,
+                    generated_at=cached["created_at"],
+                )
+            elif cached["radio_script"]:
+                wav_path = radio.synthesize_radio_wav(cached["radio_script"], filename_stem=audio_stem)
+                if wav_path:
+                    if req.play_locally:
+                        radio.play_wav_locally(wav_path)
+                    db.save_debrief(
+                        lap_id=lap_id,
+                        reference_lap_id=ref_id,
+                        headline=cached["headline"],
+                        radio_script=cached["radio_script"],
+                        detailed_markdown=cached["detailed_markdown"],
+                        focus_corners=cached["focus_corners"],
+                        model_used=cached["model_used"],
+                        audio_path=str(wav_path),
+                    )
+                    return CoachDebriefResponse(
+                        lap_id=lap_id,
+                        reference_lap_id=ref_id,
+                        headline=cached["headline"],
+                        radio_script=cached["radio_script"],
+                        detailed_markdown=cached["detailed_markdown"],
+                        focus_corners=cached["focus_corners"],
+                        model_used=cached["model_used"],
+                        audio_url=f"/api/audio/{wav_path.name}",
+                        generated_at=cached["created_at"],
+                    )
+
+        result = coach.generate_lap_debrief(comp)
+        audio_path_str: Optional[str] = None
+        if req.generate_audio and result["radio_script"]:
+            wav_path = radio.synthesize_radio_wav(result["radio_script"], filename_stem=audio_stem)
+            if wav_path:
+                audio_path_str = str(wav_path)
+                if req.play_locally:
+                    radio.play_wav_locally(wav_path)
+
+        db.save_debrief(
+            lap_id=lap_id,
+            reference_lap_id=ref_id,
+            headline=result["headline"],
+            radio_script=result["radio_script"],
+            detailed_markdown=result["detailed_markdown"],
+            focus_corners=result["focus_corners"],
+            model_used=result["model_used"],
+            audio_path=audio_path_str,
+        )
+        saved = db.get_debrief(lap_id, ref_id)
+        assert saved is not None
+        audio_url = f"/api/audio/{Path(saved['audio_path']).name}" if saved.get("audio_path") else None
+
+        return CoachDebriefResponse(
+            lap_id=lap_id,
+            reference_lap_id=ref_id,
+            headline=saved["headline"],
+            radio_script=saved["radio_script"],
+            detailed_markdown=saved["detailed_markdown"],
+            focus_corners=saved["focus_corners"],
+            model_used=saved["model_used"],
+            audio_url=audio_url,
+            generated_at=saved["created_at"],
+        )
+
+    @router.post("/coach/chat", response_model=ChatResponse)
+    def coach_chat(req: ChatRequest, request: Request) -> ChatResponse:
+        auth.require_driver(request)
+        comp = _resolve_comparison(req.lap_id, req.reference_lap_id)
+        answer, model_used = coach.answer_question(comp, req.question, req.history)
+        return ChatResponse(answer=answer, model_used=model_used)
+
+    @router.get("/audio/{filename}")
+    def get_audio_file(filename: str) -> FileResponse:
+        safe_name = Path(filename).name
+        target = settings.audio_dir / safe_name
+        if not target.exists():
+            raise HTTPException(status_code=404, detail="Audiodatei nicht gefunden.")
+        return FileResponse(str(target), media_type="audio/wav", filename=safe_name)
+
+    @router.get("/cars/garage")
+    def get_car_garage(request: Request) -> dict[str, str]:
+        auth.require_read_access(request)
+        return garage.list_garage_urls()
+
+    @router.post("/cars/generate")
+    def generate_car_image(req: CarImageRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        return garage.generate_car_image(
+            car_model=req.car_model,
+            car_id=req.car_id,
+            car_class=req.car_class,
+            force=req.force,
+        )
+
+    @router.get("/cars/image/{slug}")
+    def get_car_image(slug: str) -> FileResponse:
+        path = garage.get_cached_image_path(slug)
+        if not path:
+            raise HTTPException(status_code=404, detail="Fahrzeugbild nicht im Cache.")
+        media = "image/jpeg" if path.suffix.lower() == ".jpg" else "image/webp" if path.suffix.lower() == ".webp" else "image/png"
+        return FileResponse(str(path), media_type=media)
+
+    @router.delete("/cars/image/{slug}")
+    def delete_car_image(slug: str, request: Request) -> dict:
+        auth.require_driver(request)
+        return {"deleted": garage.delete_cached_image(slug), "slug": slug}
+
+    @router.get("/race/state", response_model=RaceStrategyState)
+    def get_race_state(request: Request) -> RaceStrategyState:
+        auth.require_read_access(request)
+        return race.get_state()
+
+    @router.put("/race/config", response_model=RaceStrategyState)
+    def update_race_config(req: RaceConfigUpdate, request: Request) -> RaceStrategyState:
+        auth.require_driver(request)
+        race.update_config(req)
+        return race.get_state()
+
+    @router.post("/race/simulate")
+    def simulate_race_scenario(req: RaceSimulateRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        alert = race.simulate_demo_scenario(req.scenario)
+        audio_url: Optional[str] = None
+        if req.generate_audio and alert.radio_script:
+            wav_path = radio.synthesize_radio_wav(
+                alert.radio_script,
+                filename_stem=f"race_demo_{req.scenario}_{int(time.time())}",
+            )
+            if wav_path:
+                audio_url = f"/api/audio/{wav_path.name}"
+        return {
+            "alert": alert.model_dump(),
+            "audio_url": audio_url,
+            "state": race.get_state().model_dump(),
+        }
+
+    @router.post("/race/tactics", response_model=TacticalPlanResponse)
+    def generate_tactical_plans(req: TacticalPlanRequest, request: Request) -> TacticalPlanResponse:
+        auth.require_driver(request)
+        st = race.get_state()
+        plan = tactical_advisor.generate_tactical_plans(st, focus_note=req.focus_note)
+        if req.generate_audio and plan.radio_summary:
+            wav_path = radio.synthesize_radio_wav(
+                plan.radio_summary,
+                filename_stem=f"tactics_{int(time.time())}",
+            )
+            if wav_path:
+                plan.audio_url = f"/api/audio/{wav_path.name}"
+        race.set_tactical_plan(
+            plan.model_dump(),
+            trigger_reason=req.focus_note.strip() or "Manuell / Co-Pilot abgefragt",
+        )
+        return plan
+
+    @router.websocket("/ws/race")
+    async def websocket_race(ws: WebSocket) -> None:
+        if not auth.can_access_websocket(ws.query_params.get("token", "")):
+            await ws.close(code=1008)
+            return
+        await ws.accept()
+        try:
+            while True:
+                st = race.get_state()
+                await ws.send_text(st.model_dump_json())
+                await asyncio.sleep(0.25 if st.simhub_connected else 1.0)
+        except WebSocketDisconnect:
+            return
+        except Exception:
+            return
+
+    return router
