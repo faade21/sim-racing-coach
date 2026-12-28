@@ -272,6 +272,45 @@ class Database:
                 ),
             )
 
+    def repair_rolling_start_traces(self) -> int:
+        """
+        Retroactively trims GT7 rolling-start pre-approach tails (where Lap 1 began 400-900m
+        before Start/Finish) from stored Parquet files and marks those laps for sector/incident
+        recomputation so track maps & telemetry graphs align meter-for-meter.
+        """
+        from app.analysis.trace_alignment import trim_rolling_start_trace
+        from app.storage.parquet_store import load_lap_trace
+
+        repaired = 0
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, session_id, lap_time_s, parquet_path FROM laps WHERE parquet_path != ''"
+            ).fetchall()
+
+        repaired_sessions: set[int] = set()
+        for r in rows:
+            p = Path(r["parquet_path"])
+            if not p.exists():
+                continue
+            try:
+                df = load_lap_trace(p)
+                clean_df, trimmed = trim_rolling_start_trace(df, lap_time_s=float(r["lap_time_s"]))
+                if trimmed:
+                    clean_df.to_parquet(p, index=False, engine="pyarrow")
+                    repaired_sessions.add(int(r["session_id"]))
+                    repaired += 1
+            except Exception:
+                continue
+
+        if repaired_sessions:
+            with self._connect() as conn:
+                for sid in repaired_sessions:
+                    conn.execute(
+                        "UPDATE laps SET sectors_source = '', incident_tag = '', incident_detail = '' WHERE session_id = ?",
+                        (sid,),
+                    )
+        return repaired
+
     def backfill_lap_sectors_and_incidents(self) -> int:
         """
         Retroactively computes exact 2m-trace sectors (crucial for GT7 where S2/S3 are NULL

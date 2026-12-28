@@ -40,7 +40,12 @@ export const TrackMap2D: React.FC<Props> = ({
     ]
 
     const pts = xs.map((x, i) => toSvg(x, ys[i]))
-    const fullPath = pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ') + ' Z'
+    const firstPt = pts[0]
+    const lastPt = pts[pts.length - 1]
+    const closeGapPx = Math.hypot(firstPt[0] - lastPt[0], firstPt[1] - lastPt[1])
+    const fullPath =
+      pts.map(([px, py], i) => `${i === 0 ? 'M' : 'L'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ') +
+      (closeGapPx <= 35 ? ' Z' : '')
 
     const cornerPaths = corners.map((c) => {
       const segPts: [number, number][] = []

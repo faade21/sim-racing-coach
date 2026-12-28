@@ -272,6 +272,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         except Exception as exc:
             logger.warning("GT7 session backfill skipped: %s", exc)
         try:
+            trimmed_n = db.repair_rolling_start_traces()
+            if trimmed_n:
+                logger.info("Repaired %s rolling-start lap trace(s) to Start/Finish line", trimmed_n)
+        except Exception as exc:
+            logger.warning("Rolling-start trace repair skipped: %s", exc)
+        try:
             laps_enriched = db.backfill_lap_sectors_and_incidents()
             if laps_enriched:
                 logger.info("Computed virtual sectors & incident flags for %s existing lap(s)", laps_enriched)
@@ -308,7 +314,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.6.1",
+        version="0.6.2",
         lifespan=lifespan,
     )
     app.add_middleware(

@@ -7,6 +7,7 @@ import pandas as pd
 
 from app.analysis.corner_detector import CornerSegment, detect_corners
 from app.analysis.sector_incident_analyzer import build_sector_summary
+from app.analysis.trace_alignment import align_lap_spatially_to_reference
 from app.models import (
     CornerAnalysis,
     CornerIssue,
@@ -239,7 +240,7 @@ def analyze_lap_comparison(
     max_focus_corners: int = 2,
     session_laps: Optional[list[LapSummary]] = None,
 ) -> LapComparisonResponse:
-    lap_df = _align_to_reference_grid(lap_df, ref_df)
+    lap_df, ref_df = align_lap_spatially_to_reference(lap_df, ref_df)
 
     dist = ref_df["dist_m"].to_numpy(dtype=np.float64)
     lap_t = lap_df["lap_time_s"].to_numpy(dtype=np.float64)

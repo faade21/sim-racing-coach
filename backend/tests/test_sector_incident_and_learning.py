@@ -313,3 +313,61 @@ def test_gt7_session_restart_gap_monotonic_laps_and_no_parquet_overwrite(tmp_pat
     p2 = save_lap_trace(99, 2, df)
     assert p1 != p2
     assert p1.exists() and p2.exists()
+
+
+def test_rolling_start_trim_and_spatial_alignment():
+    from app.analysis.trace_alignment import align_lap_spatially_to_reference, trim_rolling_start_trace
+
+    # Build a clean flying reference lap on a 5000m circle (radius ~796m)
+    r = 795.77
+    n_ref = 2500
+    ang_ref = np.linspace(0.0, 2.0 * np.pi, n_ref, endpoint=False)
+    dist_ref = np.linspace(0.0, 5000.0, n_ref)
+    speed_ref = 200.0 - 90.0 * np.exp(-((ang_ref - 1.5) / 0.15) ** 2)  # braking zone at angle=1.5 rad
+    ref_df = pd.DataFrame(
+        {
+            "dist_m": dist_ref,
+            "lap_time_s": np.linspace(0.0, 100.0, n_ref),
+            "speed_kmh": speed_ref,
+            "throttle": np.full(n_ref, 80.0),
+            "brake": np.zeros(n_ref),
+            "gear_num": np.full(n_ref, 4, dtype=int),
+            "steer_deg": np.zeros(n_ref),
+            "abs_active": np.zeros(n_ref, dtype=int),
+            "tc_active": np.zeros(n_ref, dtype=int),
+            "pos_x": r * np.cos(ang_ref),
+            "pos_y": np.zeros(n_ref),
+            "pos_z": r * np.sin(ang_ref),
+        }
+    )
+
+    # Build a GT7 rolling-start Lap 1 that begins 600m BEFORE Start/Finish (-0.75 rad .. 2*pi)
+    ang_roll = np.linspace(-0.75, 2.0 * np.pi, 2800, endpoint=False)
+    speed_roll = 200.0 - 90.0 * np.exp(-((ang_roll - 1.5) / 0.15) ** 2)
+    speed_roll[:40] = 60.0
+    roll_df = pd.DataFrame(
+        {
+            "dist_m": np.linspace(0.0, 5000.0, len(ang_roll)),
+            "lap_time_s": np.linspace(0.0, 100.5, len(ang_roll)),
+            "speed_kmh": speed_roll,
+            "throttle": np.full(len(ang_roll), 80.0),
+            "brake": np.zeros(len(ang_roll)),
+            "gear_num": np.full(len(ang_roll), 4, dtype=int),
+            "steer_deg": np.zeros(len(ang_roll)),
+            "abs_active": np.zeros(len(ang_roll), dtype=int),
+            "tc_active": np.zeros(len(ang_roll), dtype=int),
+            "pos_x": r * np.cos(ang_roll),
+            "pos_y": np.zeros(len(ang_roll)),
+            "pos_z": r * np.sin(ang_roll),
+        }
+    )
+
+    trimmed_df, was_trimmed = trim_rolling_start_trace(roll_df, lap_time_s=100.5)
+    assert was_trimmed is True
+    gap = float(np.hypot(trimmed_df["pos_x"].iloc[0] - trimmed_df["pos_x"].iloc[-1], trimmed_df["pos_z"].iloc[0] - trimmed_df["pos_z"].iloc[-1]))
+    assert gap < 20.0
+
+    # Spatial alignment aligns braking zone peak on top of reference braking zone (< 5 km/h MAE!)
+    aligned_lap, clean_ref = align_lap_spatially_to_reference(roll_df, ref_df)
+    mae_speed = float(np.mean(np.abs(aligned_lap["speed_kmh"].to_numpy() - clean_ref["speed_kmh"].to_numpy())))
+    assert mae_speed < 4.0

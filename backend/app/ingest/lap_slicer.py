@@ -16,6 +16,7 @@ from app.analysis.gt7_catalog import (
     resolve_gt7_car,
 )
 from app.analysis.sector_incident_analyzer import detect_lap_incident, resolve_lap_sectors
+from app.analysis.trace_alignment import trim_rolling_start_frames
 from app.models import TelemetryFrame
 from app.storage.db import Database
 from app.storage.parquet_store import load_lap_trace, save_lap_trace
@@ -322,8 +323,18 @@ class LapSlicer:
     async def _finalize_current_lap(self, next_frame: TelemetryFrame) -> Optional[int]:
         assert self._buf is not None and self._session_id is not None
         frames = self._buf.frames
+        cum_dist = self._buf.cum_dist_m
         if len(frames) < 60:
             return None
+
+        # Trim GT7 rolling-start pre-approach (where Lap 1 starts 400-900m before Start/Finish!)
+        frames, cum_dist, was_trimmed = trim_rolling_start_frames(frames, cum_dist)
+        if was_trimmed:
+            logger.info(
+                "Trimmed rolling-start approach before Start/Finish on lap #%s (%s frames remaining)",
+                self._buf.lap_number,
+                len(frames),
+            )
 
         # Determine lap time: prefer SimHub's official last_lap_time_s if sane
         raw_elapsed = self._estimate_elapsed_s(frames)
@@ -339,7 +350,7 @@ class LapSlicer:
         if self._is_gt7_session:
             xs = np.array([f.pos_x or 0.0 for f in frames], dtype=np.float64)
             zs = np.array([f.pos_z or 0.0 for f in frames], dtype=np.float64)
-            cum_len = self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else None
+            cum_len = cum_dist[-1] if cum_dist else None
             match = identify_gt7_track(xs, zs, lap_length_m=cum_len, full_lap=True)
             if match:
                 # If this session ALREADY had saved laps on a DIFFERENT confirmed GT7 track, split into a new session!
@@ -386,7 +397,7 @@ class LapSlicer:
             track_len = max(
                 next_frame.track_length_m,
                 self._estimated_track_length_m,
-                self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else 0.0,
+                cum_dist[-1] if cum_dist else 0.0,
             )
             if track_len < 300.0:
                 return None
@@ -401,7 +412,7 @@ class LapSlicer:
             # Handle occasional leading wrap values from previous lap
             raw_dist = pcts * track_len
         else:
-            raw_dist = np.array(self._buf.cum_dist_m, dtype=np.float64)
+            raw_dist = np.array(cum_dist, dtype=np.float64)
             if raw_dist[-1] > 100.0:
                 raw_dist = raw_dist * (track_len / raw_dist[-1])
 
