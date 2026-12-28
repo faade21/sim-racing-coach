@@ -383,13 +383,20 @@ def test_session_filters_reference_library_and_straight_gear_rpm_analysis(tmp_pa
 
     app = create_app(start_udp=False, seed_demo=True)
     with TestClient(app) as client:
-        # 1. Filters endpoint exposes tracks & cars cleanly
+        # 1. Filters endpoint exposes tracks & cars cleanly (scoped by selected simulator!)
         f_res = client.get("/api/sessions/filters")
         assert f_res.status_code == 200
         f_data = f_res.json()
         assert len(f_data["tracks"]) == 1
         assert f_data["tracks"][0]["track_id"] == "spa_2024"
         assert len(f_data["cars"]) == 1
+
+        f_gt7 = client.get("/api/sessions/filters?game=GranTurismo7").json()
+        assert f_gt7["tracks"] == []
+        assert f_gt7["cars"] == []
+        f_acc = client.get("/api/sessions/filters?game=AssettoCorsaCompetizione").json()
+        assert len(f_acc["tracks"]) == 1
+        assert len(f_acc["cars"]) == 1
 
         # Filtering by track_id & car_id returns matching session; non-matching returns []
         assert len(client.get("/api/sessions?track_id=spa_2024&car_id=porsche_992_gt3_r").json()) == 1

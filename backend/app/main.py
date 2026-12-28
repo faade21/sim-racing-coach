@@ -314,7 +314,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.7.0",
+        version="0.7.1",
         lifespan=lifespan,
     )
     app.add_middleware(

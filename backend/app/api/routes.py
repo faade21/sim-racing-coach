@@ -202,7 +202,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.7.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.7.1", "gemini_configured": settings.has_valid_ai_key()}
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:
@@ -342,9 +342,12 @@ def build_api_router(
         return {"drivers": drivers, "has_unassigned": has_unassigned}
 
     @router.get("/sessions/filters")
-    def list_session_filters(request: Request) -> dict:
+    def list_session_filters(
+        request: Request,
+        game: Optional[str] = Query(default=None),
+    ) -> dict:
         auth.require_read_access(request)
-        return db.list_session_filter_options()
+        return db.list_session_filter_options(game=game)
 
     @router.get("/sessions", response_model=list[SessionSummary])
     def list_sessions(

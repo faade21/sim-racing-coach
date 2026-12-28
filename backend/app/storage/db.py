@@ -603,27 +603,53 @@ class Database:
                 drivers.append(val)
         return drivers, has_unassigned
 
-    def list_session_filter_options(self) -> dict:
-        drivers, has_unassigned = self.list_session_drivers()
+    def list_session_filter_options(self, game: Optional[str] = None) -> dict:
+        where_sql = "WHERE COALESCE(is_imported, 0) = 0"
+        params: list[object] = []
+        if game:
+            where_sql += " AND LOWER(game) = LOWER(?)"
+            params.append(game)
+
         with self._connect() as conn:
+            d_rows = conn.execute(
+                f"""
+                SELECT DISTINCT TRIM(COALESCE(driver_label, '')) AS drv
+                FROM sessions
+                {where_sql}
+                ORDER BY LOWER(drv) ASC
+                """,
+                params,
+            ).fetchall()
             t_rows = conn.execute(
-                """
+                f"""
                 SELECT track_id, MAX(track_name) AS track_name, COUNT(*) AS cnt
                 FROM sessions
-                WHERE COALESCE(is_imported, 0) = 0 AND TRIM(track_id) != ''
+                {where_sql} AND TRIM(track_id) != ''
                 GROUP BY LOWER(track_id)
                 ORDER BY LOWER(MAX(track_name)) ASC
-                """
+                """,
+                params,
             ).fetchall()
             c_rows = conn.execute(
-                """
+                f"""
                 SELECT car_id, MAX(car_model) AS car_model, COUNT(*) AS cnt
                 FROM sessions
-                WHERE COALESCE(is_imported, 0) = 0 AND TRIM(car_id) != ''
+                {where_sql} AND TRIM(car_id) != ''
                 GROUP BY LOWER(car_id)
                 ORDER BY LOWER(MAX(car_model)) ASC
-                """
+                """,
+                params,
             ).fetchall()
+
+        drivers: list[str] = []
+        has_unassigned = False
+        for r in d_rows:
+            val = str(r["drv"] or "").strip()
+            if not val:
+                has_unassigned = True
+            else:
+                drivers.append(val)
+
         return {
             "drivers": drivers,
             "has_unassigned": has_unassigned,

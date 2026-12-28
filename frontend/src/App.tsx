@@ -433,7 +433,7 @@ export default function App() {
         trackFilter || undefined,
         carFilter || undefined
       ),
-      api.listSessionFilters().catch(() => ({
+      api.listSessionFilters(gameFilter || undefined).catch(() => ({
         drivers: [],
         has_unassigned: false,
         tracks: [],
@@ -448,6 +448,12 @@ export default function App() {
     setHasUnassignedDrivers(filterMeta.has_unassigned)
     setAvailableTracks(filterMeta.tracks)
     setAvailableCars(filterMeta.cars)
+    if (trackFilter && !filterMeta.tracks.some((t) => t.track_id.toLowerCase() === trackFilter.toLowerCase())) {
+      setTrackFilter('')
+    }
+    if (carFilter && !filterMeta.cars.some((c) => c.car_id.toLowerCase() === carFilter.toLowerCase())) {
+      setCarFilter('')
+    }
     setImportedReferences(refs)
     setCarGarage(garage)
     if (aiCfg) setAutoGenCars(aiCfg.auto_generate_car_images)
@@ -1099,7 +1105,11 @@ export default function App() {
               availableTracks={availableTracks}
               availableCars={availableCars}
               activeDriverUsername={activeDriverUsername}
-              onGameFilterChange={setGameFilter}
+              onGameFilterChange={(nextGame) => {
+                setGameFilter(nextGame)
+                setTrackFilter('')
+                setCarFilter('')
+              }}
               onDriverFilterChange={setDriverFilter}
               onTrackFilterChange={setTrackFilter}
               onCarFilterChange={setCarFilter}

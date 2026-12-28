@@ -195,7 +195,10 @@ export const api = {
   listSessionDrivers: () =>
     req<{ drivers: string[]; has_unassigned: boolean }>('/api/sessions/drivers'),
 
-  listSessionFilters: () => req<SessionFilterOptions>('/api/sessions/filters'),
+  listSessionFilters: (game?: string) => {
+    const qs = game ? `?game=${encodeURIComponent(game)}` : ''
+    return req<SessionFilterOptions>(`/api/sessions/filters${qs}`)
+  },
 
   updateSessionDriver: (sessionId: number, driverLabel: string) =>
     req<SessionSummary>(`/api/sessions/${sessionId}/driver`, {
