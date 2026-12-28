@@ -33,6 +33,8 @@ def _build_compact_briefing(comp: LapComparisonResponse) -> dict:
             "ref_trail_brake_score": c.ref_trail_brake_score,
             "apex_speed_kmh": c.apex_speed_kmh,
             "ref_apex_speed_kmh": c.ref_apex_speed_kmh,
+            "apex_gear": c.apex_gear,
+            "ref_apex_gear": c.ref_apex_gear,
             "exit_speed_kmh": c.exit_speed_kmh,
             "ref_exit_speed_kmh": c.ref_exit_speed_kmh,
             "throttle_point_delta_m": c.throttle_point_delta_m,
@@ -76,6 +78,21 @@ def _build_compact_briefing(comp: LapComparisonResponse) -> dict:
         ),
         "sectors": sector_block,
         "top_focus_corners": [serialize_corner(c) for c in comp.top_focus_corners],
+        "notable_straights": [
+            {
+                "name": st.name,
+                "length_m": st.length_m,
+                "time_loss_s": st.time_loss_s,
+                "top_speed_kmh": st.top_speed_kmh,
+                "ref_top_speed_kmh": st.ref_top_speed_kmh,
+                "avg_upshift_rpm": st.avg_upshift_rpm,
+                "ref_avg_upshift_rpm": st.ref_avg_upshift_rpm,
+                "cause": st.cause_label,
+                "detail": st.cause_detail,
+            }
+            for st in comp.straights
+            if st.cause_code != "clean" or abs(st.time_loss_s) >= 0.08
+        ][:4],
         "other_corners_summary": [
             {"name": c.name, "time_loss_s": c.time_loss_s}
             for c in comp.corners

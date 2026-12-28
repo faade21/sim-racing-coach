@@ -10,6 +10,7 @@ import type {
   RaceAlert,
   RaceConfig,
   RaceStrategyState,
+  SessionFilterOptions,
   SessionSummary,
   TacticalPlanResponse,
 } from './types'
@@ -172,18 +173,29 @@ export const api = {
       }
     ),
 
-  listSessions: (game?: string, driver?: string, dateFrom?: string, dateTo?: string) => {
+  listSessions: (
+    game?: string,
+    driver?: string,
+    dateFrom?: string,
+    dateTo?: string,
+    trackId?: string,
+    carId?: string
+  ) => {
     const params = new URLSearchParams()
     if (game) params.set('game', game)
     if (driver) params.set('driver', driver)
     if (dateFrom) params.set('date_from', dateFrom)
     if (dateTo) params.set('date_to', dateTo)
+    if (trackId) params.set('track_id', trackId)
+    if (carId) params.set('car_id', carId)
     const qs = params.toString()
     return req<SessionSummary[]>(qs ? `/api/sessions?${qs}` : '/api/sessions')
   },
 
   listSessionDrivers: () =>
     req<{ drivers: string[]; has_unassigned: boolean }>('/api/sessions/drivers'),
+
+  listSessionFilters: () => req<SessionFilterOptions>('/api/sessions/filters'),
 
   updateSessionDriver: (sessionId: number, driverLabel: string) =>
     req<SessionSummary>(`/api/sessions/${sessionId}/driver`, {
@@ -198,6 +210,29 @@ export const api = {
     req<{ deleted: number }>(`/api/sessions/${sessionId}`, { method: 'DELETE' }),
 
   listReferenceLaps: () => req<ImportedReferenceLap[]>('/api/reference-laps'),
+
+  promoteLapToReference: (lapId: number, driver_label: string, reference_notes: string) =>
+    req<{
+      session_id: number
+      lap_id: number
+      driver_label: string
+      reference_notes: string
+      track_name: string
+      car_model: string
+      lap_time_s: number
+    }>(`/api/laps/${lapId}/promote-reference`, {
+      method: 'POST',
+      body: JSON.stringify({ driver_label, reference_notes }),
+    }),
+
+  updateReferenceLap: (sessionId: number, driver_label: string, reference_notes: string) =>
+    req<ImportedReferenceLap>(`/api/reference-laps/${sessionId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ driver_label, reference_notes }),
+    }),
+
+  deleteReferenceLap: (sessionId: number) =>
+    req<{ deleted: number }>(`/api/reference-laps/${sessionId}`, { method: 'DELETE' }),
 
   importLap: (payload: Record<string, unknown>) =>
     req<{ session_id: number; lap_id: number; driver_label: string; lap_time_s: number; track_name: string }>(

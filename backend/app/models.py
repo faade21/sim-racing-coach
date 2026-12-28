@@ -150,6 +150,7 @@ class SessionSummary(BaseModel):
     is_demo: bool = False
     is_imported: bool = False
     driver_label: str = ""
+    reference_notes: str = ""
     lap_count: int = 0
     best_lap_time_s: Optional[float] = None
 
@@ -228,7 +229,33 @@ class CornerAnalysis(BaseModel):
     throttle_point_delta_m: Optional[float] = None  # positive = got on throttle later
     abs_time_s: float = 0.0
     tc_time_s: float = 0.0
+    apex_gear: int = 0
+    ref_apex_gear: int = 0
+    min_rpm: float = 0.0
+    ref_min_rpm: float = 0.0
     issues: list[CornerIssue] = Field(default_factory=list)
+
+
+class StraightAnalysis(BaseModel):
+    straight_index: int
+    name: str
+    start_m: float
+    end_m: float
+    length_m: float
+    time_loss_s: float
+    entry_speed_kmh: float
+    ref_entry_speed_kmh: float
+    top_speed_kmh: float
+    ref_top_speed_kmh: float
+    top_speed_delta_kmh: float
+    full_throttle_pct: float
+    ref_full_throttle_pct: float
+    avg_upshift_rpm: Optional[float] = None
+    ref_avg_upshift_rpm: Optional[float] = None
+    upshift_rpm_delta: Optional[float] = None
+    cause_code: str = "clean"  # "clean" | "exit_carry" | "throttle_lift" | "shift_rpm" | "top_speed_drag"
+    cause_label: str = "Sauber"
+    cause_detail: str = ""
 
 
 class TraceSeries(BaseModel):
@@ -242,6 +269,8 @@ class TraceSeries(BaseModel):
     ref_brake: list[float]
     lap_gear: list[int]
     ref_gear: list[int]
+    lap_rpm: list[float] = Field(default_factory=list)
+    ref_rpm: list[float] = Field(default_factory=list)
     lap_steer: list[float]
     ref_steer: list[float]
     lap_abs: list[int]
@@ -249,6 +278,7 @@ class TraceSeries(BaseModel):
     track_x: list[float]
     track_y: list[float]
     has_steering: bool = True
+    has_rpm: bool = False
 
 
 class TyreStintSummary(BaseModel):
@@ -268,6 +298,7 @@ class LapComparisonResponse(BaseModel):
     sector_summary: Optional[SectorSummary] = None
     corners: list[CornerAnalysis]
     top_focus_corners: list[CornerAnalysis]
+    straights: list[StraightAnalysis] = Field(default_factory=list)
     tyre_summary: TyreStintSummary
     traces: TraceSeries
 

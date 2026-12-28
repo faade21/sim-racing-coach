@@ -371,3 +371,76 @@ def test_rolling_start_trim_and_spatial_alignment():
     aligned_lap, clean_ref = align_lap_spatially_to_reference(roll_df, ref_df)
     mae_speed = float(np.mean(np.abs(aligned_lap["speed_kmh"].to_numpy() - clean_ref["speed_kmh"].to_numpy())))
     assert mae_speed < 4.0
+
+
+def test_session_filters_reference_library_and_straight_gear_rpm_analysis(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.config import settings
+    from app.main import create_app
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    app = create_app(start_udp=False, seed_demo=True)
+    with TestClient(app) as client:
+        # 1. Filters endpoint exposes tracks & cars cleanly
+        f_res = client.get("/api/sessions/filters")
+        assert f_res.status_code == 200
+        f_data = f_res.json()
+        assert len(f_data["tracks"]) == 1
+        assert f_data["tracks"][0]["track_id"] == "spa_2024"
+        assert len(f_data["cars"]) == 1
+
+        # Filtering by track_id & car_id returns matching session; non-matching returns []
+        assert len(client.get("/api/sessions?track_id=spa_2024&car_id=porsche_992_gt3_r").json()) == 1
+        assert len(client.get("/api/sessions?track_id=monza").json()) == 0
+
+        sessions = client.get("/api/sessions").json()
+        sid = sessions[0]["id"]
+        laps = client.get(f"/api/sessions/{sid}/laps").json()
+        lap6 = next(l for l in laps if l["lap_number"] == 6)
+        pb_lap = next(l for l in laps if l["lap_number"] == 4)
+
+        # 2. Promote PB into Reference Library with tyre/LW/tuning note
+        prom = client.post(
+            f"/api/laps/{pb_lap['id']}/promote-reference",
+            json={
+                "driver_label": "Spa PB Trocken",
+                "reference_notes": "Reifen RM, LW 26.8 PSI, Flügel 4",
+            },
+        )
+        assert prom.status_code == 200
+        p_data = prom.json()
+        assert p_data["driver_label"] == "Spa PB Trocken"
+        assert "26.8 PSI" in p_data["reference_notes"]
+
+        # Promoted reference is HIDDEN from normal sessions list!
+        assert len(client.get("/api/sessions").json()) == 1
+        # And visible in Reference Library!
+        refs = client.get("/api/reference-laps").json()
+        assert len(refs) == 1
+        assert refs[0]["reference_notes"] == "Reifen RM, LW 26.8 PSI, Flügel 4"
+
+        # Edit reference notes & label
+        upd = client.patch(
+            f"/api/reference-laps/{p_data['session_id']}",
+            json={"driver_label": "Spa Benchmark", "reference_notes": "Reifen RS, LW 27.0 PSI, Flügel 2"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["driver_label"] == "Spa Benchmark"
+        assert "Flügel 2" in upd.json()["reference_notes"]
+
+        # 3. Compare lap 6 against promoted reference -> includes RPM trace, apex_gear & straights!
+        comp = client.get(f"/api/laps/{lap6['id']}/compare?reference_lap_id={p_data['lap_id']}").json()
+        assert comp["traces"]["has_rpm"] is True
+        assert len(comp["traces"]["lap_rpm"]) == len(comp["traces"]["dist_m"])
+        assert len(comp["corners"]) >= 5
+        assert comp["corners"][0]["apex_gear"] >= 1
+        assert len(comp["straights"]) >= 2
+        assert comp["straights"][0]["length_m"] >= 260.0
+        assert comp["straights"][0]["top_speed_kmh"] > 150.0
+
+        # Delete reference cleanly
+        del_res = client.delete(f"/api/reference-laps/{p_data['session_id']}")
+        assert del_res.status_code == 200
+        assert client.get("/api/reference-laps").json() == []

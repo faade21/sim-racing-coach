@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import { ChevronDown, ChevronUp, RotateCcw, ZoomIn } from 'lucide-react'
-import type { CornerAnalysis, TraceSeries } from '../types'
+import type { CornerAnalysis, StraightAnalysis, TraceSeries } from '../types'
 
 interface Props {
   traces: TraceSeries
   selectedCorner: CornerAnalysis | null
+  selectedStraight?: StraightAnalysis | null
   lapLabel: string
   refLabel: string
   collapsed: boolean
@@ -16,6 +17,7 @@ interface Props {
 export const TelemetryCharts: React.FC<Props> = ({
   traces,
   selectedCorner,
+  selectedStraight = null,
   lapLabel,
   refLabel,
   collapsed,
@@ -122,13 +124,20 @@ export const TelemetryCharts: React.FC<Props> = ({
     const dist = traces.dist_m
     const maxDist = dist.length ? dist[dist.length - 1] : 1000
     maxDistRef.current = maxDist
+    const showRpm = Boolean(traces.has_rpm && traces.lap_rpm && traces.lap_rpm.length === dist.length)
 
-    const startVal = selectedCorner ? Math.max(0, selectedCorner.start_m - 45) : 0
-    const endVal = selectedCorner ? Math.min(maxDist, selectedCorner.end_m + 65) : maxDist
+    const activeSpan = selectedCorner
+      ? { start: Math.max(0, selectedCorner.start_m - 45), end: Math.min(maxDist, selectedCorner.end_m + 65), hiStart: selectedCorner.start_m, hiEnd: selectedCorner.end_m }
+      : selectedStraight
+        ? { start: Math.max(0, selectedStraight.start_m - 30), end: Math.min(maxDist, selectedStraight.end_m + 30), hiStart: selectedStraight.start_m, hiEnd: selectedStraight.end_m }
+        : null
+
+    const startVal = activeSpan ? activeSpan.start : 0
+    const endVal = activeSpan ? activeSpan.end : maxDist
     const startPct = (startVal / Math.max(maxDist, 1)) * 100
     const endPct = (endVal / Math.max(maxDist, 1)) * 100
 
-    setZoomRangeM(selectedCorner ? [Math.round(startVal), Math.round(endVal)] : null)
+    setZoomRangeM(activeSpan ? [Math.round(startVal), Math.round(endVal)] : null)
 
     const pair = (ys: number[]) => dist.map((d, i) => [d, ys[i]])
 
@@ -139,11 +148,11 @@ export const TelemetryCharts: React.FC<Props> = ({
       .map((d, i) => (traces.lap_tc[i] > 0 ? [d, 96] : null))
       .filter((p): p is number[] => p !== null)
 
-    const cornerMarkArea = selectedCorner
+    const cornerMarkArea = activeSpan
       ? {
           silent: true,
           itemStyle: { color: 'rgba(34, 211, 238, 0.10)' },
-          data: [[{ xAxis: selectedCorner.start_m }, { xAxis: selectedCorner.end_m }]] as [
+          data: [[{ xAxis: activeSpan.hiStart }, { xAxis: activeSpan.hiEnd }]] as [
             [{ xAxis: number }, { xAxis: number }],
           ],
         }
@@ -197,24 +206,36 @@ export const TelemetryCharts: React.FC<Props> = ({
         },
         {
           text: traces.has_steering
-            ? 'Gang (Blau) & Lenkwinkel ° (Violett)'
-            : 'Gang (Lenkwinkel nicht im Stream)',
+            ? 'Gang (Blau / Ref gestrichelt) & Lenkwinkel ° (Violett)'
+            : 'Gang (Blau / Ref gestrichelt)',
           left: 56,
           top: 514,
           textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
         },
+        ...(showRpm
+          ? [
+              {
+                text: `Drehzahl (RPM)  —  Cyan: ${lapLabel}  |  Gelb gestrichelt: ${refLabel}`,
+                left: 56,
+                top: 678,
+                textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
+              },
+            ]
+          : []),
       ],
       grid: [
         { left: 56, right: 48, top: 26, height: 112 },
         { left: 56, right: 48, top: 180, height: 136 },
         { left: 56, right: 48, top: 358, height: 136 },
-        { left: 56, right: 48, top: 536, height: 124 },
+        { left: 56, right: 48, top: 536, height: 122 },
+        ...(showRpm ? [{ left: 56, right: 48, top: 700, height: 118 }] : []),
       ],
       xAxis: [
         makeXAxis(0, false),
         makeXAxis(1, false),
         makeXAxis(2, false),
-        makeXAxis(3, true),
+        makeXAxis(3, !showRpm),
+        ...(showRpm ? [makeXAxis(4, true)] : []),
       ],
       yAxis: [
         // 0: Delta
@@ -261,11 +282,27 @@ export const TelemetryCharts: React.FC<Props> = ({
           axisLabel: { color: '#a78bfa', fontSize: 10, formatter: '{value}°' },
           splitLine: { show: false },
         },
+        ...(showRpm
+          ? [
+              // 5: RPM
+              {
+                type: 'value' as const,
+                gridIndex: 4,
+                scale: true,
+                axisLabel: {
+                  color: '#94a3b8',
+                  fontSize: 10,
+                  formatter: (v: number) => `${(v / 1000).toFixed(1)}k`,
+                },
+                splitLine: { lineStyle: { color: '#161f2e' } },
+              },
+            ]
+          : []),
       ],
       dataZoom: [
         {
           type: 'inside',
-          xAxisIndex: [0, 1, 2, 3],
+          xAxisIndex: showRpm ? [0, 1, 2, 3, 4] : [0, 1, 2, 3],
           start: startPct,
           end: endPct,
           filterMode: 'none',
@@ -274,7 +311,7 @@ export const TelemetryCharts: React.FC<Props> = ({
         },
         {
           type: 'slider',
-          xAxisIndex: [0, 1, 2, 3],
+          xAxisIndex: showRpm ? [0, 1, 2, 3, 4] : [0, 1, 2, 3],
           height: 24,
           bottom: 10,
           left: 56,
@@ -399,6 +436,16 @@ export const TelemetryCharts: React.FC<Props> = ({
           markArea: cornerMarkArea,
           data: pair(traces.lap_gear),
         },
+        {
+          name: 'Gang Ref',
+          type: 'line',
+          step: 'end',
+          xAxisIndex: 3,
+          yAxisIndex: 3,
+          showSymbol: false,
+          lineStyle: { width: 1.2, color: '#f59e0b', type: 'dashed', opacity: 0.6 },
+          data: pair(traces.ref_gear),
+        },
         ...(traces.has_steering
           ? [
               {
@@ -421,11 +468,37 @@ export const TelemetryCharts: React.FC<Props> = ({
               },
             ]
           : []),
+        ...(showRpm && traces.lap_rpm && traces.ref_rpm
+          ? [
+              {
+                name: `RPM (${lapLabel})`,
+                type: 'line' as const,
+                xAxisIndex: 4,
+                yAxisIndex: 5,
+                showSymbol: false,
+                lineStyle: { width: 1.8, color: '#22d3ee' },
+                markArea: cornerMarkArea,
+                data: pair(traces.lap_rpm),
+              },
+              {
+                name: `RPM (${refLabel})`,
+                type: 'line' as const,
+                xAxisIndex: 4,
+                yAxisIndex: 5,
+                showSymbol: false,
+                lineStyle: { width: 1.3, color: '#f59e0b', type: 'dashed' as const, opacity: 0.7 },
+                data: pair(traces.ref_rpm),
+              },
+            ]
+          : []),
       ],
     }
 
     chart.setOption(option, true)
-  }, [traces, selectedCorner, lapLabel, refLabel])
+    chart.resize()
+  }, [traces, selectedCorner, selectedStraight, lapLabel, refLabel])
+
+  const hasRpmPanel = Boolean(traces.has_rpm && traces.lap_rpm && traces.lap_rpm.length === traces.dist_m.length)
 
   return (
     <div
@@ -441,7 +514,7 @@ export const TelemetryCharts: React.FC<Props> = ({
           <ZoomIn className="w-3.5 h-3.5 text-cyan-400" />
           <span>Telemetrie-Graphen</span>
           <span className="font-normal text-slate-400 hidden sm:inline">
-            (Mausrad, Ziehen oder Schieberegler zoomt alle 4 Zeitreihen)
+            (Mausrad, Ziehen oder Schieberegler zoomt alle {hasRpmPanel ? 5 : 4} Zeitreihen)
           </span>
         </button>
         <div className="flex items-center gap-2">
@@ -473,7 +546,7 @@ export const TelemetryCharts: React.FC<Props> = ({
       <div
         ref={containerRef}
         className="w-full"
-        style={{ height: collapsed ? 0 : 716, overflow: 'hidden' }}
+        style={{ height: collapsed ? 0 : hasRpmPanel ? 866 : 716, overflow: 'hidden' }}
       />
     </div>
   )

@@ -88,6 +88,8 @@ class Database:
                 conn.execute("ALTER TABLE sessions ADD COLUMN is_imported INTEGER NOT NULL DEFAULT 0")
             if "driver_label" not in cols:
                 conn.execute("ALTER TABLE sessions ADD COLUMN driver_label TEXT NOT NULL DEFAULT ''")
+            if "reference_notes" not in cols:
+                conn.execute("ALTER TABLE sessions ADD COLUMN reference_notes TEXT NOT NULL DEFAULT ''")
 
             lap_cols = {r["name"] for r in conn.execute("PRAGMA table_info(laps)").fetchall()}
             if "sectors_source" not in lap_cols:
@@ -111,6 +113,7 @@ class Database:
         is_demo: bool = False,
         is_imported: bool = False,
         driver_label: str = "",
+        reference_notes: str = "",
     ) -> int:
         now = _utc_now()
         with self._connect() as conn:
@@ -119,8 +122,8 @@ class Database:
                 INSERT INTO sessions (
                     game, track_id, track_name, track_length_m,
                     car_id, car_model, car_class, session_type,
-                    started_at, updated_at, is_demo, is_imported, driver_label
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    started_at, updated_at, is_demo, is_imported, driver_label, reference_notes
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     game,
@@ -136,6 +139,7 @@ class Database:
                     1 if is_demo else 0,
                     1 if is_imported else 0,
                     driver_label,
+                    reference_notes,
                 ),
             )
             return int(cur.lastrowid)
@@ -505,8 +509,11 @@ class Database:
         self,
         game: Optional[str] = None,
         driver: Optional[str] = None,
+        track_id: Optional[str] = None,
+        car_id: Optional[str] = None,
         date_from: Optional[str] = None,
         date_to: Optional[str] = None,
+        include_imported: bool = False,
     ) -> list[SessionSummary]:
         query = """
             SELECT
@@ -518,9 +525,17 @@ class Database:
         """
         where_clauses: list[str] = []
         params: list[object] = []
+        if not include_imported:
+            where_clauses.append("COALESCE(s.is_imported, 0) = 0")
         if game:
             where_clauses.append("LOWER(s.game) = LOWER(?)")
             params.append(game)
+        if track_id:
+            where_clauses.append("LOWER(s.track_id) = LOWER(?)")
+            params.append(track_id)
+        if car_id:
+            where_clauses.append("LOWER(s.car_id) = LOWER(?)")
+            params.append(car_id)
         if driver == "__unassigned__":
             where_clauses.append("TRIM(COALESCE(s.driver_label, '')) = ''")
         elif driver:
@@ -561,6 +576,7 @@ class Database:
                 is_demo=bool(row["is_demo"]),
                 is_imported=bool(row["is_imported"]) if "is_imported" in row.keys() else False,
                 driver_label=row["driver_label"] if "driver_label" in row.keys() else "",
+                reference_notes=row["reference_notes"] if "reference_notes" in row.keys() else "",
                 lap_count=int(row["lap_count"] or 0),
                 best_lap_time_s=row["best_lap_time_s"],
             )
@@ -570,7 +586,12 @@ class Database:
     def list_session_drivers(self) -> tuple[list[str], bool]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT DISTINCT TRIM(COALESCE(driver_label, '')) AS drv FROM sessions ORDER BY LOWER(drv) ASC"
+                """
+                SELECT DISTINCT TRIM(COALESCE(driver_label, '')) AS drv
+                FROM sessions
+                WHERE COALESCE(is_imported, 0) = 0
+                ORDER BY LOWER(drv) ASC
+                """
             ).fetchall()
         drivers: list[str] = []
         has_unassigned = False
@@ -582,6 +603,40 @@ class Database:
                 drivers.append(val)
         return drivers, has_unassigned
 
+    def list_session_filter_options(self) -> dict:
+        drivers, has_unassigned = self.list_session_drivers()
+        with self._connect() as conn:
+            t_rows = conn.execute(
+                """
+                SELECT track_id, MAX(track_name) AS track_name, COUNT(*) AS cnt
+                FROM sessions
+                WHERE COALESCE(is_imported, 0) = 0 AND TRIM(track_id) != ''
+                GROUP BY LOWER(track_id)
+                ORDER BY LOWER(MAX(track_name)) ASC
+                """
+            ).fetchall()
+            c_rows = conn.execute(
+                """
+                SELECT car_id, MAX(car_model) AS car_model, COUNT(*) AS cnt
+                FROM sessions
+                WHERE COALESCE(is_imported, 0) = 0 AND TRIM(car_id) != ''
+                GROUP BY LOWER(car_id)
+                ORDER BY LOWER(MAX(car_model)) ASC
+                """
+            ).fetchall()
+        return {
+            "drivers": drivers,
+            "has_unassigned": has_unassigned,
+            "tracks": [
+                {"track_id": r["track_id"], "track_name": r["track_name"] or r["track_id"], "count": int(r["cnt"])}
+                for r in t_rows
+            ],
+            "cars": [
+                {"car_id": r["car_id"], "car_model": r["car_model"] or r["car_id"], "count": int(r["cnt"])}
+                for r in c_rows
+            ],
+        }
+
     def update_session_driver(self, session_id: int, driver_label: str) -> Optional[SessionSummary]:
         with self._connect() as conn:
             cur = conn.execute(
@@ -592,8 +647,38 @@ class Database:
                 return None
         return self.get_session(session_id)
 
+    def update_reference_metadata(
+        self,
+        session_id: int,
+        *,
+        driver_label: Optional[str] = None,
+        reference_notes: Optional[str] = None,
+    ) -> Optional[dict]:
+        fields: list[str] = []
+        params: list[object] = []
+        if driver_label is not None:
+            fields.append("driver_label = ?")
+            params.append(driver_label.strip())
+        if reference_notes is not None:
+            fields.append("reference_notes = ?")
+            params.append(reference_notes.strip())
+        if not fields:
+            return None
+        fields.append("updated_at = ?")
+        params.append(_utc_now())
+        params.append(session_id)
+        with self._connect() as conn:
+            cur = conn.execute(
+                f"UPDATE sessions SET {', '.join(fields)} WHERE id = ? AND is_imported = 1",
+                params,
+            )
+            if cur.rowcount == 0:
+                return None
+        refs = [r for r in self.list_imported_reference_laps() if r["session_id"] == session_id]
+        return refs[0] if refs else None
+
     def get_session(self, session_id: int) -> Optional[SessionSummary]:
-        sessions = [s for s in self.list_sessions() if s.id == session_id]
+        sessions = [s for s in self.list_sessions(include_imported=True) if s.id == session_id]
         return sessions[0] if sessions else None
 
     def list_laps(self, session_id: int) -> list[LapSummary]:
@@ -745,11 +830,17 @@ class Database:
                     l.session_id,
                     l.lap_number,
                     l.lap_time_s,
+                    l.s1_s,
+                    l.s2_s,
+                    l.s3_s,
+                    l.max_speed_kmh,
                     s.game,
                     s.track_id,
                     s.track_name,
+                    s.car_id,
                     s.car_model,
                     s.driver_label,
+                    COALESCE(s.reference_notes, '') AS reference_notes,
                     l.created_at
                 FROM laps l
                 JOIN sessions s ON s.id = l.session_id

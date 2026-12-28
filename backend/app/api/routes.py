@@ -80,6 +80,7 @@ class DebriefRequest(BaseModel):
 class LapImportPayload(BaseModel):
     format_version: int = 1
     driver_label: str = "Importierte Referenz"
+    reference_notes: str = ""
     game: str = "Unknown"
     track_id: str = ""
     track_name: str = ""
@@ -96,6 +97,16 @@ class LapImportPayload(BaseModel):
     avg_tyre_temp_c: float = 0.0
     max_tyre_temp_c: float = 0.0
     trace: dict[str, list]
+
+
+class PromoteReferenceRequest(BaseModel):
+    driver_label: str = ""
+    reference_notes: str = ""
+
+
+class UpdateReferenceRequest(BaseModel):
+    driver_label: Optional[str] = None
+    reference_notes: Optional[str] = None
 
 
 class CarImageRequest(BaseModel):
@@ -191,7 +202,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.6.3", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.7.0", "gemini_configured": settings.has_valid_ai_key()}
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:
@@ -330,16 +341,32 @@ def build_api_router(
         drivers, has_unassigned = db.list_session_drivers()
         return {"drivers": drivers, "has_unassigned": has_unassigned}
 
+    @router.get("/sessions/filters")
+    def list_session_filters(request: Request) -> dict:
+        auth.require_read_access(request)
+        return db.list_session_filter_options()
+
     @router.get("/sessions", response_model=list[SessionSummary])
     def list_sessions(
         request: Request,
         game: Optional[str] = Query(default=None),
         driver: Optional[str] = Query(default=None),
+        track_id: Optional[str] = Query(default=None),
+        car_id: Optional[str] = Query(default=None),
         date_from: Optional[str] = Query(default=None),
         date_to: Optional[str] = Query(default=None),
+        include_imported: bool = Query(default=False),
     ) -> list[SessionSummary]:
         auth.require_read_access(request)
-        return db.list_sessions(game=game, driver=driver, date_from=date_from, date_to=date_to)
+        return db.list_sessions(
+            game=game,
+            driver=driver,
+            track_id=track_id,
+            car_id=car_id,
+            date_from=date_from,
+            date_to=date_to,
+            include_imported=include_imported,
+        )
 
     @router.post("/sessions/demo", response_model=SessionSummary)
     def generate_demo_session(request: Request) -> SessionSummary:
@@ -380,6 +407,100 @@ def build_api_router(
         auth.require_read_access(request)
         return db.list_imported_reference_laps()
 
+    @router.post("/laps/{lap_id}/promote-reference")
+    def promote_lap_to_reference(
+        lap_id: int,
+        req: PromoteReferenceRequest,
+        request: Request,
+    ) -> dict:
+        """Beams an own lap (e.g. PB) into the dedicated Reference Library with custom label & tyre/setup notes."""
+        auth.require_driver(request)
+        lap_row = db.get_lap_row(lap_id)
+        if not lap_row:
+            raise HTTPException(status_code=404, detail="Runde nicht gefunden.")
+        src_session = db.get_session(lap_row["session_id"])
+        if not src_session:
+            raise HTTPException(status_code=404, detail="Session nicht gefunden.")
+
+        df = load_lap_trace(lap_row["parquet_path"])
+        label = (
+            req.driver_label.strip()
+            or f"{src_session.driver_label or 'PB'} ({src_session.track_name})"
+        )
+        sid = db.create_session(
+            game=src_session.game,
+            track_id=src_session.track_id,
+            track_name=src_session.track_name,
+            track_length_m=src_session.track_length_m,
+            car_id=src_session.car_id,
+            car_model=src_session.car_model,
+            car_class=src_session.car_class,
+            session_type="Imported Reference",
+            is_demo=False,
+            is_imported=True,
+            driver_label=label,
+            reference_notes=req.reference_notes.strip(),
+        )
+        parquet_path = save_lap_trace(sid, int(lap_row["lap_number"]), df)
+        new_lap_id = db.insert_lap(
+            session_id=sid,
+            lap_number=int(lap_row["lap_number"]),
+            lap_time_s=float(lap_row["lap_time_s"]),
+            s1_s=lap_row.get("s1_s"),
+            s2_s=lap_row.get("s2_s"),
+            s3_s=lap_row.get("s3_s"),
+            sectors_source=str(lap_row.get("sectors_source") or ""),
+            is_valid=True,
+            is_outlap=False,
+            is_inlap=False,
+            max_speed_kmh=float(lap_row.get("max_speed_kmh") or 0.0),
+            avg_tyre_temp_c=float(lap_row.get("avg_tyre_temp_c") or 0.0),
+            max_tyre_temp_c=float(lap_row.get("max_tyre_temp_c") or 0.0),
+            fuel_used=float(lap_row.get("fuel_used") or 0.0),
+            parquet_path=str(parquet_path),
+        )
+        return {
+            "session_id": sid,
+            "lap_id": new_lap_id,
+            "driver_label": label,
+            "reference_notes": req.reference_notes.strip(),
+            "track_name": src_session.track_name,
+            "car_model": src_session.car_model,
+            "lap_time_s": float(lap_row["lap_time_s"]),
+        }
+
+    @router.patch("/reference-laps/{session_id}")
+    def update_reference_lap(
+        session_id: int,
+        req: UpdateReferenceRequest,
+        request: Request,
+    ) -> dict:
+        auth.require_driver(request)
+        updated = db.update_reference_metadata(
+            session_id,
+            driver_label=req.driver_label,
+            reference_notes=req.reference_notes,
+        )
+        if not updated:
+            raise HTTPException(status_code=404, detail="Referenz nicht gefunden.")
+        return updated
+
+    @router.delete("/reference-laps/{session_id}")
+    def delete_reference_lap(session_id: int, request: Request) -> dict:
+        auth.require_driver(request)
+        s = db.get_session(session_id)
+        if not s or not s.is_imported:
+            raise HTTPException(status_code=404, detail="Referenz nicht gefunden.")
+        parquet_paths = db.delete_session(session_id)
+        for p_str in parquet_paths:
+            try:
+                p = Path(p_str)
+                if p.exists():
+                    p.unlink()
+            except OSError:
+                pass
+        return {"deleted": session_id}
+
     @router.get("/laps/{lap_id}/export")
     def export_lap(lap_id: int, request: Request, driver_label: str = Query(default="")) -> JSONResponse:
         auth.require_read_access(request)
@@ -401,6 +522,7 @@ def build_api_router(
         payload = {
             "format_version": 1,
             "driver_label": driver_label.strip() or session.driver_label or "Geteilte Runde",
+            "reference_notes": session.reference_notes or "",
             "game": session.game,
             "track_id": session.track_id,
             "track_name": session.track_name,
@@ -468,6 +590,20 @@ def build_api_router(
         df = pd.DataFrame(df_data)
         track_len = payload.track_length_m or float(df["dist_m"].iloc[-1])
 
+        from app.analysis.gt7_catalog import is_gt7_game
+        from app.analysis.sector_incident_analyzer import resolve_lap_sectors
+
+        s1_s, s2_s, s3_s, sec_src = resolve_lap_sectors(
+            df,
+            round(payload.lap_time_s, 4),
+            payload.s1_s,
+            payload.s2_s,
+            payload.s3_s,
+            track_id=payload.track_id or payload.track_name or "",
+            track_name=payload.track_name or payload.track_id or "",
+            force_trace=is_gt7_game(payload.game),
+        )
+
         sid = db.create_session(
             game=payload.game,
             track_id=payload.track_id or payload.track_name or "imported_track",
@@ -480,15 +616,17 @@ def build_api_router(
             is_demo=False,
             is_imported=True,
             driver_label=payload.driver_label.strip() or "Referenz",
+            reference_notes=payload.reference_notes.strip(),
         )
         parquet_path = save_lap_trace(sid, payload.lap_number, df)
         lap_id = db.insert_lap(
             session_id=sid,
             lap_number=payload.lap_number,
             lap_time_s=round(payload.lap_time_s, 4),
-            s1_s=payload.s1_s,
-            s2_s=payload.s2_s,
-            s3_s=payload.s3_s,
+            s1_s=s1_s,
+            s2_s=s2_s,
+            s3_s=s3_s,
+            sectors_source=sec_src,
             is_valid=True,
             is_outlap=False,
             is_inlap=False,

@@ -1,13 +1,16 @@
 import React, { useRef, useState } from 'react'
 import {
+  Bookmark,
   Calendar,
   Car,
   Clock,
   Download,
   Flag,
   Gauge,
+  MapPin,
   PanelLeftClose,
   PlusCircle,
+  Star,
   Trash2,
   Trophy,
   Upload,
@@ -29,13 +32,19 @@ interface Props {
   referenceMode: 'session_best' | 'all_time_best'
   gameFilter: string
   driverFilter: string
+  trackFilter: string
+  carFilter: string
   dateFrom: string
   dateTo: string
   availableDrivers: string[]
   hasUnassignedDrivers: boolean
+  availableTracks: Array<{ track_id: string; track_name: string; count: number }>
+  availableCars: Array<{ car_id: string; car_model: string; count: number }>
   activeDriverUsername: string
   onGameFilterChange: (game: string) => void
   onDriverFilterChange: (driver: string) => void
+  onTrackFilterChange: (trackId: string) => void
+  onCarFilterChange: (carId: string) => void
   onDateRangeChange: (dateFrom: string, dateTo: string) => void
   onSelectSession: (sessionId: number) => void
   onAssignSessionDriver: (sessionId: number, driverLabel: string) => Promise<void>
@@ -43,6 +52,8 @@ interface Props {
   onSelectLap: (lapId: number) => void
   onSelectReferenceLap: (lapId: number | null) => void
   onReferenceModeChange: (mode: 'session_best' | 'all_time_best') => void
+  onOpenReferenceLibrary: () => void
+  onPromoteLapToReference: (lap: LapSummary) => void
   onCreateDemo: () => void
   onImportedLap: (lapId: number) => Promise<void>
   onCollapse: () => void
@@ -104,13 +115,19 @@ export const SessionSidebar: React.FC<Props> = ({
   referenceMode,
   gameFilter,
   driverFilter,
+  trackFilter,
+  carFilter,
   dateFrom,
   dateTo,
   availableDrivers,
   hasUnassignedDrivers,
+  availableTracks,
+  availableCars,
   activeDriverUsername,
   onGameFilterChange,
   onDriverFilterChange,
+  onTrackFilterChange,
+  onCarFilterChange,
   onDateRangeChange,
   onSelectSession,
   onAssignSessionDriver,
@@ -118,6 +135,8 @@ export const SessionSidebar: React.FC<Props> = ({
   onSelectLap,
   onSelectReferenceLap,
   onReferenceModeChange,
+  onOpenReferenceLibrary,
+  onPromoteLapToReference,
   onCreateDemo,
   onImportedLap,
   onCollapse,
@@ -187,25 +206,63 @@ export const SessionSidebar: React.FC<Props> = ({
           ))}
         </div>
 
-        {/* Driver Filter */}
-        <div className="mt-2 flex items-center gap-1.5">
-          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <select
-            value={driverFilter}
-            onChange={(e) => onDriverFilterChange(e.target.value)}
-            title="Sessions nach Fahrer filtern"
-            className="flex-1 bg-carbon-950 border border-carbon-700 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
-          >
-            <option value="">Alle Fahrer</option>
-            {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
-              <option value="__unassigned__">Nicht angemeldet</option>
-            )}
-            {availableDrivers.map((drv) => (
-              <option key={drv} value={drv}>
-                Fahrer: {drv}
-              </option>
-            ))}
-          </select>
+        {/* Driver, Track & Car Filters */}
+        <div className="mt-2 space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select
+              value={driverFilter}
+              onChange={(e) => onDriverFilterChange(e.target.value)}
+              title="Sessions nach Fahrer filtern"
+              className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
+            >
+              <option value="">Alle Fahrer</option>
+              {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
+                <option value="__unassigned__">Nicht angemeldet</option>
+              )}
+              {availableDrivers.map((drv) => (
+                <option key={drv} value={drv}>
+                  Fahrer: {drv}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <div className="flex items-center gap-1 min-w-0">
+              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+              <select
+                value={trackFilter}
+                onChange={(e) => onTrackFilterChange(e.target.value)}
+                title="Sessions nach Strecke filtern"
+                className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
+              >
+                <option value="">Alle Strecken</option>
+                {availableTracks.map((t) => (
+                  <option key={t.track_id} value={t.track_id}>
+                    {t.track_name} ({t.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1 min-w-0">
+              <Car className="w-3 h-3 text-slate-400 shrink-0" />
+              <select
+                value={carFilter}
+                onChange={(e) => onCarFilterChange(e.target.value)}
+                title="Sessions nach Auto filtern"
+                className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
+              >
+                <option value="">Alle Autos</option>
+                {availableCars.map((c) => (
+                  <option key={c.car_id} value={c.car_id}>
+                    {c.car_model} ({c.count})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
         {/* Date Range Filter (Default: Last 14 Days) */}
@@ -383,32 +440,42 @@ export const SessionSidebar: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Reference Selector + Import Button */}
+      {/* Reference Selector + Library Manager + Import Button */}
       <div className="p-3 border-b border-carbon-700 bg-carbon-900/80">
-        <div className="flex items-center justify-between mb-1.5">
+        <div className="flex items-center justify-between mb-1.5 gap-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
             Referenzrunde
           </span>
-          {canEdit && (
-            <>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 transition"
-                title="Geteilte Runde (.coachlap.json) als Referenz importieren"
-              >
-                <Upload className="w-3 h-3" />
-                Importieren
-              </button>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept=".json,.coachlap.json"
-                onChange={handleFileSelected}
-                className="hidden"
-              />
-            </>
-          )}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onOpenReferenceLibrary}
+              className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 transition"
+              title="Referenz-Bibliothek verwalten (Reifen, LW, Tuning-Notizen)"
+            >
+              <Bookmark className="w-3 h-3" />
+              Bibliothek ({importedReferences.length})
+            </button>
+            {canEdit && (
+              <>
+                <button
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 transition"
+                  title="Geteilte Runde (.coachlap.json) direkt als Referenz importieren"
+                >
+                  <Upload className="w-3 h-3" />
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,.coachlap.json"
+                  onChange={handleFileSelected}
+                  className="hidden"
+                />
+              </>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-1.5 mb-2">
@@ -453,15 +520,44 @@ export const SessionSidebar: React.FC<Props> = ({
               </option>
             ))}
           </optgroup>
-          {importedReferences.length > 0 && (
-            <optgroup label="Importierte Referenzrunden">
-              {importedReferences.map((r) => (
-                <option key={r.lap_id} value={r.lap_id}>
-                  [Ref] {r.driver_label || r.track_name} — {formatLapTime(r.lap_time_s)}
-                </option>
-              ))}
-            </optgroup>
-          )}
+          {importedReferences.length > 0 && (() => {
+            const activeSess = sessions.find((s) => s.id === selectedSessionId) || null
+            const matching = activeSess
+              ? importedReferences.filter(
+                  (r) =>
+                    r.track_id.toLowerCase() === activeSess.track_id.toLowerCase() ||
+                    r.track_name.toLowerCase() === activeSess.track_name.toLowerCase()
+                )
+              : []
+            const matchIds = new Set(matching.map((m) => m.lap_id))
+            const others = importedReferences.filter((r) => !matchIds.has(r.lap_id))
+            const fmtOpt = (r: ImportedReferenceLap) =>
+              `★ ${r.driver_label || r.track_name} — ${formatLapTime(r.lap_time_s)}${
+                r.reference_notes ? ` (${r.reference_notes.slice(0, 28)})` : ''
+              }`
+            return (
+              <>
+                {matching.length > 0 && (
+                  <optgroup label="★ Referenz-Bibliothek (diese Strecke)">
+                    {matching.map((r) => (
+                      <option key={r.lap_id} value={r.lap_id}>
+                        {fmtOpt(r)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                {others.length > 0 && (
+                  <optgroup label="Referenz-Bibliothek (weitere)">
+                    {others.map((r) => (
+                      <option key={r.lap_id} value={r.lap_id}>
+                        [{r.track_name}] {r.driver_label || 'Ref'} — {formatLapTime(r.lap_time_s)}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+              </>
+            )
+          })()}
         </select>
 
         {importStatus && (
@@ -572,15 +668,30 @@ export const SessionSidebar: React.FC<Props> = ({
                       {isBest ? 'Best' : formatDelta(lap.delta_to_best_s)}
                     </div>
                   </div>
-                  <a
-                    href={api.exportLapUrl(lap.id)}
-                    download
-                    onClick={(e) => e.stopPropagation()}
-                    title="Runde als .coachlap.json zum Teilen exportieren"
-                    className="p-1 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 opacity-70 group-hover:opacity-100 transition"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                  </a>
+                  <div className="flex items-center gap-0.5">
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onPromoteLapToReference(lap)
+                        }}
+                        title="Diese Runde in die Referenz-Bibliothek speichern (mit Kommentar für Reifen, LW & Tuning)"
+                        className="p-1 rounded text-slate-500 hover:text-amber-300 hover:bg-amber-500/10 opacity-70 group-hover:opacity-100 transition"
+                      >
+                        <Star className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <a
+                      href={api.exportLapUrl(lap.id)}
+                      download
+                      onClick={(e) => e.stopPropagation()}
+                      title="Runde als .coachlap.json zum Teilen exportieren"
+                      className="p-1 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 opacity-70 group-hover:opacity-100 transition"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                    </a>
+                  </div>
                 </div>
               </div>
             )

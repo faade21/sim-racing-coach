@@ -13,8 +13,16 @@ export interface SessionSummary {
   is_demo: boolean
   is_imported: boolean
   driver_label: string
+  reference_notes?: string
   lap_count: number
   best_lap_time_s: number | null
+}
+
+export interface SessionFilterOptions {
+  drivers: string[]
+  has_unassigned: boolean
+  tracks: Array<{ track_id: string; track_name: string; count: number }>
+  cars: Array<{ car_id: string; car_model: string; count: number }>
 }
 
 export interface ImportedReferenceLap {
@@ -22,11 +30,17 @@ export interface ImportedReferenceLap {
   session_id: number
   lap_number: number
   lap_time_s: number
+  s1_s?: number | null
+  s2_s?: number | null
+  s3_s?: number | null
+  max_speed_kmh?: number
   game: string
   track_id: string
   track_name: string
+  car_id?: string
   car_model: string
   driver_label: string
+  reference_notes?: string
   created_at: string
 }
 
@@ -142,7 +156,33 @@ export interface CornerAnalysis {
   throttle_point_delta_m: number | null
   abs_time_s: number
   tc_time_s: number
+  apex_gear?: number
+  ref_apex_gear?: number
+  min_rpm?: number
+  ref_min_rpm?: number
   issues: CornerIssue[]
+}
+
+export interface StraightAnalysis {
+  straight_index: number
+  name: string
+  start_m: number
+  end_m: number
+  length_m: number
+  time_loss_s: number
+  entry_speed_kmh: number
+  ref_entry_speed_kmh: number
+  top_speed_kmh: number
+  ref_top_speed_kmh: number
+  top_speed_delta_kmh: number
+  full_throttle_pct: number
+  ref_full_throttle_pct: number
+  avg_upshift_rpm: number | null
+  ref_avg_upshift_rpm: number | null
+  upshift_rpm_delta: number | null
+  cause_code: 'clean' | 'exit_carry' | 'throttle_lift' | 'shift_rpm' | 'top_speed_drag' | string
+  cause_label: string
+  cause_detail: string
 }
 
 export interface TraceSeries {
@@ -156,6 +196,8 @@ export interface TraceSeries {
   ref_brake: number[]
   lap_gear: number[]
   ref_gear: number[]
+  lap_rpm?: number[]
+  ref_rpm?: number[]
   lap_steer: number[]
   ref_steer: number[]
   lap_abs: number[]
@@ -163,6 +205,7 @@ export interface TraceSeries {
   track_x: number[]
   track_y: number[]
   has_steering: boolean
+  has_rpm?: boolean
 }
 
 export interface TyreStintSummary {
@@ -182,6 +225,7 @@ export interface LapComparisonResponse {
   sector_summary?: SectorSummary | null
   corners: CornerAnalysis[]
   top_focus_corners: CornerAnalysis[]
+  straights?: StraightAnalysis[]
   tyre_summary: TyreStintSummary
   traces: TraceSeries
 }

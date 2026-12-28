@@ -34,6 +34,7 @@ import { CornerTable } from './components/CornerTable'
 import { LiveBoard } from './components/LiveBoard'
 import { LoginModal } from './components/LoginModal'
 import { RaceModeView } from './components/RaceModeView'
+import { ReferenceLibraryModal } from './components/ReferenceLibraryModal'
 import { SessionSidebar } from './components/SessionSidebar'
 import { SettingsModal, type SettingsTab } from './components/SettingsModal'
 import { TelemetryCharts } from './components/TelemetryCharts'
@@ -47,6 +48,7 @@ import type {
   LapSummary,
   LiveStatus,
   SessionSummary,
+  StraightAnalysis,
 } from './types'
 
 interface PanelState {
@@ -104,6 +106,8 @@ interface SavedUiState {
   appView: 'analysis' | 'race'
   gameFilter: string
   driverFilter: string
+  trackFilter: string
+  carFilter: string
   dateFrom: string
   dateTo: string
   selectedSessionId: number | null
@@ -138,6 +142,8 @@ function defaultUiState(): SavedUiState {
     appView: 'analysis',
     gameFilter: '',
     driverFilter: '',
+    trackFilter: '',
+    carFilter: '',
     dateFrom: getLocalYmd(-13),
     dateTo: getLocalYmd(0),
     selectedSessionId: null,
@@ -157,6 +163,8 @@ function loadUiState(): SavedUiState {
         appView: parsed.appView === 'race' ? 'race' : 'analysis',
         gameFilter: typeof parsed.gameFilter === 'string' ? parsed.gameFilter : '',
         driverFilter: typeof parsed.driverFilter === 'string' ? parsed.driverFilter : '',
+        trackFilter: typeof parsed.trackFilter === 'string' ? parsed.trackFilter : '',
+        carFilter: typeof parsed.carFilter === 'string' ? parsed.carFilter : '',
         dateFrom: typeof parsed.dateFrom === 'string' ? parsed.dateFrom : defaults.dateFrom,
         dateTo: typeof parsed.dateTo === 'string' ? parsed.dateTo : defaults.dateTo,
         selectedSessionId: typeof parsed.selectedSessionId === 'number' ? parsed.selectedSessionId : null,
@@ -177,13 +185,19 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [availableDrivers, setAvailableDrivers] = useState<string[]>([])
   const [hasUnassignedDrivers, setHasUnassignedDrivers] = useState(false)
+  const [availableTracks, setAvailableTracks] = useState<Array<{ track_id: string; track_name: string; count: number }>>([])
+  const [availableCars, setAvailableCars] = useState<Array<{ car_id: string; car_model: string; count: number }>>([])
   const [carGarage, setCarGarage] = useState<Record<string, string>>({})
   const [autoGenCars, setAutoGenCars] = useState(false)
   const [generatingCarSlug, setGeneratingCarSlug] = useState<string | null>(null)
   const [carImgError, setCarImgError] = useState<string | null>(null)
   const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
+  const [showRefLibrary, setShowRefLibrary] = useState(false)
+  const [promoteLapTarget, setPromoteLapTarget] = useState<{ lap: LapSummary; session: SessionSummary } | null>(null)
   const [gameFilter, setGameFilter] = useState(initialUi.gameFilter)
   const [driverFilter, setDriverFilter] = useState(initialUi.driverFilter)
+  const [trackFilter, setTrackFilter] = useState(initialUi.trackFilter)
+  const [carFilter, setCarFilter] = useState(initialUi.carFilter)
   const [dateFrom, setDateFrom] = useState(initialUi.dateFrom)
   const [dateTo, setDateTo] = useState(initialUi.dateTo)
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(initialUi.selectedSessionId)
@@ -196,6 +210,7 @@ export default function App() {
   const [debrief, setDebrief] = useState<CoachDebriefResponse | null>(null)
   const [loadingDebrief, setLoadingDebrief] = useState(false)
   const [selectedCorner, setSelectedCorner] = useState<CornerAnalysis | null>(null)
+  const [selectedStraight, setSelectedStraight] = useState<StraightAnalysis | null>(null)
   const [hoverDistM, setHoverDistM] = useState<number | null>(null)
 
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
@@ -271,6 +286,8 @@ export default function App() {
         appView,
         gameFilter,
         driverFilter,
+        trackFilter,
+        carFilter,
         dateFrom,
         dateTo,
         selectedSessionId,
@@ -282,7 +299,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [appView, gameFilter, driverFilter, dateFrom, dateTo, selectedSessionId, selectedLapId, referenceLapId, referenceMode])
+  }, [appView, gameFilter, driverFilter, trackFilter, carFilter, dateFrom, dateTo, selectedSessionId, selectedLapId, referenceLapId, referenceMode])
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -407,21 +424,30 @@ export default function App() {
 
   const loadSessionsAndRefs = useCallback(async () => {
     if (isLocked) return
-    const [list, driverMeta, refs, garage, aiCfg] = await Promise.all([
+    const [list, filterMeta, refs, garage, aiCfg] = await Promise.all([
       api.listSessions(
         gameFilter || undefined,
         driverFilter || undefined,
         localDayStartIso(dateFrom),
-        localDayEndIso(dateTo)
+        localDayEndIso(dateTo),
+        trackFilter || undefined,
+        carFilter || undefined
       ),
-      api.listSessionDrivers().catch(() => ({ drivers: [], has_unassigned: false })),
+      api.listSessionFilters().catch(() => ({
+        drivers: [],
+        has_unassigned: false,
+        tracks: [],
+        cars: [],
+      })),
       api.listReferenceLaps(),
       api.getCarGarage(),
       canEdit ? api.getAISettings().catch(() => null) : Promise.resolve(null),
     ])
     setSessions(list)
-    setAvailableDrivers(driverMeta.drivers)
-    setHasUnassignedDrivers(driverMeta.has_unassigned)
+    setAvailableDrivers(filterMeta.drivers)
+    setHasUnassignedDrivers(filterMeta.has_unassigned)
+    setAvailableTracks(filterMeta.tracks)
+    setAvailableCars(filterMeta.cars)
     setImportedReferences(refs)
     setCarGarage(garage)
     if (aiCfg) setAutoGenCars(aiCfg.auto_generate_car_images)
@@ -1064,13 +1090,19 @@ export default function App() {
               referenceMode={referenceMode}
               gameFilter={gameFilter}
               driverFilter={driverFilter}
+              trackFilter={trackFilter}
+              carFilter={carFilter}
               dateFrom={dateFrom}
               dateTo={dateTo}
               availableDrivers={availableDrivers}
               hasUnassignedDrivers={hasUnassignedDrivers}
+              availableTracks={availableTracks}
+              availableCars={availableCars}
               activeDriverUsername={activeDriverUsername}
               onGameFilterChange={setGameFilter}
               onDriverFilterChange={setDriverFilter}
+              onTrackFilterChange={setTrackFilter}
+              onCarFilterChange={setCarFilter}
               onDateRangeChange={(from, to) => {
                 setDateFrom(from)
                 setDateTo(to)
@@ -1084,6 +1116,17 @@ export default function App() {
               onSelectLap={setSelectedLapId}
               onSelectReferenceLap={setReferenceLapId}
               onReferenceModeChange={setReferenceMode}
+              onOpenReferenceLibrary={() => {
+                setPromoteLapTarget(null)
+                setShowRefLibrary(true)
+              }}
+              onPromoteLapToReference={(lap) => {
+                const sess = sessions.find((s) => s.id === lap.session_id) || comparison?.session || null
+                if (sess) {
+                  setPromoteLapTarget({ lap, session: sess })
+                  setShowRefLibrary(true)
+                }
+              }}
               onCreateDemo={handleCreateDemo}
               onImportedLap={handleImportedLap}
               onCollapse={() => togglePanel('leftOpen')}
@@ -1479,15 +1522,18 @@ export default function App() {
                       onClick={() => togglePanel('trackSectionCollapsed')}
                       className="text-xs font-semibold text-slate-200 hover:text-cyan-300 transition"
                     >
-                      Strecke &amp; Kurven-Analyse ({comparison.corners.length} Kurven)
+                      Strecke, Kurven ({comparison.corners.length}) &amp; Geraden ({comparison.straights?.length ?? 0})
                     </button>
-                    {selectedCorner && (
+                    {(selectedCorner || selectedStraight) && (
                       <button
-                        onClick={() => setSelectedCorner(null)}
+                        onClick={() => {
+                          setSelectedCorner(null)
+                          setSelectedStraight(null)
+                        }}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
                       >
                         <RotateCcw className="w-3 h-3" />
-                        {selectedCorner.name} (Reset)
+                        {selectedCorner ? selectedCorner.name : selectedStraight?.name} (Reset)
                       </button>
                     )}
                   </div>
@@ -1543,9 +1589,18 @@ export default function App() {
                     <div className={panels.showTrackMap ? 'xl:col-span-8' : 'xl:col-span-12'}>
                       <CornerTable
                         corners={comparison.corners}
+                        straights={comparison.straights ?? []}
                         focusCornerIndices={focusCornerIndices}
                         selectedCornerIndex={selectedCorner?.corner_index ?? null}
-                        onSelectCorner={setSelectedCorner}
+                        selectedStraightIndex={selectedStraight?.straight_index ?? null}
+                        onSelectCorner={(c) => {
+                          setSelectedStraight(null)
+                          setSelectedCorner(c)
+                        }}
+                        onSelectStraight={(st) => {
+                          setSelectedCorner(null)
+                          setSelectedStraight(st)
+                        }}
                       />
                     </div>
                   </div>
@@ -1556,6 +1611,7 @@ export default function App() {
               <TelemetryCharts
                 traces={comparison.traces}
                 selectedCorner={selectedCorner}
+                selectedStraight={selectedStraight}
                 lapLabel={`Runde #${comparison.lap.lap_number}`}
                 refLabel={`Ref #${comparison.reference_lap.lap_number}`}
                 collapsed={panels.telemetryCollapsed}
@@ -1610,6 +1666,27 @@ export default function App() {
           live={live}
           onClose={() => setSettingsTab(null)}
           onSaved={handleSettingsSaved}
+        />
+      )}
+
+      {/* Reference Library Modal (Promote PB, Import, Edit Tyre/LW/Tuning Notes, Delete) */}
+      {showRefLibrary && (
+        <ReferenceLibraryModal
+          references={importedReferences}
+          activeSession={sessions.find((s) => s.id === selectedSessionId) || comparison?.session || null}
+          activeReferenceLapId={referenceLapId}
+          promoteTarget={promoteLapTarget}
+          canEdit={canEdit}
+          onClose={() => {
+            setShowRefLibrary(false)
+            setPromoteLapTarget(null)
+          }}
+          onSelectReference={(lapId) => setReferenceLapId(lapId)}
+          onChanged={async (selectLapId) => {
+            await loadSessionsAndRefs()
+            if (selectLapId) setReferenceLapId(selectLapId)
+          }}
+          onClearPromoteTarget={() => setPromoteLapTarget(null)}
         />
       )}
 
