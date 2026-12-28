@@ -134,6 +134,13 @@ class TelemetryUDPReceiver:
         # Instant wheel command packet (works even in menu/pause/standby!)
         if payload.get("type") == "command":
             cmd = str(payload.get("command") or "")
+            # Pit Confirm & Strategy updates belong strictly to Race Mode — never interrupt Practice coaching!
+            if cmd in ("confirm_pit_stop", "request_strategy_update") and (
+                self.race_engine is not None and not self.race_engine.is_race_mode_active()
+            ):
+                logger.debug("Ignored wheel command %s in practice/analysis mode.", cmd)
+                return
+
             # Hard server-side rate-limit per command (prevents log/TTS flood on stuck buttons or loops!)
             cmd_now = time.monotonic()
             min_gap_s = 1.5 if cmd in ("confirm_pit_stop", "request_strategy_update") else 0.75
@@ -154,6 +161,9 @@ class TelemetryUDPReceiver:
                 self._record_wheel_event("toggle_radio_mute", msg)
                 self.send_simhub_feedback(tip=None, delta=None)
             elif cmd == "request_strategy_update":
+                if self.race_engine is not None and not self.race_engine.is_race_mode_active():
+                    logger.debug("Ignored wheel request_strategy_update in practice/analysis mode.")
+                    return
                 if self.race_engine is not None:
                     self.race_engine.mark_strategy_seq(seq)
                 self._record_wheel_event(
@@ -168,6 +178,10 @@ class TelemetryUDPReceiver:
                         pass
                 self._command_queue.put_nowait({"command": cmd, "radio_muted": muted, "seq": seq})
             elif cmd == "confirm_pit_stop":
+                # Pit Confirm / Stay Out belongs strictly to Race Mode — never interrupt Practice coaching!
+                if self.race_engine is not None and not self.race_engine.is_race_mode_active():
+                    logger.debug("Ignored wheel confirm_pit_stop in practice/analysis mode.")
+                    return
                 confirmed = bool(payload.get("pit_confirmed", True))
                 alert = self.race_engine.set_pit_confirmed(confirmed) if self.race_engine is not None else None
                 msg = (
@@ -177,7 +191,7 @@ class TelemetryUDPReceiver:
                 )
                 self._record_wheel_event("confirm_pit_stop", msg)
                 self.send_simhub_feedback(
-                    tip=msg,
+                    tip=None,
                     delta="BOX CONFIRM" if confirmed else "STAY OUT",
                 )
                 if alert is not None:

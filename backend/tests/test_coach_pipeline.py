@@ -523,6 +523,7 @@ def test_instant_wheel_udp_commands_in_standby(tmp_path: Path, monkeypatch):
     db = Database(tmp_path / "wheel.db")
     slicer = LapSlicer(db=db)
     race_engine = RaceStrategyEngine()
+    race_engine.config.mode = "race"
     triggered: list[tuple[str, bool, bool]] = []
 
     async def on_tactic(reason: str, force_speak: bool, muted: bool) -> None:
@@ -590,6 +591,24 @@ def test_pit_confirm_toggle_suppresses_nagging_and_resets_on_pit_exit(tmp_path: 
 
     receiver = TelemetryUDPReceiver(lap_slicer=slicer, race_engine=race_engine)
 
+    # 0. In Practice/Analysis mode, confirm_pit_stop MUST be ignored so coaching radio is never interrupted!
+    race_engine.config.mode = "practice"
+    receiver.handle_datagram(
+        json.dumps(
+            {
+                "type": "command",
+                "command": "confirm_pit_stop",
+                "radio_muted": False,
+                "strategy_request_seq": 0,
+                "pit_confirmed": True,
+            }
+        ).encode("utf-8")
+    )
+    assert race_engine.get_state().pit_confirmed is False
+    assert receiver.get_live_status().wheel_event_id == 0
+
+    # Switch back to Race mode for Pit Confirm test
+    race_engine.config.mode = "race"
     # 1. Wheel presses ConfirmPitStop -> checklist generated & pit_confirmed=True
     # Simulate a rapid flood of 20 packets in <1ms -> server-side rate-limit must accept only the 1st!
     for i in range(20):
