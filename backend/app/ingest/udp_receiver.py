@@ -12,7 +12,7 @@ from typing import Awaitable, Callable, Optional
 from app.analysis.gt7_catalog import is_gt7_game, is_placeholder_track, resolve_gt7_car
 from app.config import resolve_voice_name, settings
 from app.ingest.lap_slicer import LapSlicer
-from app.models import LiveStatus, TelemetryFrame
+from app.models import LiveStatus, RadioBroadcastItem, TelemetryFrame
 from app.race.strategy_engine import RaceAlert, RaceStrategyEngine
 
 logger = logging.getLogger(__name__)
@@ -61,16 +61,33 @@ class TelemetryUDPReceiver:
         self.last_radio_script: str = ""
         self.last_radio_audio_url: Optional[str] = None
         self.last_radio_seq: int = 0
+        self._recent_radio_broadcasts: deque[RadioBroadcastItem] = deque(maxlen=12)
         self.latest_session_id: Optional[int] = None
         self.latest_lap_id: Optional[int] = None
         self.latest_lap_number: int = 0
         self.latest_debrief_lap_id: Optional[int] = None
 
-    def notify_radio_broadcast(self, script: str, audio_url: Optional[str]) -> None:
+    def notify_radio_broadcast(
+        self,
+        script: str,
+        audio_url: Optional[str],
+        *,
+        priority: int = 3,
+        kind: str = "",
+    ) -> None:
         self.last_radio_script = script
         self.last_radio_audio_url = audio_url
         if audio_url:
             self.last_radio_seq += 1
+            self._recent_radio_broadcasts.append(
+                RadioBroadcastItem(
+                    seq=self.last_radio_seq,
+                    priority=priority,
+                    kind=kind,
+                    script=script,
+                    audio_url=audio_url,
+                )
+            )
 
     def notify_lap_saved(self, session_id: int, lap_id: int, lap_number: int) -> None:
         self.latest_session_id = session_id
@@ -330,6 +347,7 @@ class TelemetryUDPReceiver:
             last_radio_script=self.last_radio_script,
             last_radio_audio_url=self.last_radio_audio_url,
             last_radio_seq=self.last_radio_seq,
+            recent_radio_broadcasts=list(self._recent_radio_broadcasts),
             wheel_event_id=self._wheel_event_id,
             wheel_event_kind=self._wheel_event_kind,
             wheel_event_message=self._wheel_event_message,

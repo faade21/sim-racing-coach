@@ -565,13 +565,19 @@ def test_last_lap_never_calls_box_fuel_corridor_and_pit_entry_exit_reminders(tmp
         track_pos_pct=0.02,
     )
     eng2.process_live_frame(f_start)
-    # At 40% of lap, already burned 7.2 L -> projected 18.0 L/lap (well over ~14.6 L target!) -> MUST fire OVER alert!
-    f_over = f_start.model_copy(update={"ts_ms": 35_000, "fuel": 52.8, "track_pos_pct": 0.40})
+    # At 62% of lap (stable second-half window!), burned 11.4 L -> projected 18.4 L/lap (well over ~14.2 L target!) -> MUST fire OVER alert!
+    f_over = f_start.model_copy(update={"ts_ms": 55_000, "fuel": 48.6, "track_pos_pct": 0.62})
     alert_over = eng2.process_live_frame(f_over)
     assert alert_over is not None
     assert alert_over.kind == "FUEL_CORRIDOR_OVER"
+    # Second check in the same lap MUST stay silent (no spam!)
+    f_over2 = f_start.model_copy(update={"ts_ms": 62_000, "fuel": 47.0, "track_pos_pct": 0.69})
+    assert eng2.process_live_frame(f_over2) is None
 
-    # Post-lap on-target confirmation (burned 14.5 L vs ~14.5 L target)
+    # Cross Start/Finish onto Lap 8 (3 laps left, 45.5 L left -> target ~14.58 L/lap) -> burned 14.5 L is right on target!
+    eng2.process_live_frame(
+        f_start.model_copy(update={"ts_ms": 93_500, "current_lap": 7, "completed_laps": 7, "fuel": 45.5, "track_pos_pct": 0.01})
+    )
     alert_ok = eng2.on_lap_finished(92.5, 14.5)
     assert alert_ok is not None
     assert alert_ok.kind == "FUEL_SAVE"
@@ -662,3 +668,59 @@ def test_auth_login_tokens_persist_across_backend_restarts(tmp_path, monkeypatch
         )
         assert r.status_code == 200
         assert r.json()["active_mode"] == "race"
+
+
+def test_priority_radio_queue_ordering_dedup_and_p1_interrupt(tmp_path):
+    import threading
+    import time
+    from app.coach.radio_queue import PitRadioQueue
+
+    played: list[str] = []
+    started_p3 = threading.Event()
+    release_p3 = threading.Event()
+    stopped_called = threading.Event()
+
+    def _fake_play(path):
+        name = path.stem
+        played.append(name)
+        if name == "first_p3":
+            started_p3.set()
+            release_p3.wait(timeout=1.5)
+        return True
+
+    def _fake_stop():
+        stopped_called.set()
+        release_p3.set()
+
+    q = PitRadioQueue(play_fn=_fake_play, stop_fn=_fake_stop, gap_s=0.02)
+    q.start()
+    try:
+        p1 = tmp_path / "first_p3.wav"
+        p_gap = tmp_path / "low_gap.wav"
+        p_fuel_old = tmp_path / "fuel_old.wav"
+        p_fuel_new = tmp_path / "fuel_new.wav"
+        p_crit = tmp_path / "crit_yellow.wav"
+        for p in (p1, p_gap, p_fuel_old, p_fuel_new, p_crit):
+            p.write_bytes(b"RIFF")
+
+        # Start playing a P3 strategy message
+        q.enqueue(kind="COACH_DEBRIEF", script="debrief", wav_path=p1, audio_url="/a/1.wav")
+        assert started_p3.wait(timeout=1.0)
+
+        # While P3 is playing, enqueue P4 gap, old P3 fuel, newer P3 fuel (must replace old!), and P1 Yellow Flag (must interrupt!)
+        q.enqueue(kind="GAP_UPDATE", script="gap", wav_path=p_gap, audio_url="/a/2.wav")
+        q.enqueue(kind="FUEL_CORRIDOR_OVER", script="fuel old", wav_path=p_fuel_old, audio_url="/a/3.wav")
+        q.enqueue(kind="FUEL_SAVE", script="fuel new", wav_path=p_fuel_new, audio_url="/a/4.wav")
+        q.enqueue(kind="FLAG_YELLOW", script="yellow!", wav_path=p_crit, audio_url="/a/5.wav")
+
+        assert stopped_called.wait(timeout=1.0)
+
+        # Wait until queue drains
+        deadline = time.monotonic() + 2.0
+        while len(played) < 4 and time.monotonic() < deadline:
+            time.sleep(0.03)
+
+        # Order MUST be: first_p3 -> crit_yellow (P1!) -> fuel_new (P3, replaced fuel_old!) -> low_gap (P4)
+        assert played == ["first_p3", "crit_yellow", "fuel_new", "low_gap"]
+    finally:
+        q.stop()

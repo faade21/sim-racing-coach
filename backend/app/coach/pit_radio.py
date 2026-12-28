@@ -333,15 +333,26 @@ class PitRadioService:
             return None
 
     @staticmethod
-    def play_wav_locally(wav_path: Path) -> bool:
+    def play_wav_locally(wav_path: Path, blocking: bool = False) -> bool:
         if not wav_path.exists():
             return False
         if sys.platform == "win32":
             try:
                 import winsound
 
-                winsound.PlaySound(str(wav_path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+                flags = winsound.SND_FILENAME if blocking else (winsound.SND_FILENAME | winsound.SND_ASYNC)
+                winsound.PlaySound(str(wav_path), flags)
                 return True
             except Exception as exc:
                 logger.warning("Local Windows audio playback failed: %s", exc)
         return False
+
+    @staticmethod
+    def stop_local_playback() -> None:
+        if sys.platform == "win32":
+            try:
+                import winsound
+
+                winsound.PlaySound(None, winsound.SND_PURGE)
+            except Exception:
+                pass

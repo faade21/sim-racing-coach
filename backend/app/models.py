@@ -327,6 +327,14 @@ class ChatResponse(BaseModel):
     model_used: str
 
 
+class RadioBroadcastItem(BaseModel):
+    seq: int
+    priority: int = 3
+    kind: str = ""
+    script: str = ""
+    audio_url: str
+
+
 class LiveStatus(BaseModel):
     simhub_connected: bool
     packets_per_sec: float
@@ -348,6 +356,7 @@ class LiveStatus(BaseModel):
     last_radio_script: str = ""
     last_radio_audio_url: Optional[str] = None
     last_radio_seq: int = 0
+    recent_radio_broadcasts: list[RadioBroadcastItem] = Field(default_factory=list)
     wheel_event_id: int = 0
     wheel_event_kind: str = ""
     wheel_event_message: str = ""

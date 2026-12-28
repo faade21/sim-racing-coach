@@ -737,46 +737,48 @@ class RaceStrategyEngine:
                     )
                 )
 
-            # 2. Active Mid-Lap Fuel-Save Corridor Alerts (35% & 70% checkpoints, ONLY when outside ±4% corridor!)
+            # 2. Calm Mid-Lap Fuel-Save Corridor Alert (SINGLE stable check at 55%..72% where fast/slow sectors balance out!)
+            # Only speaks when clearly outside corridor (> +7% / +0.6L OR < -10% / -0.9L), max once every 90s!
             if (
                 st_live.fuel_save_possible
                 and st_live.fuel_target_per_lap_l
                 and st_live.live_lap_fuel_projected_l is not None
                 and st_live.fuel_corridor_status in ("over", "under")
+                and 0.55 <= prog <= 0.72
+                and 1 not in self._corridor_checks_done
+                and self._can_fire_alert("FUEL_CORRIDOR", 90.0)
             ):
-                chk = 1 if (0.34 <= prog <= 0.52) else (2 if (0.66 <= prog <= 0.85) else 0)
-                if chk > 0 and chk not in self._corridor_checks_done and self._can_fire_alert("FUEL_CORRIDOR", 22.0):
-                    self._corridor_checks_done.add(chk)
-                    proj = st_live.live_lap_fuel_projected_l
-                    tgt = st_live.fuel_target_per_lap_l
-                    delta = st_live.fuel_corridor_delta_l
-                    if st_live.fuel_corridor_status == "over":
-                        return self._record_alert(
-                            RaceAlert(
-                                timestamp=_utc_hhmmss(),
-                                kind="FUEL_CORRIDOR_OVER",
-                                severity="warning",
-                                title=f"SPRIT ÜBER KORRIDOR (+{delta:.1f} L/R)",
-                                radio_script=(
-                                    f"Sprit-Check: Hochgerechnet {proj:.1f} statt {tgt:.1f} Liter – "
-                                    "mehr Lift and Coast oder Fuel-Map runter!"
-                                ),
-                                urgent=True,
-                            )
-                        )
+                self._corridor_checks_done.add(1)
+                proj = st_live.live_lap_fuel_projected_l
+                tgt = st_live.fuel_target_per_lap_l
+                delta = st_live.fuel_corridor_delta_l
+                if st_live.fuel_corridor_status == "over":
                     return self._record_alert(
                         RaceAlert(
                             timestamp=_utc_hhmmss(),
-                            kind="FUEL_CORRIDOR_UNDER",
-                            severity="info",
-                            title=f"SPRIT UNTER KORRIDOR ({delta:.1f} L/R)",
+                            kind="FUEL_CORRIDOR_OVER",
+                            severity="warning",
+                            title=f"SPRIT ÜBER KORRIDOR (+{delta:.1f} L/R)",
                             radio_script=(
-                                f"Sprit-Check: Du liegst {abs(delta):.1f} Liter unter Zielverbrauch – "
-                                "du kannst wieder etwas mehr Tempo machen!"
+                                f"Sprit-Check: Hochgerechnet {proj:.1f} statt {tgt:.1f} Liter – "
+                                "mehr Lift and Coast oder Fuel-Map runter!"
                             ),
                             urgent=True,
                         )
                     )
+                return self._record_alert(
+                    RaceAlert(
+                        timestamp=_utc_hhmmss(),
+                        kind="FUEL_CORRIDOR_UNDER",
+                        severity="info",
+                        title=f"SPRIT UNTER KORRIDOR ({delta:.1f} L/R)",
+                        radio_script=(
+                            f"Sprit-Check: Du liegst {abs(delta):.1f} Liter unter Zielverbrauch – "
+                            "du kannst wieder etwas mehr Tempo machen!"
+                        ),
+                        urgent=True,
+                    )
+                )
 
         if not self.config.urgent_flag_radio_enabled:
             return None
@@ -1397,7 +1399,7 @@ class RaceStrategyEngine:
             mand_suffix = f" ({mandatory_stops_rem} Pflichtstopp offen)" if mandatory_stops_rem > 0 else ""
             pit_rec = f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)...{mand_suffix}"
 
-        # Live Intra-Lap Fuel-Save Corridor Projection
+        # Live Intra-Lap Fuel-Save Corridor Projection (wait until >= 48% of lap so fast/slow sectors balance out!)
         live_proj_burn: Optional[float] = None
         corridor_status: Literal["inactive", "on_target", "over", "under"] = "inactive"
         corridor_delta_l = 0.0
@@ -1405,17 +1407,18 @@ class RaceStrategyEngine:
             fuel_save_possible
             and fuel_target_per_lap
             and fuel_target_per_lap > 0.1
-            and lap_progress >= 0.22
+            and lap_progress >= 0.48
             and self._lap_start_fuel_l > effective_fuel + 0.05
         ):
             proj = (self._lap_start_fuel_l - effective_fuel) / lap_progress
             if 0.2 < proj < 85.0:
                 live_proj_burn = round(proj, 2)
                 corridor_delta_l = round(proj - fuel_target_per_lap, 2)
-                tol = max(0.25, fuel_target_per_lap * 0.04)
-                if corridor_delta_l > tol:
+                over_tol = max(0.60, fuel_target_per_lap * 0.07)
+                under_tol = max(0.90, fuel_target_per_lap * 0.10)
+                if corridor_delta_l > over_tol:
                     corridor_status = "over"
-                elif corridor_delta_l < -(tol * 1.35):
+                elif corridor_delta_l < -under_tol:
                     corridor_status = "under"
                 else:
                     corridor_status = "on_target"

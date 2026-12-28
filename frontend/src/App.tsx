@@ -48,6 +48,7 @@ import type {
   LapComparisonResponse,
   LapSummary,
   LiveStatus,
+  RadioBroadcastItem,
   SessionSummary,
   StraightAnalysis,
 } from './types'
@@ -245,6 +246,8 @@ export default function App() {
   const lastLiveLapIdRef = useRef<number | null>(null)
   const lastDebriefLapIdRef = useRef<number | null>(null)
   const lastRadioSeqRef = useRef<number | null>(null)
+  const radioQueueRef = useRef<RadioBroadcastItem[]>([])
+  const playingRadioRef = useRef<RadioBroadcastItem | null>(null)
   const liveRadioAudioRef = useRef<HTMLAudioElement>(null)
   const wheelToastTimerRef = useRef<number | null>(null)
 
@@ -353,24 +356,65 @@ export default function App() {
     }
   }
 
-  // Auto-play incoming live Pit Radio WAV directly in the browser (works on LAN laptops/tablets too!)
-  useEffect(() => {
-    const seq = live?.last_radio_seq ?? 0
-    const url = live?.last_radio_audio_url
-    if (lastRadioSeqRef.current === null) {
-      lastRadioSeqRef.current = seq
+  const playNextQueuedRadio = useCallback(() => {
+    const el = liveRadioAudioRef.current
+    if (!el) {
+      playingRadioRef.current = null
       return
     }
-    if (!seq || seq <= lastRadioSeqRef.current) return
-    lastRadioSeqRef.current = seq
-
-    if (browserAudioEnabled && url && liveRadioAudioRef.current) {
-      const el = liveRadioAudioRef.current
-      el.src = url
-      el.currentTime = 0
-      el.play().catch(() => {})
+    if (radioQueueRef.current.length === 0) {
+      playingRadioRef.current = null
+      return
     }
-  }, [live?.last_radio_seq, live?.last_radio_audio_url, browserAudioEnabled])
+    // Highest priority first (lowest priority number), FIFO within same priority
+    radioQueueRef.current.sort((a, b) => a.priority - b.priority || a.seq - b.seq)
+    const next = radioQueueRef.current.shift()!
+    playingRadioRef.current = next
+    el.src = next.audio_url
+    el.currentTime = 0
+    el.play().catch(() => {
+      playingRadioRef.current = null
+    })
+  }, [])
+
+  // Priority Browser Pit-Radio Queue (never swallows rapid bursts or cuts off mid-sentence; P1 interrupts P3/P4!)
+  useEffect(() => {
+    const broadcasts = live?.recent_radio_broadcasts ?? []
+    const latestSeq = live?.last_radio_seq ?? 0
+    if (lastRadioSeqRef.current === null) {
+      lastRadioSeqRef.current = latestSeq
+      return
+    }
+    if (!latestSeq || latestSeq <= lastRadioSeqRef.current) return
+
+    const unseen = broadcasts.filter((b) => b.seq > (lastRadioSeqRef.current ?? 0) && b.audio_url)
+    lastRadioSeqRef.current = latestSeq
+
+    if (!browserAudioEnabled || unseen.length === 0) return
+
+    let shouldInterrupt = false
+    for (const item of unseen) {
+      // Deduplicate queued same-kind items (keep freshest)
+      radioQueueRef.current = radioQueueRef.current.filter((q) => !item.kind || q.kind !== item.kind)
+      radioQueueRef.current.push(item)
+      if (item.priority === 1 && playingRadioRef.current && playingRadioRef.current.priority >= 3) {
+        shouldInterrupt = true
+      }
+    }
+    // Cap browser queue to 6 items
+    if (radioQueueRef.current.length > 6) {
+      radioQueueRef.current.sort((a, b) => a.priority - b.priority || a.seq - b.seq)
+      radioQueueRef.current = radioQueueRef.current.slice(0, 6)
+    }
+
+    if (shouldInterrupt && liveRadioAudioRef.current) {
+      liveRadioAudioRef.current.pause()
+      playingRadioRef.current = null
+    }
+    if (!playingRadioRef.current) {
+      playNextQueuedRadio()
+    }
+  }, [live?.last_radio_seq, live?.recent_radio_broadcasts, browserAudioEnabled, playNextQueuedRadio])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -1848,8 +1892,16 @@ export default function App() {
           </button>
         </div>
       )}
-      {/* Hidden Live Browser Pit-Radio Audio Player */}
-      <audio ref={liveRadioAudioRef} className="hidden" />
+      {/* Hidden Live Browser Pit-Radio Audio Player (Priority Queue) */}
+      <audio
+        ref={liveRadioAudioRef}
+        className="hidden"
+        onEnded={() => window.setTimeout(playNextQueuedRadio, 220)}
+        onError={() => {
+          playingRadioRef.current = null
+          window.setTimeout(playNextQueuedRadio, 150)
+        }}
+      />
     </div>
   )
 }

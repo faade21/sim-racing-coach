@@ -242,6 +242,14 @@ export interface CoachDebriefResponse {
   generated_at: string
 }
 
+export interface RadioBroadcastItem {
+  seq: number
+  priority: number
+  kind: string
+  script: string
+  audio_url: string
+}
+
 export interface LiveStatus {
   simhub_connected: boolean
   packets_per_sec: number
@@ -263,6 +271,7 @@ export interface LiveStatus {
   last_radio_script: string
   last_radio_audio_url: string | null
   last_radio_seq?: number
+  recent_radio_broadcasts?: RadioBroadcastItem[]
   wheel_event_id?: number
   wheel_event_kind?: string
   wheel_event_message?: string

@@ -16,6 +16,7 @@ from app.api.routes import build_api_router
 from app.auth import AuthManager
 from app.coach.gemini_coach import GeminiCoachService
 from app.coach.pit_radio import PitRadioService
+from app.coach.radio_queue import PitRadioQueue, RadioQueueItem
 from app.config import PROJECT_ROOT, settings
 from app.ingest.demo_generator import seed_demo_session_if_empty
 from app.ingest.lap_slicer import LapSlicer
@@ -59,6 +60,23 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
     # Forward declaration so callbacks can update live status & SimHub overlay
     receiver_holder: list[TelemetryUDPReceiver] = []
 
+    def _on_radio_item_dispatch(item: RadioQueueItem) -> None:
+        receiver = receiver_holder[0] if receiver_holder else None
+        if receiver:
+            receiver.notify_radio_broadcast(
+                item.script,
+                item.audio_url,
+                priority=item.priority,
+                kind=item.kind,
+            )
+            receiver.send_simhub_feedback(tip=item.script, delta=item.delta or item.kind)
+
+    radio_queue = PitRadioQueue(
+        on_dispatch=_on_radio_item_dispatch,
+        play_fn=lambda p: radio.play_wav_locally(p, blocking=True),
+        stop_fn=radio.stop_local_playback,
+    )
+
     async def _run_auto_tactical_update(reason: str, force_speak: bool, radio_muted_by_wheel: bool) -> None:
         receiver = receiver_holder[0] if receiver_holder else None
 
@@ -79,14 +97,17 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 plan.radio_summary,
                 filename_stem=f"auto_tactics_{int(_time.time())}",
             )
+            audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
             if wav_path:
-                plan.audio_url = f"/api/audio/{Path(wav_path).name}"
+                plan.audio_url = audio_url
                 race_engine.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
-            if receiver:
-                receiver.notify_radio_broadcast(plan.radio_summary, plan.audio_url)
-                receiver.send_simhub_feedback(tip=plan.radio_summary, delta=plan.recommended_plan)
-            if wav_path:
-                radio.play_wav_locally(wav_path)
+            radio_queue.enqueue(
+                kind="TACTICAL_PLAN",
+                script=plan.radio_summary,
+                wav_path=wav_path,
+                audio_url=audio_url,
+                delta=plan.recommended_plan,
+            )
 
         await asyncio.to_thread(_compute_and_optionally_speak)
 
@@ -103,21 +124,23 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
             # 0-ms local audio cache for fixed recurring flag & stay-out alerts (zero API latency & cost!)
-            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE", "STAY_OUT"}
+            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE", "STAY_OUT", "PIT_EXIT_REMINDER"}
             if alert.kind in cacheable_flags:
                 stem = f"cached_{alert.kind.lower()}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
                 cached_wav = settings.audio_dir / f"{stem}.wav"
                 wav_path = cached_wav if cached_wav.exists() else radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
             else:
-                stem = f"race_{alert.kind.lower()}_{int(_time.time())}"
+                stem = f"race_{alert.kind.lower()}_{int(_time.time())}_{int(_time.monotonic() * 1000) % 1000}"
                 wav_path = radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
 
-            if receiver:
-                audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
-                receiver.notify_radio_broadcast(alert.radio_script, audio_url)
-                receiver.send_simhub_feedback(tip=alert.radio_script, delta=alert.kind)
-            if wav_path:
-                radio.play_wav_locally(wav_path)
+            audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+            radio_queue.enqueue(
+                kind=alert.kind,
+                script=alert.radio_script,
+                wav_path=wav_path,
+                audio_url=audio_url,
+                delta=alert.kind,
+            )
 
         await asyncio.to_thread(_speak)
 
@@ -231,17 +254,16 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 audio_path=str(wav_path) if wav_path else None,
             )
 
+            audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
             if receiver:
-                audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
-                receiver.notify_radio_broadcast(debrief["radio_script"], audio_url)
                 receiver.notify_debrief_ready(lap_id)
-                receiver.send_simhub_feedback(
-                    tip=debrief["radio_script"],
-                    delta=f"{comp.total_delta_s:+.2f}s",
-                )
-
-            if wav_path:
-                radio.play_wav_locally(wav_path)
+            radio_queue.enqueue(
+                kind="COACH_DEBRIEF",
+                script=debrief["radio_script"],
+                wav_path=wav_path,
+                audio_url=audio_url,
+                delta=f"{comp.total_delta_s:+.2f}s",
+            )
 
         await asyncio.to_thread(_run_analysis_and_radio)
 
@@ -284,6 +306,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         except Exception as exc:
             logger.warning("Sector/incident backfill skipped: %s", exc)
         bg_refresh_task: asyncio.Task | None = None
+        radio_queue.start()
         if start_udp:
             await receiver.start()
 
@@ -307,6 +330,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         try:
             yield
         finally:
+            radio_queue.stop()
             if bg_refresh_task and not bg_refresh_task.done():
                 bg_refresh_task.cancel()
             if start_udp:
@@ -314,7 +338,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.8.1",
+        version="0.9.0",
         lifespan=lifespan,
     )
     app.add_middleware(
