@@ -192,7 +192,11 @@ class Database:
             )
             return int(cur.lastrowid)
 
-    def list_sessions(self, game: Optional[str] = None) -> list[SessionSummary]:
+    def list_sessions(
+        self,
+        game: Optional[str] = None,
+        driver: Optional[str] = None,
+    ) -> list[SessionSummary]:
         query = """
             SELECT
                 s.*,
@@ -201,10 +205,18 @@ class Database:
             FROM sessions s
             LEFT JOIN laps l ON l.session_id = s.id
         """
+        where_clauses: list[str] = []
         params: list[object] = []
         if game:
-            query += " WHERE LOWER(s.game) = LOWER(?)"
+            where_clauses.append("LOWER(s.game) = LOWER(?)")
             params.append(game)
+        if driver == "__unassigned__":
+            where_clauses.append("TRIM(COALESCE(s.driver_label, '')) = ''")
+        elif driver:
+            where_clauses.append("LOWER(TRIM(COALESCE(s.driver_label, ''))) = LOWER(TRIM(?))")
+            params.append(driver)
+        if where_clauses:
+            query += " WHERE " + " AND ".join(where_clauses)
         query += " GROUP BY s.id ORDER BY s.updated_at DESC"
 
         with self._connect() as conn:
@@ -231,6 +243,31 @@ class Database:
             )
             for row in rows
         ]
+
+    def list_session_drivers(self) -> tuple[list[str], bool]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT TRIM(COALESCE(driver_label, '')) AS drv FROM sessions ORDER BY LOWER(drv) ASC"
+            ).fetchall()
+        drivers: list[str] = []
+        has_unassigned = False
+        for r in rows:
+            val = str(r["drv"] or "").strip()
+            if not val:
+                has_unassigned = True
+            else:
+                drivers.append(val)
+        return drivers, has_unassigned
+
+    def update_session_driver(self, session_id: int, driver_label: str) -> Optional[SessionSummary]:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE sessions SET driver_label = ?, updated_at = ? WHERE id = ?",
+                (driver_label.strip(), _utc_now(), session_id),
+            )
+            if cur.rowcount == 0:
+                return None
+        return self.get_session(session_id)
 
     def get_session(self, session_id: int) -> Optional[SessionSummary]:
         sessions = [s for s in self.list_sessions() if s.id == session_id]

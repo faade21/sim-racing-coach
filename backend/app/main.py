@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.analysis.delta_engine import analyze_lap_comparison
 from app.api.routes import build_api_router
+from app.auth import AuthManager
 from app.coach.gemini_coach import GeminiCoachService
 from app.coach.pit_radio import PitRadioService
 from app.config import PROJECT_ROOT, settings
@@ -42,6 +43,7 @@ logger = logging.getLogger(__name__)
 
 def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
     db = Database()
+    auth = AuthManager()
     coach = GeminiCoachService()
     radio = PitRadioService()
     race_engine = RaceStrategyEngine()
@@ -196,7 +198,11 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
         await asyncio.to_thread(_run_analysis_and_radio)
 
-    lap_slicer = LapSlicer(db=db, on_lap_completed=on_lap_completed)
+    lap_slicer = LapSlicer(
+        db=db,
+        on_lap_completed=on_lap_completed,
+        get_active_driver=auth.get_active_driver,
+    )
     receiver = TelemetryUDPReceiver(
         lap_slicer=lap_slicer,
         race_engine=race_engine,
@@ -221,7 +227,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.1.0",
+        version="0.2.0",
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -231,7 +237,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(build_api_router(db, receiver, coach, radio, race_engine))
+    app.include_router(build_api_router(db, receiver, coach, radio, race_engine, auth))
 
     # Serve built React dashboard directly from FastAPI so only 1 background process is needed
     dist_dir = PROJECT_ROOT / "frontend" / "dist"

@@ -75,8 +75,9 @@ class AuthManager:
 
     def __init__(self) -> None:
         self._state: Optional[AuthStoreState] = None
-        # token -> (username, role, expires_mono)
+        # token -> (username_key, role, expires_mono)
         self._sessions: dict[str, tuple[str, Literal["driver", "spectator"], float]] = {}
+        self._active_driver_key: str = ""
 
     @property
     def _path(self) -> Path:
@@ -103,6 +104,43 @@ class AuthManager:
     def reset_cache(self) -> None:
         self._state = None
         self._sessions.clear()
+        self._active_driver_key = ""
+
+    def get_authenticated_username(self, request: Request) -> str:
+        """Returns the real logged-in username when auth is enabled and user is signed in, else ''."""
+        st = self._load()
+        if not st.auth_enabled:
+            return ""
+        authenticated, username, _role = self.resolve_identity(request)
+        return username if authenticated else ""
+
+    def get_active_driver(self) -> str:
+        """
+        Returns the display username of the currently logged-in driver for live SimHub telemetry
+        sessions, or '' ('Nicht angemeldet') if auth is disabled or no driver is logged in.
+        """
+        st = self._load()
+        if not st.auth_enabled:
+            return ""
+        now = time.monotonic()
+        # Verify the last active driver still has a valid non-expired session
+        if self._active_driver_key:
+            for tok, (ukey, role, exp) in list(self._sessions.items()):
+                if exp <= now:
+                    self._sessions.pop(tok, None)
+                    continue
+                if ukey == self._active_driver_key and role == "driver" and ukey in st.users:
+                    return st.users[ukey].username
+            self._active_driver_key = ""
+        # Fallback: pick any remaining active driver session
+        for tok, (ukey, role, exp) in list(self._sessions.items()):
+            if exp <= now:
+                self._sessions.pop(tok, None)
+                continue
+            if role == "driver" and ukey in st.users:
+                self._active_driver_key = ukey
+                return st.users[ukey].username
+        return ""
 
     def _extract_token(self, request: Request) -> str:
         auth_header = request.headers.get("Authorization", "")
@@ -119,7 +157,7 @@ class AuthManager:
         if token and token in self._sessions:
             uname, role, exp = self._sessions[token]
             if time.monotonic() < exp and uname in st.users:
-                return (True, uname, role)
+                return (True, st.users[uname].username, role)
             self._sessions.pop(token, None)
 
         if st.allow_public_spectator:
@@ -194,12 +232,18 @@ class AuthManager:
         token = secrets.token_urlsafe(32)
         # Valid for 7 days
         self._sessions[token] = (key, user.role, time.monotonic() + 7 * 86400)
+        if user.role == "driver":
+            self._active_driver_key = key
         return {"token": token, "username": user.username, "role": user.role}
 
     def logout(self, request: Request) -> None:
         token = self._extract_token(request)
         if token:
-            self._sessions.pop(token, None)
+            removed = self._sessions.pop(token, None)
+            if removed and removed[0] == self._active_driver_key:
+                # Clear active driver if no other active token exists for them
+                if not any(u == self._active_driver_key for (u, _, _) in self._sessions.values()):
+                    self._active_driver_key = ""
 
     def configure(self, req: AuthSetupRequest, request: Request) -> AuthMeResponse:
         st = self._load()

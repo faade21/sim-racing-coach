@@ -53,12 +53,14 @@ class LapSlicer:
         self,
         db: Database,
         on_lap_completed: Optional[Callable[[int, int, bool], Awaitable[None]]] = None,
+        get_active_driver: Optional[Callable[[], str]] = None,
     ) -> None:
         self.db = db
         self.on_lap_completed = on_lap_completed
+        self.get_active_driver = get_active_driver
 
         self._session_id: Optional[int] = None
-        self._session_key: Optional[tuple[str, str, str]] = None
+        self._session_key: Optional[tuple[str, str, str, str]] = None
         self._buf: Optional[_ActiveLapBuffer] = None
         self._last_frame: Optional[TelemetryFrame] = None
         self._lap_counter: int = 0
@@ -72,9 +74,10 @@ class LapSlicer:
 
         track_id = frame.track_id or frame.track_name
         car_id = frame.car_id or frame.car_model or "UnknownCar"
-        session_key = (frame.game, track_id, car_id)
+        driver_label = (self.get_active_driver() if self.get_active_driver else "").strip()
+        session_key = (frame.game, track_id, car_id, driver_label)
 
-        # Start new session if game, track, or car changed
+        # Start new session if game, track, car, or logged-in driver changed
         if session_key != self._session_key:
             self._start_new_session(frame, session_key)
 
@@ -93,7 +96,7 @@ class LapSlicer:
         self._last_frame = frame
         return completed_lap_id
 
-    def _start_new_session(self, frame: TelemetryFrame, key: tuple[str, str, str]) -> None:
+    def _start_new_session(self, frame: TelemetryFrame, key: tuple[str, str, str, str]) -> None:
         self._session_key = key
         self._lap_counter = 0
         self._estimated_track_length_m = max(frame.track_length_m, 0.0)
@@ -106,10 +109,18 @@ class LapSlicer:
             car_model=frame.car_model or key[2],
             car_class=frame.car_class,
             session_type=frame.session_type,
+            driver_label=key[3],
         )
         self._buf = None
         self._last_frame = None
-        logger.info("Started new telemetry session #%s (%s | %s | %s)", self._session_id, *key)
+        logger.info(
+            "Started new telemetry session #%s (%s | %s | %s | driver=%s)",
+            self._session_id,
+            key[0],
+            key[1],
+            key[2],
+            key[3] or "Nicht angemeldet",
+        )
 
     def _begin_lap(self, frame: TelemetryFrame) -> None:
         self._lap_counter += 1

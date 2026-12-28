@@ -1,13 +1,16 @@
 from __future__ import annotations
 
+import json
 import math
 import time
 from collections import deque
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from app.config import settings
 from app.models import TelemetryFrame
 
 
@@ -129,7 +132,7 @@ class RaceStrategyEngine:
     """
 
     def __init__(self) -> None:
-        self.config = RaceConfig()
+        self.config = self._load_config()
         self._last_frame: Optional[TelemetryFrame] = None
         self._last_frame_mono: float = 0.0
         self._is_demo: bool = False
@@ -233,11 +236,35 @@ class RaceStrategyEngine:
 
         return None
 
+    @property
+    def _config_path(self) -> Path:
+        return settings.data_dir / "race_config.json"
+
+    def _load_config(self) -> RaceConfig:
+        try:
+            if self._config_path.exists():
+                raw = json.loads(self._config_path.read_text(encoding="utf-8"))
+                return RaceConfig.model_validate(raw)
+        except Exception:
+            pass
+        return RaceConfig()
+
+    def _save_config(self) -> None:
+        try:
+            self._config_path.parent.mkdir(parents=True, exist_ok=True)
+            self._config_path.write_text(
+                json.dumps(self.config.model_dump(), indent=2, ensure_ascii=False),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
     def update_config(self, patch: RaceConfigUpdate) -> RaceConfig:
         updates = patch.model_dump(exclude_none=True)
         merged = self.config.model_dump()
         merged.update(updates)
         self.config = RaceConfig.model_validate(merged)
+        self._save_config()
         if "distance_override_mode" in updates or "distance_override_value" in updates:
             self._manual_start_mono = time.monotonic()
             self._manual_start_lap = self._last_frame.current_lap if self._last_frame else 0

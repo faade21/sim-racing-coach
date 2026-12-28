@@ -133,8 +133,22 @@ export const api = {
       }
     ),
 
-  listSessions: (game?: string) =>
-    req<SessionSummary[]>(game ? `/api/sessions?game=${encodeURIComponent(game)}` : '/api/sessions'),
+  listSessions: (game?: string, driver?: string) => {
+    const params = new URLSearchParams()
+    if (game) params.set('game', game)
+    if (driver) params.set('driver', driver)
+    const qs = params.toString()
+    return req<SessionSummary[]>(qs ? `/api/sessions?${qs}` : '/api/sessions')
+  },
+
+  listSessionDrivers: () =>
+    req<{ drivers: string[]; has_unassigned: boolean }>('/api/sessions/drivers'),
+
+  updateSessionDriver: (sessionId: number, driverLabel: string) =>
+    req<SessionSummary>(`/api/sessions/${sessionId}/driver`, {
+      method: 'PATCH',
+      body: JSON.stringify({ driver_label: driverLabel }),
+    }),
 
   createDemoSession: () =>
     req<SessionSummary>('/api/sessions/demo', { method: 'POST' }),

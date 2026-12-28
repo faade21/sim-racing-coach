@@ -233,7 +233,7 @@ def seed_demo_session_if_empty(db: Database) -> int | None:
     return create_demo_session(db)
 
 
-def create_demo_session(db: Database) -> int:
+def create_demo_session(db: Database, driver_label: str = "") -> int:
     rng = np.random.default_rng(42)
     session_id = db.create_session(
         game="AssettoCorsaCompetizione",
@@ -245,6 +245,7 @@ def create_demo_session(db: Database) -> int:
         car_class="GT3",
         session_type="Practice",
         is_demo=True,
+        driver_label=driver_label,
     )
 
     lap_profiles: list[tuple[int, dict[int, dict[str, float]]]] = [

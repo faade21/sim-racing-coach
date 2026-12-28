@@ -106,18 +106,23 @@ class TacticalPlanRequest(BaseModel):
     generate_audio: bool = False
 
 
+class SessionDriverUpdateRequest(BaseModel):
+    driver_label: str = ""
+
+
 def build_api_router(
     db: Database,
     receiver: TelemetryUDPReceiver,
     coach: GeminiCoachService,
     radio: PitRadioService,
     race_engine: Optional[RaceStrategyEngine] = None,
+    auth_manager: Optional[AuthManager] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     garage = CarGarageService()
     race = race_engine or RaceStrategyEngine()
     tactical_advisor = TacticalAdvisorService(coach)
-    auth = AuthManager()
+    auth = auth_manager or AuthManager()
 
     def _resolve_comparison(
         lap_id: int,
@@ -171,7 +176,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.2.0", "gemini_configured": settings.has_valid_ai_key()}
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)
@@ -277,18 +282,41 @@ def build_api_router(
         env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         return {"gemini_configured": True}
 
-    @router.get("/sessions", response_model=list[SessionSummary])
-    def list_sessions(request: Request, game: Optional[str] = Query(default=None)) -> list[SessionSummary]:
+    @router.get("/sessions/drivers")
+    def list_session_drivers(request: Request) -> dict:
         auth.require_read_access(request)
-        return db.list_sessions(game=game)
+        drivers, has_unassigned = db.list_session_drivers()
+        return {"drivers": drivers, "has_unassigned": has_unassigned}
+
+    @router.get("/sessions", response_model=list[SessionSummary])
+    def list_sessions(
+        request: Request,
+        game: Optional[str] = Query(default=None),
+        driver: Optional[str] = Query(default=None),
+    ) -> list[SessionSummary]:
+        auth.require_read_access(request)
+        return db.list_sessions(game=game, driver=driver)
 
     @router.post("/sessions/demo", response_model=SessionSummary)
     def generate_demo_session(request: Request) -> SessionSummary:
         auth.require_driver(request)
-        sid = create_demo_session(db)
+        driver_label = auth.get_authenticated_username(request)
+        sid = create_demo_session(db, driver_label=driver_label)
         session = db.get_session(sid)
         assert session is not None
         return session
+
+    @router.patch("/sessions/{session_id}/driver", response_model=SessionSummary)
+    def update_session_driver(
+        session_id: int,
+        req: SessionDriverUpdateRequest,
+        request: Request,
+    ) -> SessionSummary:
+        auth.require_driver(request)
+        updated = db.update_session_driver(session_id, req.driver_label)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Session nicht gefunden.")
+        return updated
 
     @router.delete("/sessions/{session_id}")
     def delete_session(session_id: int, request: Request) -> dict:

@@ -1,5 +1,18 @@
 import React, { useRef, useState } from 'react'
-import { Car, Download, Flag, Gauge, PanelLeftClose, PlusCircle, Trash2, Trophy, Upload } from 'lucide-react'
+import {
+  Car,
+  Download,
+  Flag,
+  Gauge,
+  PanelLeftClose,
+  PlusCircle,
+  Trash2,
+  Trophy,
+  Upload,
+  User,
+  UserCheck,
+  UserX,
+} from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug, shortGameBadge } from '../api'
 import type { ImportedReferenceLap, LapSummary, SessionSummary } from '../types'
 
@@ -13,8 +26,14 @@ interface Props {
   referenceLapId: number | null
   referenceMode: 'session_best' | 'all_time_best'
   gameFilter: string
+  driverFilter: string
+  availableDrivers: string[]
+  hasUnassignedDrivers: boolean
+  activeDriverUsername: string
   onGameFilterChange: (game: string) => void
+  onDriverFilterChange: (driver: string) => void
   onSelectSession: (sessionId: number) => void
+  onAssignSessionDriver: (sessionId: number, driverLabel: string) => Promise<void>
   onDeleteSession: (sessionId: number) => Promise<void>
   onSelectLap: (lapId: number) => void
   onSelectReferenceLap: (lapId: number | null) => void
@@ -43,8 +62,14 @@ export const SessionSidebar: React.FC<Props> = ({
   referenceLapId,
   referenceMode,
   gameFilter,
+  driverFilter,
+  availableDrivers,
+  hasUnassignedDrivers,
+  activeDriverUsername,
   onGameFilterChange,
+  onDriverFilterChange,
   onSelectSession,
+  onAssignSessionDriver,
   onDeleteSession,
   onSelectLap,
   onSelectReferenceLap,
@@ -117,6 +142,27 @@ export const SessionSidebar: React.FC<Props> = ({
             </button>
           ))}
         </div>
+
+        {/* Driver Filter */}
+        <div className="mt-2 flex items-center gap-1.5">
+          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+          <select
+            value={driverFilter}
+            onChange={(e) => onDriverFilterChange(e.target.value)}
+            title="Sessions nach Fahrer filtern"
+            className="flex-1 bg-carbon-950 border border-carbon-700 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
+          >
+            <option value="">Alle Fahrer</option>
+            {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
+              <option value="__unassigned__">Nicht angemeldet</option>
+            )}
+            {availableDrivers.map((drv) => (
+              <option key={drv} value={drv}>
+                Fahrer: {drv}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       {/* Session List with Delete Action */}
@@ -184,18 +230,46 @@ export const SessionSidebar: React.FC<Props> = ({
                     </div>
                   </div>
                   <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
-                    <span className="truncate">
-                      {s.is_imported && s.driver_label ? `${s.driver_label} • ${s.car_model}` : s.car_model}
-                    </span>
+                    <span className="truncate">{s.car_model}</span>
                     <span className="tabular-nums font-mono text-amber-400 shrink-0 ml-2">
                       {formatLapTime(s.best_lap_time_s)}
                     </span>
                   </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                    <span>
-                      {s.lap_count} Runden {s.is_demo ? '• Demo' : s.is_imported ? '• Import' : ''}
+                  <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
+                    <div className="flex items-center gap-1 min-w-0">
+                      {s.driver_label ? (
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[130px]">
+                          <User className="w-2.5 h-2.5 shrink-0" />
+                          <span className="truncate">{s.driver_label}</span>
+                        </span>
+                      ) : (
+                        <>
+                          <span
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300/90 border border-amber-500/30 shrink-0"
+                            title="Diese Session wurde ohne angemeldeten Fahrer aufgezeichnet"
+                          >
+                            <UserX className="w-2.5 h-2.5 shrink-0" />
+                            Nicht angemeldet
+                          </span>
+                          {canEdit && activeDriverUsername && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                onAssignSessionDriver(s.id, activeDriverUsername)
+                              }}
+                              title={`Session „${activeDriverUsername}“ zuweisen`}
+                              className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-carbon-700 text-cyan-300 hover:bg-cyan-500/20 opacity-0 group-hover:opacity-100 transition shrink-0"
+                            >
+                              <UserCheck className="w-2.5 h-2.5" />
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                    <span className="text-slate-500 shrink-0">
+                      {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
                     </span>
-                    <span>{(s.track_length_m / 1000).toFixed(2)} km</span>
                   </div>
                 </div>
               </div>

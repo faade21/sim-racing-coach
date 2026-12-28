@@ -21,6 +21,8 @@ import {
   Settings,
   Shield,
   Sparkles,
+  User,
+  UserX,
   VolumeX,
 } from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
@@ -95,20 +97,65 @@ function loadPanelState(): PanelState {
   return DEFAULT_PANELS
 }
 
+interface SavedUiState {
+  appView: 'analysis' | 'race'
+  gameFilter: string
+  driverFilter: string
+  selectedSessionId: number | null
+  selectedLapId: number | null
+  referenceLapId: number | null
+  referenceMode: 'session_best' | 'all_time_best'
+}
+
+const DEFAULT_UI_STATE: SavedUiState = {
+  appView: 'analysis',
+  gameFilter: '',
+  driverFilter: '',
+  selectedSessionId: null,
+  selectedLapId: null,
+  referenceLapId: null,
+  referenceMode: 'session_best',
+}
+
+function loadUiState(): SavedUiState {
+  try {
+    const raw = localStorage.getItem('simcoach_ui_state_v1')
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<SavedUiState>
+      return {
+        appView: parsed.appView === 'race' ? 'race' : 'analysis',
+        gameFilter: typeof parsed.gameFilter === 'string' ? parsed.gameFilter : '',
+        driverFilter: typeof parsed.driverFilter === 'string' ? parsed.driverFilter : '',
+        selectedSessionId: typeof parsed.selectedSessionId === 'number' ? parsed.selectedSessionId : null,
+        selectedLapId: typeof parsed.selectedLapId === 'number' ? parsed.selectedLapId : null,
+        referenceLapId: typeof parsed.referenceLapId === 'number' ? parsed.referenceLapId : null,
+        referenceMode: parsed.referenceMode === 'all_time_best' ? 'all_time_best' : 'session_best',
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_UI_STATE
+}
+
 export default function App() {
+  const initialUi = useMemo(() => loadUiState(), [])
   const [live, setLive] = useState<LiveStatus | null>(null)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
+  const [availableDrivers, setAvailableDrivers] = useState<string[]>([])
+  const [hasUnassignedDrivers, setHasUnassignedDrivers] = useState(false)
   const [carGarage, setCarGarage] = useState<Record<string, string>>({})
   const [autoGenCars, setAutoGenCars] = useState(false)
   const [generatingCarSlug, setGeneratingCarSlug] = useState<string | null>(null)
   const [carImgError, setCarImgError] = useState<string | null>(null)
   const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
-  const [gameFilter, setGameFilter] = useState('')
-  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(null)
+  const [gameFilter, setGameFilter] = useState(initialUi.gameFilter)
+  const [driverFilter, setDriverFilter] = useState(initialUi.driverFilter)
+  const [selectedSessionId, setSelectedSessionId] = useState<number | null>(initialUi.selectedSessionId)
   const [laps, setLaps] = useState<LapSummary[]>([])
-  const [selectedLapId, setSelectedLapId] = useState<number | null>(null)
-  const [referenceLapId, setReferenceLapId] = useState<number | null>(null)
-  const [referenceMode, setReferenceMode] = useState<'session_best' | 'all_time_best'>('session_best')
+  const [selectedLapId, setSelectedLapId] = useState<number | null>(initialUi.selectedLapId)
+  const [referenceLapId, setReferenceLapId] = useState<number | null>(initialUi.referenceLapId)
+  const [referenceMode, setReferenceMode] = useState<'session_best' | 'all_time_best'>(initialUi.referenceMode)
 
   const [comparison, setComparison] = useState<LapComparisonResponse | null>(null)
   const [debrief, setDebrief] = useState<CoachDebriefResponse | null>(null)
@@ -120,12 +167,32 @@ export default function App() {
   const [panels, setPanels] = useState<PanelState>(loadPanelState)
   const [theme, setTheme] = useState<ThemeId>(loadTheme)
   const [showThemeMenu, setShowThemeMenu] = useState(false)
-  const [appView, setAppView] = useState<'analysis' | 'race'>('analysis')
+  const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
 
   const canEdit = auth ? auth.can_edit : true
   const isLocked = Boolean(auth && auth.role === 'anonymous')
+  const activeDriverUsername =
+    auth && auth.auth_enabled && auth.authenticated && auth.role === 'driver' ? auth.username : ''
+
+  // Persist active view, filters & selected session/lap so mode switches & reloads keep state
+  useEffect(() => {
+    try {
+      const payload: SavedUiState = {
+        appView,
+        gameFilter,
+        driverFilter,
+        selectedSessionId,
+        selectedLapId,
+        referenceLapId,
+        referenceMode,
+      }
+      localStorage.setItem('simcoach_ui_state_v1', JSON.stringify(payload))
+    } catch {
+      // ignore
+    }
+  }, [appView, gameFilter, driverFilter, selectedSessionId, selectedLapId, referenceLapId, referenceMode])
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -194,13 +261,16 @@ export default function App() {
 
   const loadSessionsAndRefs = useCallback(async () => {
     if (isLocked) return
-    const [list, refs, garage, aiCfg] = await Promise.all([
-      api.listSessions(gameFilter || undefined),
+    const [list, driverMeta, refs, garage, aiCfg] = await Promise.all([
+      api.listSessions(gameFilter || undefined, driverFilter || undefined),
+      api.listSessionDrivers().catch(() => ({ drivers: [], has_unassigned: false })),
       api.listReferenceLaps(),
       api.getCarGarage(),
       canEdit ? api.getAISettings().catch(() => null) : Promise.resolve(null),
     ])
     setSessions(list)
+    setAvailableDrivers(driverMeta.drivers)
+    setHasUnassignedDrivers(driverMeta.has_unassigned)
     setImportedReferences(refs)
     setCarGarage(garage)
     if (aiCfg) setAutoGenCars(aiCfg.auto_generate_car_images)
@@ -209,7 +279,7 @@ export default function App() {
     } else if (list.length === 0) {
       setSelectedSessionId(null)
     }
-  }, [gameFilter, selectedSessionId, isLocked, canEdit])
+  }, [gameFilter, driverFilter, selectedSessionId, isLocked, canEdit])
 
   useEffect(() => {
     loadSessionsAndRefs()
@@ -225,9 +295,9 @@ export default function App() {
     api.listLaps(selectedSessionId).then((list) => {
       if (cancelled) return
       setLaps(list)
-      setReferenceLapId(null)
       if (list.length > 0) {
-        setSelectedLapId(list[list.length - 1].id)
+        // Preserve currently selected lap if it belongs to this session (survives reloads & mode switches)
+        setSelectedLapId((prev) => (prev && list.some((l) => l.id === prev) ? prev : list[list.length - 1].id))
       } else {
         setSelectedLapId(null)
       }
@@ -300,6 +370,11 @@ export default function App() {
       setComparison(null)
       setDebrief(null)
     }
+    await loadSessionsAndRefs()
+  }
+
+  const handleAssignSessionDriver = async (sessionId: number, driverLabel: string) => {
+    await api.updateSessionDriver(sessionId, driverLabel)
     await loadSessionsAndRefs()
   }
 
@@ -413,6 +488,9 @@ export default function App() {
             <h1 className="text-sm font-bold tracking-tight text-slate-100">
               AI Racing Sim Coach
             </h1>
+            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
+              v0.2.0
+            </span>
           </div>
 
           {/* Primary Mode Switcher: Analysis & Coaching vs. Pitwall Race Mode */}
@@ -618,8 +696,17 @@ export default function App() {
               referenceLapId={referenceLapId}
               referenceMode={referenceMode}
               gameFilter={gameFilter}
+              driverFilter={driverFilter}
+              availableDrivers={availableDrivers}
+              hasUnassignedDrivers={hasUnassignedDrivers}
+              activeDriverUsername={activeDriverUsername}
               onGameFilterChange={setGameFilter}
-              onSelectSession={setSelectedSessionId}
+              onDriverFilterChange={setDriverFilter}
+              onSelectSession={(sid) => {
+                setSelectedSessionId(sid)
+                setReferenceLapId(null)
+              }}
+              onAssignSessionDriver={handleAssignSessionDriver}
               onDeleteSession={handleDeleteSession}
               onSelectLap={setSelectedLapId}
               onSelectReferenceLap={setReferenceLapId}
@@ -722,6 +809,18 @@ export default function App() {
                     >
                       {formatDelta(comparison.total_delta_s)}
                     </span>
+
+                    {comparison.session.driver_label ? (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
+                        <User className="w-3 h-3" />
+                        {comparison.session.driver_label}
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                        <UserX className="w-3 h-3" />
+                        Nicht angemeldet
+                      </span>
+                    )}
                   </div>
 
                   <button

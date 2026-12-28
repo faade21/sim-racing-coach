@@ -427,3 +427,85 @@ def test_auth_spectator_and_driver_login(tmp_path: Path, monkeypatch):
         spot_headers = {"Authorization": f"Bearer {spot_login.json()['token']}"}
         assert client.get("/api/sessions", headers=spot_headers).status_code == 200
         assert client.get("/api/settings/ai", headers=spot_headers).status_code == 403
+
+
+def test_race_config_persistence_and_driver_session_assignment(tmp_path: Path, monkeypatch):
+    from app.config import settings
+    from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    # 1. RaceConfig survives mode switches & engine reload (persisted to data/race_config.json)
+    eng1 = RaceStrategyEngine()
+    eng1.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="time_min",
+            distance_override_value=45.0,
+            safety_margin_laps=1.5,
+            target_tyre_psi=27.3,
+            urgent_flag_radio_enabled=False,
+            auto_tactics_enabled=False,
+        )
+    )
+    # Switching back to analysis ('auto') must preserve all race settings
+    eng1.update_config(RaceConfigUpdate(mode="auto"))
+
+    eng2 = RaceStrategyEngine()
+    assert eng2.config.mode == "auto"
+    assert eng2.config.distance_override_mode == "time_min"
+    assert eng2.config.distance_override_value == 45.0
+    assert eng2.config.safety_margin_laps == 1.5
+    assert eng2.config.target_tyre_psi == 27.3
+    assert eng2.config.urgent_flag_radio_enabled is False
+    assert eng2.config.auto_tactics_enabled is False
+
+    # 2. Sessions assigned to logged-in driver + unassigned detection + driver filter
+    app = create_app(start_udp=False, seed_demo=True)
+    with TestClient(app) as client:
+        # Initial seeded demo has no logged-in driver -> unassigned
+        unassigned = client.get("/api/sessions?driver=__unassigned__").json()
+        assert len(unassigned) == 1
+        assert unassigned[0]["driver_label"] == ""
+
+        # Enable auth & sign in as 'Christian'
+        client.put(
+            "/api/auth/config",
+            json={
+                "auth_enabled": True,
+                "allow_public_spectator": True,
+                "driver_username": "Christian",
+                "driver_password": "pw-christian",
+            },
+        )
+        tok = client.post(
+            "/api/auth/login",
+            json={"username": "Christian", "password": "pw-christian"},
+        ).json()["token"]
+        headers = {"Authorization": f"Bearer {tok}"}
+
+        # Creating a session while logged in assigns it to 'Christian'
+        created = client.post("/api/sessions/demo", headers=headers).json()
+        assert created["driver_label"] == "Christian"
+
+        # Filter by driver returns only Christian's session
+        only_christian = client.get("/api/sessions?driver=Christian", headers=headers).json()
+        assert len(only_christian) == 1
+        assert only_christian[0]["id"] == created["id"]
+
+        # Driver list reports Christian and unassigned presence
+        drv_meta = client.get("/api/sessions/drivers", headers=headers).json()
+        assert "Christian" in drv_meta["drivers"]
+        assert drv_meta["has_unassigned"] is True
+
+        # Assign previously unassigned session to Christian via PATCH
+        patched = client.patch(
+            f"/api/sessions/{unassigned[0]['id']}/driver",
+            json={"driver_label": "Christian"},
+            headers=headers,
+        )
+        assert patched.status_code == 200
+        assert patched.json()["driver_label"] == "Christian"
+        assert client.get("/api/sessions?driver=__unassigned__", headers=headers).json() == []
