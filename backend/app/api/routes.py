@@ -189,7 +189,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.3.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.4.0", "gemini_configured": settings.has_valid_ai_key()}
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)

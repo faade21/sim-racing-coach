@@ -139,6 +139,96 @@ class Database:
                 (track_length_m, _utc_now(), session_id),
             )
 
+    def update_session_metadata(
+        self,
+        session_id: int,
+        *,
+        track_id: Optional[str] = None,
+        track_name: Optional[str] = None,
+        track_length_m: Optional[float] = None,
+        car_model: Optional[str] = None,
+        car_class: Optional[str] = None,
+    ) -> None:
+        fields: list[str] = []
+        params: list[object] = []
+        if track_id is not None:
+            fields.append("track_id = ?")
+            params.append(track_id)
+        if track_name is not None:
+            fields.append("track_name = ?")
+            params.append(track_name)
+        if track_length_m is not None and track_length_m > 0:
+            fields.append("track_length_m = ?")
+            params.append(round(track_length_m, 1))
+        if car_model is not None:
+            fields.append("car_model = ?")
+            params.append(car_model)
+        if car_class is not None:
+            fields.append("car_class = ?")
+            params.append(car_class)
+        if not fields:
+            return
+        fields.append("updated_at = ?")
+        params.append(_utc_now())
+        params.append(session_id)
+        with self._connect() as conn:
+            conn.execute(f"UPDATE sessions SET {', '.join(fields)} WHERE id = ?", params)
+
+    def backfill_gt7_sessions(self) -> int:
+        """Retroactively resolves GT7 numeric car IDs and DT__* synthetic tracks on existing sessions."""
+        from app.analysis.gt7_catalog import (
+            identify_gt7_track,
+            is_gt7_game,
+            is_placeholder_track,
+            resolve_gt7_car,
+        )
+        from app.storage.parquet_store import load_lap_trace
+
+        updated_count = 0
+        for s in self.list_sessions():
+            if not is_gt7_game(s.game):
+                continue
+            new_car, new_cls = resolve_gt7_car(s.car_id, s.car_model, s.car_class)
+            car_changed = (new_car != s.car_model) or (new_cls != s.car_class)
+
+            new_tid: Optional[str] = None
+            new_tname: Optional[str] = None
+            new_tlen: Optional[float] = None
+            if is_placeholder_track(s.track_id, s.track_name):
+                laps = self.list_laps(s.id)
+                for lap in reversed(laps):
+                    row = self.get_lap_row(lap.id)
+                    if not row or not row.get("parquet_path"):
+                        continue
+                    try:
+                        df = load_lap_trace(row["parquet_path"])
+                        if "pos_x" in df.columns and "pos_z" in df.columns:
+                            match = identify_gt7_track(
+                                df["pos_x"].to_numpy(),
+                                df["pos_z"].to_numpy(),
+                                lap_length_m=float(df["dist_m"].iloc[-1]) if len(df) else None,
+                                full_lap=True,
+                            )
+                            if match:
+                                new_tid = match.track_id
+                                new_tname = match.track_name
+                                new_tlen = match.length_m
+                                break
+                    except Exception:
+                        continue
+
+            if car_changed or new_tname:
+                self.update_session_metadata(
+                    s.id,
+                    track_id=new_tid,
+                    track_name=new_tname,
+                    track_length_m=new_tlen,
+                    car_model=new_car if car_changed else None,
+                    car_class=new_cls if car_changed else None,
+                )
+                updated_count += 1
+        return updated_count
+
     def insert_lap(
         self,
         *,

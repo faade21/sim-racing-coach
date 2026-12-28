@@ -298,3 +298,7 @@ class LiveStatus(BaseModel):
     wheel_event_kind: str = ""
     wheel_event_message: str = ""
     active_rig_driver: str = ""
+    latest_session_id: Optional[int] = None
+    latest_lap_id: Optional[int] = None
+    latest_lap_number: int = 0
+    latest_debrief_lap_id: Optional[int] = None

@@ -17,9 +17,9 @@ simhub-plugin/obj/
 *.dll
 *.pdb
 
-# Local data & secrets
+# Local data & secrets (root runtime data/ only; keep bundled backend/app/data/)
 .env
-data/
+/data/
 *.db
 *.sqlite
 *.parquet

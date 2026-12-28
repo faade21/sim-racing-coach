@@ -103,8 +103,8 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             st = settings.get_ai_settings()
             voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
-            # 0-ms local audio cache for fixed recurring flag alerts (zero API latency & cost!)
-            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE"}
+            # 0-ms local audio cache for fixed recurring flag & stay-out alerts (zero API latency & cost!)
+            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE", "STAY_OUT"}
             if alert.kind in cacheable_flags:
                 stem = f"cached_{alert.kind.lower()}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
                 cached_wav = settings.audio_dir / f"{stem}.wav"
@@ -130,6 +130,8 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         """
         receiver = receiver_holder[0] if receiver_holder else None
         lap_row = db.get_lap_row(lap_id)
+        if lap_row and receiver:
+            receiver.notify_lap_saved(session_id, lap_id, int(lap_row["lap_number"]))
         if lap_row:
             race_alert = race_engine.on_lap_finished(
                 lap_time_s=float(lap_row["lap_time_s"]),
@@ -195,6 +197,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             if receiver:
                 receiver.last_radio_script = debrief["radio_script"]
                 receiver.last_radio_audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                receiver.notify_debrief_ready(lap_id)
                 receiver.send_simhub_feedback(
                     tip=debrief["radio_script"],
                     delta=f"{comp.total_delta_s:+.2f}s",
@@ -225,6 +228,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             demo_sid = seed_demo_session_if_empty(db)
             if demo_sid:
                 logger.info("Seeded initial ACC Spa demo session #%s", demo_sid)
+        try:
+            gt7_fixed = db.backfill_gt7_sessions()
+            if gt7_fixed:
+                logger.info("Enriched %s existing GT7 session(s) with car names & track signatures", gt7_fixed)
+        except Exception as exc:
+            logger.warning("GT7 session backfill skipped: %s", exc)
         if start_udp:
             await receiver.start()
         try:
@@ -235,7 +244,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.3.1",
+        version="0.4.0",
         lifespan=lifespan,
     )
     app.add_middleware(

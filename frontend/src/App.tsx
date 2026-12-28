@@ -171,11 +171,21 @@ export default function App() {
   const [showThemeMenu, setShowThemeMenu] = useState(false)
   const [showDriverMenu, setShowDriverMenu] = useState(false)
   const [newRigDriverName, setNewRigDriverName] = useState('')
+  const [autoFollowLive, setAutoFollowLive] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('simcoach_autofollow_v1')
+      return saved === null ? true : saved === '1'
+    } catch {
+      return true
+    }
+  })
   const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [wheelToast, setWheelToast] = useState<{ kind: string; message: string } | null>(null)
   const lastWheelEventIdRef = useRef<number | null>(null)
+  const lastLiveLapIdRef = useRef<number | null>(null)
+  const lastDebriefLapIdRef = useRef<number | null>(null)
   const wheelToastTimerRef = useRef<number | null>(null)
 
   const handleWheelEvent = useCallback(
@@ -513,6 +523,66 @@ export default function App() {
     }
   }, [canEdit, autoGenCars, comparison, live?.gemini_configured, carGarage, generatingCarSlug, handleGenerateCarImage])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem('simcoach_autofollow_v1', autoFollowLive ? '1' : '0')
+    } catch {
+      // ignore
+    }
+  }, [autoFollowLive])
+
+  // Auto-refresh sessions, laps & jump to newest completed lap live while driving!
+  useEffect(() => {
+    const newLapId = live?.latest_lap_id ?? null
+    const newSessId = live?.latest_session_id ?? null
+    if (!newLapId) {
+      if (lastLiveLapIdRef.current === null) lastLiveLapIdRef.current = 0
+      return
+    }
+    if (lastLiveLapIdRef.current === null) {
+      lastLiveLapIdRef.current = newLapId
+      return
+    }
+    if (newLapId <= lastLiveLapIdRef.current) return
+    lastLiveLapIdRef.current = newLapId
+
+    void (async () => {
+      await loadSessionsAndRefs()
+      if (autoFollowLive && newSessId) {
+        if (selectedSessionId !== newSessId) {
+          setSelectedSessionId(newSessId)
+          setReferenceLapId(null)
+        } else {
+          const freshLaps = await api.listLaps(newSessId)
+          setLaps(freshLaps)
+        }
+        setSelectedLapId(newLapId)
+      } else if (selectedSessionId && newSessId === selectedSessionId) {
+        const freshLaps = await api.listLaps(selectedSessionId)
+        setLaps(freshLaps)
+      }
+    })()
+  }, [live?.latest_lap_id, live?.latest_session_id, autoFollowLive, selectedSessionId, loadSessionsAndRefs])
+
+  // Auto-refresh Coach Panel when background post-lap Gemini debrief + audio finishes
+  useEffect(() => {
+    const readyLapId = live?.latest_debrief_lap_id ?? null
+    if (!readyLapId) {
+      if (lastDebriefLapIdRef.current === null) lastDebriefLapIdRef.current = 0
+      return
+    }
+    if (lastDebriefLapIdRef.current === null) {
+      lastDebriefLapIdRef.current = readyLapId
+      return
+    }
+    if (readyLapId <= lastDebriefLapIdRef.current) return
+    lastDebriefLapIdRef.current = readyLapId
+
+    if (selectedLapId === readyLapId) {
+      void fetchDebrief(readyLapId)
+    }
+  }, [live?.latest_debrief_lap_id, selectedLapId, fetchDebrief])
+
   const isSelfCheck = Boolean(comparison && comparison.lap.id === comparison.reference_lap.id)
   const activeCarSlug = comparison ? makeCarSlug(comparison.session.car_model, comparison.session.car_id) : ''
   const activeCarImgUrl = activeCarSlug ? carGarage[activeCarSlug] : undefined
@@ -561,7 +631,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.3.1
+              v0.4.0
             </span>
           </div>
 
@@ -1013,18 +1083,33 @@ export default function App() {
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => togglePanel('kpiCollapsed')}
-                    title={panels.kpiCollapsed ? 'Überblick aufklappen' : 'Überblick einklappen'}
-                    className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
-                  >
-                    {panels.kpiCollapsed ? (
-                      <ChevronDown className="w-4 h-4" />
-                    ) : (
-                      <ChevronUp className="w-4 h-4" />
-                    )}
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setAutoFollowLive((v) => !v)}
+                      title="Springt nach jeder abgeschlossenen Live-Runde automatisch auf die neue Runde"
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition ${
+                        autoFollowLive
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                          : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                      }`}
+                    >
+                      <Activity className="w-3 h-3" />
+                      Live-Follow: {autoFollowLive ? 'AN' : 'AUS'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePanel('kpiCollapsed')}
+                      title={panels.kpiCollapsed ? 'Überblick aufklappen' : 'Überblick einklappen'}
+                      className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+                    >
+                      {panels.kpiCollapsed ? (
+                        <ChevronDown className="w-4 h-4" />
+                      ) : (
+                        <ChevronUp className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
                 </div>
 
                 {!panels.kpiCollapsed && (

@@ -9,6 +9,7 @@ from collections import deque
 from pathlib import Path
 from typing import Awaitable, Callable, Optional
 
+from app.analysis.gt7_catalog import is_gt7_game, is_placeholder_track, resolve_gt7_car
 from app.config import resolve_voice_name, settings
 from app.ingest.lap_slicer import LapSlicer
 from app.models import LiveStatus, TelemetryFrame
@@ -59,6 +60,30 @@ class TelemetryUDPReceiver:
         self._cmd_last_mono: dict[str, float] = {}
         self.last_radio_script: str = ""
         self.last_radio_audio_url: Optional[str] = None
+        self.latest_session_id: Optional[int] = None
+        self.latest_lap_id: Optional[int] = None
+        self.latest_lap_number: int = 0
+        self.latest_debrief_lap_id: Optional[int] = None
+
+    def notify_lap_saved(self, session_id: int, lap_id: int, lap_number: int) -> None:
+        self.latest_session_id = session_id
+        self.latest_lap_id = lap_id
+        self.latest_lap_number = lap_number
+
+    def notify_debrief_ready(self, lap_id: int) -> None:
+        self.latest_debrief_lap_id = lap_id
+
+    def _resolve_live_labels(self, f: Optional[TelemetryFrame]) -> tuple[str, str]:
+        if f is None:
+            return ("", "")
+        track_name = f.track_name or f.track_id
+        car_model = f.car_model or f.car_id
+        if is_gt7_game(f.game):
+            car_model, _ = resolve_gt7_car(f.car_id, car_model, f.car_class)
+            if is_placeholder_track(f.track_id, track_name) and self.lap_slicer.current_track_name:
+                if not is_placeholder_track("", self.lap_slicer.current_track_name):
+                    track_name = self.lap_slicer.current_track_name
+        return (track_name, car_model)
 
     async def start(self) -> None:
         loop = asyncio.get_running_loop()
@@ -262,14 +287,15 @@ class TelemetryUDPReceiver:
         f = self._last_frame if connected else None
         ai_st = settings.get_ai_settings()
         voice = resolve_voice_name(ai_st.tts_provider, ai_st.tts_voice_gender, ai_st.tts_voice_name)
+        live_track, live_car = self._resolve_live_labels(f)
         return LiveStatus(
             simhub_connected=connected,
             packets_per_sec=fps,
             total_packets_received=self._total_packets,
             plugin_installed=SIMHUB_PLUGIN_DLL.exists(),
             game=f.game if f else "",
-            track_name=f.track_name if f else "",
-            car_model=f.car_model if f else "",
+            track_name=live_track,
+            car_model=live_car,
             current_lap=f.current_lap if f else 0,
             speed_kmh=round(f.speed_kmh, 1) if f else 0.0,
             throttle=round(f.throttle, 1) if f else 0.0,
@@ -286,6 +312,10 @@ class TelemetryUDPReceiver:
             wheel_event_kind=self._wheel_event_kind,
             wheel_event_message=self._wheel_event_message,
             active_rig_driver=(self.get_active_driver() if self.get_active_driver else ""),
+            latest_session_id=self.latest_session_id,
+            latest_lap_id=self.latest_lap_id,
+            latest_lap_number=self.latest_lap_number,
+            latest_debrief_lap_id=self.latest_debrief_lap_id,
         )
 
     def get_live_telemetry_snapshot(self) -> dict:
@@ -294,13 +324,14 @@ class TelemetryUDPReceiver:
         recent = [t for t in self._packet_times if now - t <= 2.0]
         fps = round(len(recent) / 2.0, 1) if connected else 0.0
         f = self._last_frame if connected else None
+        live_track, live_car = self._resolve_live_labels(f)
         return {
             "simhub_connected": connected,
             "packets_per_sec": fps,
             "total_packets_received": self._total_packets,
             "game": f.game if f else "",
-            "track_name": f.track_name if f else "",
-            "car_model": f.car_model if f else "",
+            "track_name": live_track,
+            "car_model": live_car,
             "current_lap": f.current_lap if f else 0,
             "current_lap_time_s": round(f.current_lap_time_s, 3) if f else 0.0,
             "last_lap_time_s": round(f.last_lap_time_s, 3) if f else 0.0,
@@ -323,4 +354,8 @@ class TelemetryUDPReceiver:
             "wheel_event_id": self._wheel_event_id,
             "wheel_event_kind": self._wheel_event_kind,
             "wheel_event_message": self._wheel_event_message,
+            "latest_session_id": self.latest_session_id,
+            "latest_lap_id": self.latest_lap_id,
+            "latest_lap_number": self.latest_lap_number,
+            "latest_debrief_lap_id": self.latest_debrief_lap_id,
         }

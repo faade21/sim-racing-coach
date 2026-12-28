@@ -692,3 +692,44 @@ def test_multi_driver_endurance_rig_swap_without_stealing(tmp_path: Path, monkey
         )
         s3 = client.post("/api/sessions/demo", headers=hdr_a).json()
         assert s3["driver_label"] == "Alex"
+
+
+def test_gt7_car_and_track_signature_detection(tmp_path: Path, monkeypatch):
+    import json
+    import numpy as np
+    from app.analysis.gt7_catalog import (
+        _SIGNATURES_PATH,
+        identify_gt7_track,
+        is_placeholder_track,
+        resolve_gt7_car,
+    )
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+
+    # 1. Numeric GT7 car IDs resolve to real vehicle names & classes
+    car_gt3, cls_gt3 = resolve_gt7_car("3600", "3600", "")
+    assert "Porsche" in car_gt3 and "992" in car_gt3
+    assert cls_gt3 == "Gr.3"
+
+    car_sf, cls_sf = resolve_gt7_car("3529", "3529", "")
+    assert "SF23" in car_sf
+    assert cls_sf == "Gr.X"
+
+    assert is_placeholder_track("DT__261228082724", "DT__261228082724") is True
+    assert is_placeholder_track("gt7_monza", "Autodromo Nazionale Monza") is False
+
+    # 2. Coordinate path signature accurately distinguishes Monza vs Monza No Chicane
+    sigs = json.loads(_SIGNATURES_PATH.read_text(encoding="utf-8"))["signatures"]
+    monza = next(s for s in sigs if s["official_name"] == "Autodromo Nazionale Monza")
+    pts = np.asarray(monza["path"], dtype=np.float64)
+    # Add realistic +/-2m racing-line offset
+    match = identify_gt7_track(pts[:, 0] + 1.5, pts[:, 1] - 1.5, lap_length_m=5756.0, full_lap=True)
+    assert match is not None
+    assert match.track_name == "Autodromo Nazionale Monza"
+    assert abs(match.length_m - 5756.0) < 10.0
+
+    # Partial mid-lap identification (~40 points) also succeeds live on Lap 1
+    partial = identify_gt7_track(pts[:40, 0], pts[:40, 1], full_lap=False)
+    assert partial is not None
+    assert "Monza" in partial.track_name

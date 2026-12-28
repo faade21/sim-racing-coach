@@ -153,8 +153,63 @@ def _save_wav(path: Path, pcm: np.ndarray, sample_rate: int) -> Path:
 class PitRadioService:
     """
     Post-lap pit radio service supporting Gemini Cloud TTS & OpenAI-compatible TTS
-    with consistent male/female voice anchoring and authentic motorsport radio DSP.
+    with consistent male/female voice anchoring, authentic motorsport radio DSP,
+    and automatic local Windows SAPI5 fallback if Cloud TTS hits quota/offline errors.
     """
+
+    def __init__(self) -> None:
+        self.last_tts_backend: str = ""
+
+    def _synthesize_windows_sapi_fallback(self, text: str, gender: str) -> Optional[tuple[bytes, str]]:
+        """Offline/Quota-safe local Windows TTS fallback routed through the same GT3 radio DSP."""
+        if sys.platform != "win32":
+            return None
+        import base64
+        import subprocess
+        import tempfile
+
+        tmp_path: Optional[Path] = None
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tf:
+                tmp_path = Path(tf.name)
+            b64_text = base64.b64encode(text.strip().encode("utf-8")).decode("ascii")
+            want_female = "1" if gender == "female" else "0"
+            ps_script = (
+                "Add-Type -AssemblyName System.Speech; "
+                "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$voices = $s.GetInstalledVoices() | Where-Object { $_.Enabled }; "
+                "$de = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'de*' }; "
+                f"$wantF = ({want_female} -eq 1); "
+                "$pick = $null; "
+                "if ($de) { "
+                "  $pick = $de | Where-Object { if ($wantF) { $_.VoiceInfo.Gender -eq 'Female' } else { $_.VoiceInfo.Gender -eq 'Male' } } | Select-Object -First 1; "
+                "  if (-not $pick) { $pick = $de | Select-Object -First 1 } "
+                "} "
+                "if ($pick) { $s.SelectVoice($pick.VoiceInfo.Name) }; "
+                "$s.Rate = 1; "
+                f"$s.SetOutputToWaveFile('{str(tmp_path)}'); "
+                f"$txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_text}')); "
+                "$s.Speak($txt); "
+                "$s.Dispose();"
+            )
+            creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            proc = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
+                capture_output=True,
+                timeout=12,
+                creationflags=creation_flags,
+            )
+            if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 100:
+                return tmp_path.read_bytes(), "audio/wav"
+        except Exception as exc:
+            logger.warning("Local Windows TTS fallback failed: %s", exc)
+        finally:
+            if tmp_path and tmp_path.exists():
+                try:
+                    tmp_path.unlink()
+                except OSError:
+                    pass
+        return None
 
     def _synthesize_openai_compatible(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
         st = settings.get_ai_settings()
@@ -238,14 +293,31 @@ class PitRadioService:
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
         try:
+            result: Optional[tuple[bytes, str]] = None
+            backend_used = ""
             if st.tts_provider == "openai_compatible":
-                result = self._synthesize_openai_compatible(text, voice)
+                try:
+                    result = self._synthesize_openai_compatible(text, voice)
+                    if result is not None:
+                        backend_used = "openai"
+                except Exception as exc:
+                    logger.warning("OpenAI-compatible TTS failed, trying local fallback: %s", exc)
             else:
                 result = self._synthesize_gemini(text, voice)
+                if result is not None:
+                    backend_used = "gemini"
+
+            # Automatic local Windows SAPI5 fallback (e.g. if Gemini hits 429 daily TTS quota)
+            if result is None:
+                result = self._synthesize_windows_sapi_fallback(text, st.tts_voice_gender)
+                if result is not None:
+                    backend_used = "windows_fallback"
+                    logger.info("Pit radio synthesized via local Windows SAPI fallback (with GT3 radio DSP).")
 
             if result is None:
                 return None
 
+            self.last_tts_backend = backend_used
             raw_bytes, mime = result
             pcm, sr = _decode_audio_to_mono_pcm(raw_bytes, mime, default_sr=24000)
             processed = apply_pit_radio_dsp(

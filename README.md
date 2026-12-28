@@ -12,7 +12,8 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
 ## ✨ Features im Überblick
 
 ### 📊 1. Telemetrie- & Kurven-Analyse-Dashboard
-- **Deterministische 2-Meter-Distanzanalyse:** Jede Runde wird auf ein exaktes 2-m-Distanzraster resampled (inkl. 3D-Koordinaten-Fallback für Gran Turismo 7) und lokal in **SQLite + Apache Parquet** gespeichert.
+- **Deterministische 2-Meter-Distanzanalyse & Live-Follow:** Jede Runde wird auf ein exaktes 2-m-Distanzraster resampled (inkl. 3D-Koordinaten-Fallback für Gran Turismo 7) und lokal in **SQLite + Apache Parquet** gespeichert. Mit **Live-Follow** springt die Analyse nach jeder beendeten Runde automatisch während der Fahrt weiter.
+- **Gran Turismo 7 Auto- & Streckenerkennung:** Eingebundene GT7-Datenbank (**584 Fahrzeuge** + **87 Strecken-Koordinatensignaturen**, basierend auf *gt7-datalogger* / MIT) erkennt GT7-Fahrzeugnummern (z. B. `3600` → *Porsche 911 GT3 R (992) '22*) und GT7-Strecken (z. B. *Autodromo Nazionale Monza* inkl. Kurvennamen) automatisch aus der 3D-Telemetrie.
 - **Automatische Kurvenerkennung & Fehler-Engine:** Erkennt automatisch Anbremszone, Apex und Exit und berechnet Bremspunkt-Versatz (m), Coasting-Dauer (s), Trail-Braking-Score, Apex-/Exit-Speed, ABS-/TC-Eingriffe sowie Reifentemperatur-Trends.
 - **PB-Selbstcheck:** Auch deine schnellste Runde wird analysiert – auf absolute Technik-Hebel (Coasting, Trail-Braking, ABS/TC).
 - **Synchronisierte Telemetrie-Graphen:** 4 gekoppelte Kanäle (Zeit-Delta, Speed, Gas/Bremse + ABS/TC, Gang/Lenkwinkel) mit Zoom & Kurven-Fokus sowie interaktiver **2D-Streckenkarte**.

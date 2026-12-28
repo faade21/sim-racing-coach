@@ -8,6 +8,12 @@ from typing import Awaitable, Callable, Optional
 import numpy as np
 import pandas as pd
 
+from app.analysis.gt7_catalog import (
+    identify_gt7_track,
+    is_gt7_game,
+    is_placeholder_track,
+    resolve_gt7_car,
+)
 from app.models import TelemetryFrame
 from app.storage.db import Database
 from app.storage.parquet_store import save_lap_trace
@@ -65,6 +71,11 @@ class LapSlicer:
         self._last_frame: Optional[TelemetryFrame] = None
         self._lap_counter: int = 0
         self._estimated_track_length_m: float = 0.0
+        self._is_gt7_session: bool = False
+        self._track_identified_partial: bool = False
+        self._track_identified_full: bool = False
+        self.current_track_name: str = ""
+        self.current_car_model: str = ""
 
     async def process_frame(self, frame: TelemetryFrame) -> Optional[int]:
         if frame.is_replay:
@@ -100,14 +111,27 @@ class LapSlicer:
         self._session_key = key
         self._lap_counter = 0
         self._estimated_track_length_m = max(frame.track_length_m, 0.0)
+        self._is_gt7_session = is_gt7_game(frame.game)
+        self._track_identified_partial = not is_placeholder_track(key[1], frame.track_name or key[1])
+        self._track_identified_full = self._track_identified_partial
+
+        car_model = frame.car_model or key[2]
+        car_class = frame.car_class
+        if self._is_gt7_session:
+            car_model, car_class = resolve_gt7_car(key[2], car_model, car_class)
+
+        track_name = frame.track_name or key[1]
+        self.current_track_name = track_name
+        self.current_car_model = car_model
+
         self._session_id = self.db.create_session(
             game=frame.game,
             track_id=key[1],
-            track_name=frame.track_name or key[1],
+            track_name=track_name,
             track_length_m=self._estimated_track_length_m,
             car_id=key[2],
-            car_model=frame.car_model or key[2],
-            car_class=frame.car_class,
+            car_model=car_model,
+            car_class=car_class,
             session_type=frame.session_type,
             driver_label=key[3],
         )
@@ -117,8 +141,8 @@ class LapSlicer:
             "Started new telemetry session #%s (%s | %s | %s | driver=%s)",
             self._session_id,
             key[0],
-            key[1],
-            key[2],
+            track_name,
+            car_model,
             key[3] or "Nicht angemeldet",
         )
 
@@ -165,6 +189,37 @@ class LapSlicer:
         self._buf.frames.append(frame)
         self._buf.cum_dist_m.append(dist)
 
+        # Live GT7 track identification during Lap 1 (every 30 frames once >150m driven)
+        if (
+            self._is_gt7_session
+            and not self._track_identified_partial
+            and self._session_id is not None
+            and len(self._buf.frames) >= 45
+            and len(self._buf.frames) % 30 == 0
+            and dist > 150.0
+        ):
+            xs = np.array([f.pos_x or 0.0 for f in self._buf.frames], dtype=np.float64)
+            zs = np.array([f.pos_z or 0.0 for f in self._buf.frames], dtype=np.float64)
+            match = identify_gt7_track(xs, zs, full_lap=False)
+            if match:
+                self._track_identified_partial = True
+                self.current_track_name = match.track_name
+                if match.length_m > 300.0:
+                    self._estimated_track_length_m = match.length_m
+                self.db.update_session_metadata(
+                    self._session_id,
+                    track_id=match.track_id,
+                    track_name=match.track_name,
+                    track_length_m=match.length_m,
+                )
+                logger.info(
+                    "Live-identified GT7 track for session #%s: %s (%.0fm, err=%.1fm)",
+                    self._session_id,
+                    match.track_name,
+                    match.length_m,
+                    match.mean_error_m,
+                )
+
     def _is_lap_transition(self, prev: TelemetryFrame, curr: TelemetryFrame) -> bool:
         assert self._buf is not None
         if len(self._buf.frames) < 40:
@@ -209,17 +264,46 @@ class LapSlicer:
         if lap_time_s < 15.0:
             return None
 
+        # Full-lap GT7 track disambiguation (e.g. Monza vs Monza No Chicane) + official length
+        if self._is_gt7_session and not self._track_identified_full:
+            xs = np.array([f.pos_x or 0.0 for f in frames], dtype=np.float64)
+            zs = np.array([f.pos_z or 0.0 for f in frames], dtype=np.float64)
+            cum_len = self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else None
+            match = identify_gt7_track(xs, zs, lap_length_m=cum_len, full_lap=True)
+            if match:
+                self._track_identified_partial = True
+                self._track_identified_full = True
+                self.current_track_name = match.track_name
+                if match.length_m > 300.0:
+                    self._estimated_track_length_m = match.length_m
+                self.db.update_session_metadata(
+                    self._session_id,
+                    track_id=match.track_id,
+                    track_name=match.track_name,
+                    track_length_m=match.length_m,
+                )
+                logger.info(
+                    "Confirmed GT7 track for session #%s: %s (%.0fm, err=%.1fm)",
+                    self._session_id,
+                    match.track_name,
+                    match.length_m,
+                    match.mean_error_m,
+                )
+
         # Determine track length
-        track_len = max(
-            next_frame.track_length_m,
-            self._estimated_track_length_m,
-            self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else 0.0,
-        )
-        if track_len < 300.0:
-            return None
-        if track_len > self._estimated_track_length_m:
-            self._estimated_track_length_m = track_len
-            self.db.update_session_track_length(self._session_id, round(track_len, 1))
+        if self._is_gt7_session and self._track_identified_full and self._estimated_track_length_m > 300.0:
+            track_len = self._estimated_track_length_m
+        else:
+            track_len = max(
+                next_frame.track_length_m,
+                self._estimated_track_length_m,
+                self._buf.cum_dist_m[-1] if self._buf.cum_dist_m else 0.0,
+            )
+            if track_len < 300.0:
+                return None
+            if track_len > self._estimated_track_length_m:
+                self._estimated_track_length_m = track_len
+                self.db.update_session_track_length(self._session_id, round(track_len, 1))
 
         # Build distance axis (prefer TrackPositionPercent/Meters, fallback to cum_dist_m for GT7)
         pcts = np.array([f.track_pos_pct for f in frames], dtype=np.float64)

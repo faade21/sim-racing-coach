@@ -60,6 +60,10 @@ export interface LiveTelemetrySnapshot {
   wheel_event_kind?: string
   wheel_event_message?: string
   active_rig_driver?: string
+  latest_session_id?: number | null
+  latest_lap_id?: number | null
+  latest_lap_number?: number
+  latest_debrief_lap_id?: number | null
 }
 
 export interface LapSummary {
@@ -194,6 +198,10 @@ export interface LiveStatus {
   wheel_event_kind?: string
   wheel_event_message?: string
   active_rig_driver?: string
+  latest_session_id?: number | null
+  latest_lap_id?: number | null
+  latest_lap_number?: number
+  latest_debrief_lap_id?: number | null
 }
 
 export interface AISettingsPublic {
