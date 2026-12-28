@@ -60,10 +60,17 @@ class TelemetryUDPReceiver:
         self._cmd_last_mono: dict[str, float] = {}
         self.last_radio_script: str = ""
         self.last_radio_audio_url: Optional[str] = None
+        self.last_radio_seq: int = 0
         self.latest_session_id: Optional[int] = None
         self.latest_lap_id: Optional[int] = None
         self.latest_lap_number: int = 0
         self.latest_debrief_lap_id: Optional[int] = None
+
+    def notify_radio_broadcast(self, script: str, audio_url: Optional[str]) -> None:
+        self.last_radio_script = script
+        self.last_radio_audio_url = audio_url
+        if audio_url:
+            self.last_radio_seq += 1
 
     def notify_lap_saved(self, session_id: int, lap_id: int, lap_number: int) -> None:
         self.latest_session_id = session_id
@@ -308,6 +315,7 @@ class TelemetryUDPReceiver:
             active_voice=voice,
             last_radio_script=self.last_radio_script,
             last_radio_audio_url=self.last_radio_audio_url,
+            last_radio_seq=self.last_radio_seq,
             wheel_event_id=self._wheel_event_id,
             wheel_event_kind=self._wheel_event_kind,
             wheel_event_message=self._wheel_event_message,
@@ -350,6 +358,8 @@ class TelemetryUDPReceiver:
             "tyre_temp_rl": round(f.tyre_temp_rl, 1) if f else 0.0,
             "tyre_temp_rr": round(f.tyre_temp_rr, 1) if f else 0.0,
             "last_radio_script": self.last_radio_script,
+            "last_radio_audio_url": self.last_radio_audio_url,
+            "last_radio_seq": self.last_radio_seq,
             "radio_muted_by_wheel": self._wheel_radio_muted,
             "wheel_event_id": self._wheel_event_id,
             "wheel_event_kind": self._wheel_event_kind,

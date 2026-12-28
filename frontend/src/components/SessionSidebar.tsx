@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import {
   Car,
+  Clock,
   Download,
   Flag,
   Gauge,
@@ -51,6 +52,20 @@ const SIM_FILTERS = [
   { id: 'LMU', label: 'LMU' },
   { id: 'GranTurismo7', label: 'GT7' },
 ]
+
+function formatSessionTimestamp(iso: string): { short: string; full: string } {
+  if (!iso) return { short: '', full: '' }
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return { short: '', full: '' }
+  const dd = String(d.getDate()).padStart(2, '0')
+  const mm = String(d.getMonth() + 1).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const min = String(d.getMinutes()).padStart(2, '0')
+  return {
+    short: `${dd}.${mm}. ${hh}:${min}`,
+    full: d.toLocaleString('de-DE'),
+  }
+}
 
 export const SessionSidebar: React.FC<Props> = ({
   sessions,
@@ -235,10 +250,22 @@ export const SessionSidebar: React.FC<Props> = ({
                       {formatLapTime(s.best_lap_time_s)}
                     </span>
                   </div>
+                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
+                    <span
+                      className="inline-flex items-center gap-1 tabular-nums"
+                      title={`Gestartet: ${formatSessionTimestamp(s.started_at).full}`}
+                    >
+                      <Clock className="w-2.5 h-2.5 shrink-0" />
+                      {formatSessionTimestamp(s.started_at).short || '—'}
+                    </span>
+                    <span className="shrink-0">
+                      {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
+                    </span>
+                  </div>
                   <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
                     <div className="flex items-center gap-1 min-w-0">
                       {s.driver_label ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[130px]">
+                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[140px]">
                           <User className="w-2.5 h-2.5 shrink-0" />
                           <span className="truncate">{s.driver_label}</span>
                         </span>
@@ -267,9 +294,7 @@ export const SessionSidebar: React.FC<Props> = ({
                         </>
                       )}
                     </div>
-                    <span className="text-slate-500 shrink-0">
-                      {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
-                    </span>
+                    {s.is_demo && <span className="text-[9px] text-slate-500">Demo</span>}
                   </div>
                 </div>
               </div>

@@ -55,6 +55,8 @@ export interface LiveTelemetrySnapshot {
   tyre_temp_rl: number
   tyre_temp_rr: number
   last_radio_script: string
+  last_radio_audio_url?: string | null
+  last_radio_seq?: number
   radio_muted_by_wheel?: boolean
   wheel_event_id?: number
   wheel_event_kind?: string
@@ -194,6 +196,7 @@ export interface LiveStatus {
   active_voice: string
   last_radio_script: string
   last_radio_audio_url: string | null
+  last_radio_seq?: number
   wheel_event_id?: number
   wheel_event_kind?: string
   wheel_event_message?: string

@@ -83,8 +83,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 plan.audio_url = f"/api/audio/{Path(wav_path).name}"
                 race_engine.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
             if receiver:
-                receiver.last_radio_script = plan.radio_summary
-                receiver.last_radio_audio_url = plan.audio_url
+                receiver.notify_radio_broadcast(plan.radio_summary, plan.audio_url)
                 receiver.send_simhub_feedback(tip=plan.radio_summary, delta=plan.recommended_plan)
             if wav_path:
                 radio.play_wav_locally(wav_path)
@@ -114,8 +113,8 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 wav_path = radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
 
             if receiver:
-                receiver.last_radio_script = alert.radio_script
-                receiver.last_radio_audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                receiver.notify_radio_broadcast(alert.radio_script, audio_url)
                 receiver.send_simhub_feedback(tip=alert.radio_script, delta=alert.kind)
             if wav_path:
                 radio.play_wav_locally(wav_path)
@@ -158,30 +157,42 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
         ref_id = db.get_best_reference_lap_id(session_id, exclude_lap_id=lap_id, all_time=False)
         if ref_id is None:
-            if receiver:
-                receiver.send_simhub_feedback(tip="Erste Referenzrunde gespeichert!", delta="REF")
-            return
+            # Fallback 1: Compare against all-time best on same track & car (great on Lap 1 of a new stint!)
+            ref_id = db.get_best_reference_lap_id(session_id, exclude_lap_id=lap_id, all_time=True)
+        if ref_id is None:
+            # Fallback 2: PB self-check on the very first lap ever on this combo
+            ref_id = lap_id
 
         session = db.get_session(session_id)
         laps = db.list_laps(session_id)
         lap_map = {l.id: l for l in laps}
         ref_row = db.get_lap_row(ref_id)
-        if not session or not lap_row or not ref_row or lap_id not in lap_map or ref_id not in lap_map:
+        if not session or not lap_row or not ref_row or lap_id not in lap_map:
             return
+        ref_summary = lap_map.get(ref_id)
+        if ref_summary is None:
+            ref_laps = db.list_laps(ref_row["session_id"])
+            ref_summary = next((l for l in ref_laps if l.id == ref_id), lap_map[lap_id])
 
         def _run_analysis_and_radio() -> None:
+            from app.config import resolve_voice_name
+
+            st = settings.get_ai_settings()
+            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+            audio_stem = f"lap_{lap_id}_ref_{ref_id}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+
             comp = analyze_lap_comparison(
                 session=session,
                 lap=lap_map[lap_id],
-                reference_lap=lap_map[ref_id],
+                reference_lap=ref_summary,
                 lap_df=load_lap_trace(lap_row["parquet_path"]),
                 ref_df=load_lap_trace(ref_row["parquet_path"]),
-                max_focus_corners=settings.get_ai_settings().pit_radio_max_focus_corners,
+                max_focus_corners=st.pit_radio_max_focus_corners,
             )
             debrief = coach.generate_lap_debrief(comp)
             wav_path = radio.synthesize_radio_wav(
                 debrief["radio_script"],
-                filename_stem=f"lap_{lap_id}_ref_{ref_id}",
+                filename_stem=audio_stem,
             )
             db.save_debrief(
                 lap_id=lap_id,
@@ -195,8 +206,8 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             )
 
             if receiver:
-                receiver.last_radio_script = debrief["radio_script"]
-                receiver.last_radio_audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
+                receiver.notify_radio_broadcast(debrief["radio_script"], audio_url)
                 receiver.notify_debrief_ready(lap_id)
                 receiver.send_simhub_feedback(
                     tip=debrief["radio_script"],
@@ -265,7 +276,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.4.1",
+        version="0.4.2",
         lifespan=lifespan,
     )
     app.add_middleware(

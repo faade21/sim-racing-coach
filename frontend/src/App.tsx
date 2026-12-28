@@ -24,6 +24,7 @@ import {
   User,
   UserPlus,
   UserX,
+  Volume2,
   VolumeX,
   X,
 } from 'lucide-react'
@@ -179,6 +180,13 @@ export default function App() {
       return true
     }
   })
+  const [browserAudioEnabled, setBrowserAudioEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('simcoach_browser_audio_v1') === '1'
+    } catch {
+      return false
+    }
+  })
   const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
@@ -186,6 +194,8 @@ export default function App() {
   const lastWheelEventIdRef = useRef<number | null>(null)
   const lastLiveLapIdRef = useRef<number | null>(null)
   const lastDebriefLapIdRef = useRef<number | null>(null)
+  const lastRadioSeqRef = useRef<number | null>(null)
+  const liveRadioAudioRef = useRef<HTMLAudioElement>(null)
   const wheelToastTimerRef = useRef<number | null>(null)
 
   const handleWheelEvent = useCallback(
@@ -258,11 +268,55 @@ export default function App() {
     setAppView(view)
     if (!canEdit) return
     try {
-      await api.updateRaceConfig({ mode: view === 'race' ? 'race' : 'auto' })
+      // Explicit practice vs race sync so Analyse ALWAYS delivers Coaching Pit Radio (never stuck in race mode!)
+      await api.updateRaceConfig({ mode: view === 'race' ? 'race' : 'practice' })
     } catch {
       // ignore if backend restarting
     }
   }
+
+  // Keep backend radio mode aligned with the restored UI view on load
+  useEffect(() => {
+    if (!auth || !canEdit) return
+    api.updateRaceConfig({ mode: appView === 'race' ? 'race' : 'practice' }).catch(() => {})
+  }, [auth, canEdit, appView])
+
+  const toggleBrowserAudio = () => {
+    const next = !browserAudioEnabled
+    setBrowserAudioEnabled(next)
+    try {
+      localStorage.setItem('simcoach_browser_audio_v1', next ? '1' : '0')
+    } catch {
+      // ignore
+    }
+    // Unlock HTML5 Audio autoplay policy on user gesture
+    if (next && liveRadioAudioRef.current) {
+      liveRadioAudioRef.current.muted = false
+      if (live?.last_radio_audio_url) {
+        liveRadioAudioRef.current.src = live.last_radio_audio_url
+        liveRadioAudioRef.current.play().catch(() => {})
+      }
+    }
+  }
+
+  // Auto-play incoming live Pit Radio WAV directly in the browser (works on LAN laptops/tablets too!)
+  useEffect(() => {
+    const seq = live?.last_radio_seq ?? 0
+    const url = live?.last_radio_audio_url
+    if (lastRadioSeqRef.current === null) {
+      lastRadioSeqRef.current = seq
+      return
+    }
+    if (!seq || seq <= lastRadioSeqRef.current) return
+    lastRadioSeqRef.current = seq
+
+    if (browserAudioEnabled && url && liveRadioAudioRef.current) {
+      const el = liveRadioAudioRef.current
+      el.src = url
+      el.currentTime = 0
+      el.play().catch(() => {})
+    }
+  }, [live?.last_radio_seq, live?.last_radio_audio_url, browserAudioEnabled])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
@@ -631,7 +685,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.4.1
+              v0.4.2
             </span>
           </div>
 
@@ -842,6 +896,21 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {/* Browser Live Audio Auto-Play Toggle (ideal for LAN tablets/laptops & headsets) */}
+          <button
+            type="button"
+            onClick={toggleBrowserAudio}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
+              browserAudioEnabled
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+            }`}
+            title="Spielt neuen Boxenfunk sofort automatisch in diesem Browser ab (auch auf Zweitgeräten im LAN)"
+          >
+            {browserAudioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+            Browser-Ton: {browserAudioEnabled ? 'EIN' : 'AUS'}
+          </button>
 
           {/* Post-Lap Pit Radio Toggle (Driver only) */}
           {canEdit && (
@@ -1464,6 +1533,8 @@ export default function App() {
           </button>
         </div>
       )}
+      {/* Hidden Live Browser Pit-Radio Audio Player */}
+      <audio ref={liveRadioAudioRef} className="hidden" />
     </div>
   )
 }
