@@ -45,9 +45,15 @@ class TelemetryUDPReceiver:
         self._last_packet_mono: float = 0.0
         self._feedback_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._queue: asyncio.Queue[TelemetryFrame] = asyncio.Queue(maxsize=256)
+        self._command_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=32)
         self._worker_task: Optional[asyncio.Task] = None
+        self._command_worker_task: Optional[asyncio.Task] = None
 
         self.radio_enabled: bool = settings.get_ai_settings().pit_radio_enabled
+        self._wheel_radio_muted: bool = False
+        self._wheel_event_id: int = 0
+        self._wheel_event_kind: str = ""
+        self._wheel_event_message: str = ""
         self.last_radio_script: str = ""
         self.last_radio_audio_url: Optional[str] = None
 
@@ -58,6 +64,7 @@ class TelemetryUDPReceiver:
             local_addr=(settings.telemetry_udp_host, settings.telemetry_udp_port),
         )
         self._worker_task = asyncio.create_task(self._worker_loop())
+        self._command_worker_task = asyncio.create_task(self._command_worker_loop())
         logger.info(
             "Listening for SimHub UDP telemetry on %s:%s",
             settings.telemetry_udp_host,
@@ -65,24 +72,67 @@ class TelemetryUDPReceiver:
         )
 
     async def stop(self) -> None:
-        if self._worker_task:
-            self._worker_task.cancel()
-            try:
-                await self._worker_task
-            except asyncio.CancelledError:
-                pass
+        for task in (self._worker_task, self._command_worker_task):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
         if self._transport:
             self._transport.close()
         self._feedback_sock.close()
 
+    def _record_wheel_event(self, kind: str, message: str) -> None:
+        self._wheel_event_id += 1
+        self._wheel_event_kind = kind
+        self._wheel_event_message = message
+        logger.info("Wheel command #%s [%s]: %s", self._wheel_event_id, kind, message)
+
     def handle_datagram(self, data: bytes) -> None:
+        try:
+            payload = json.loads(data.decode("utf-8"))
+        except Exception as exc:
+            logger.debug("Dropped malformed UDP packet: %s", exc)
+            return
+
+        # Instant wheel command packet (works even in menu/pause/standby!)
+        if payload.get("type") == "command":
+            cmd = str(payload.get("command") or "")
+            muted = bool(payload.get("radio_muted", self._wheel_radio_muted))
+            seq = int(payload.get("strategy_request_seq", 0))
+            self._wheel_radio_muted = muted
+
+            if cmd == "toggle_radio_mute":
+                msg = (
+                    "Lenkrad: Boxenfunk stummgeschaltet"
+                    if muted
+                    else "Lenkrad: Boxenfunk wieder aktiv"
+                )
+                self._record_wheel_event("toggle_radio_mute", msg)
+                self.send_simhub_feedback(tip=None, delta=None)
+            elif cmd == "request_strategy_update":
+                if self.race_engine is not None:
+                    self.race_engine.mark_strategy_seq(seq)
+                self._record_wheel_event(
+                    "request_strategy_update",
+                    "Lenkrad: KI-Strategie-Update (Plan A/B/C) ausgelöst",
+                )
+                self.send_simhub_feedback(tip=None, delta=None)
+                if self._command_queue.full():
+                    try:
+                        self._command_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                self._command_queue.put_nowait({"command": cmd, "radio_muted": muted, "seq": seq})
+            return
+
         now = time.monotonic()
         self._last_packet_mono = now
         self._total_packets += 1
         self._packet_times.append(now)
 
         try:
-            payload = json.loads(data.decode("utf-8"))
             # Coalesce null string fields quickly and construct without full Pydantic overhead at 30Hz
             for k in (
                 "game",
@@ -103,6 +153,7 @@ class TelemetryUDPReceiver:
                     payload[k] = ""
             frame = TelemetryFrame.model_construct(**payload)
             self._last_frame = frame
+            self._wheel_radio_muted = bool(frame.radio_muted)
             if self._queue.full():
                 try:
                     self._queue.get_nowait()
@@ -111,6 +162,19 @@ class TelemetryUDPReceiver:
             self._queue.put_nowait(frame)
         except Exception as exc:
             logger.debug("Dropped malformed UDP telemetry packet: %s", exc)
+
+    async def _command_worker_loop(self) -> None:
+        while True:
+            cmd = await self._command_queue.get()
+            try:
+                if cmd.get("command") == "request_strategy_update" and self.on_live_tactical_trigger is not None:
+                    await self.on_live_tactical_trigger(
+                        "Lenkrad-Taste: Aktuelles Strategie-Update",
+                        True,
+                        bool(cmd.get("radio_muted", False)),
+                    )
+            except Exception as exc:
+                logger.exception("Error handling instant wheel command: %s", exc)
 
     async def _worker_loop(self) -> None:
         last_heartbeat = 0.0
@@ -172,12 +236,15 @@ class TelemetryUDPReceiver:
             brake=round(f.brake, 1) if f else 0.0,
             track_pos_pct=round(f.track_pos_pct * 100.0, 1) if f else 0.0,
             radio_enabled=self.radio_enabled,
-            radio_muted_by_wheel=bool(f.radio_muted) if f else False,
+            radio_muted_by_wheel=self._wheel_radio_muted,
             gemini_configured=settings.has_valid_ai_key(),
             active_model=ai_st.ai_model,
             active_voice=voice,
             last_radio_script=self.last_radio_script,
             last_radio_audio_url=self.last_radio_audio_url,
+            wheel_event_id=self._wheel_event_id,
+            wheel_event_kind=self._wheel_event_kind,
+            wheel_event_message=self._wheel_event_message,
         )
 
     def get_live_telemetry_snapshot(self) -> dict:
@@ -211,4 +278,8 @@ class TelemetryUDPReceiver:
             "tyre_temp_rl": round(f.tyre_temp_rl, 1) if f else 0.0,
             "tyre_temp_rr": round(f.tyre_temp_rr, 1) if f else 0.0,
             "last_radio_script": self.last_radio_script,
+            "radio_muted_by_wheel": self._wheel_radio_muted,
+            "wheel_event_id": self._wheel_event_id,
+            "wheel_event_kind": self._wheel_event_kind,
+            "wheel_event_message": self._wheel_event_message,
         }

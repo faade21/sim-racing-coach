@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BarChart3,
@@ -24,6 +24,7 @@ import {
   User,
   UserX,
   VolumeX,
+  X,
 } from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
 import { CoachPanel } from './components/CoachPanel'
@@ -170,6 +171,36 @@ export default function App() {
   const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
+  const [wheelToast, setWheelToast] = useState<{ kind: string; message: string } | null>(null)
+  const lastWheelEventIdRef = useRef<number | null>(null)
+  const wheelToastTimerRef = useRef<number | null>(null)
+
+  const handleWheelEvent = useCallback(
+    (eventId: number, kind: string, message: string, radioMuted?: boolean) => {
+      if (!eventId) return
+      // First observation on page load: sync silently without replaying old toast
+      if (lastWheelEventIdRef.current === null) {
+        lastWheelEventIdRef.current = eventId
+        return
+      }
+      if (eventId <= lastWheelEventIdRef.current) return
+      lastWheelEventIdRef.current = eventId
+
+      if (typeof radioMuted === 'boolean') {
+        setLive((prev) => (prev ? { ...prev, radio_muted_by_wheel: radioMuted } : prev))
+      }
+      if (message) {
+        setWheelToast({ kind, message })
+        if (wheelToastTimerRef.current !== null) {
+          window.clearTimeout(wheelToastTimerRef.current)
+        }
+        wheelToastTimerRef.current = window.setTimeout(() => {
+          setWheelToast(null)
+        }, 4500)
+      }
+    },
+    []
+  )
 
   const canEdit = auth ? auth.can_edit : true
   const isLocked = Boolean(auth && auth.role === 'anonymous')
@@ -239,25 +270,37 @@ export default function App() {
     })
   }
 
-  // Poll live SimHub status every 2.5s
+  // Poll live SimHub status every 1s (picks up instant wheel commands in both Analyse & Race Mode)
   useEffect(() => {
     if (isLocked) return
     let active = true
     const poll = async () => {
       try {
         const s = await api.getLiveStatus()
-        if (active) setLive(s)
+        if (active) {
+          setLive(s)
+          if (s.wheel_event_id) {
+            handleWheelEvent(
+              s.wheel_event_id,
+              s.wheel_event_kind || '',
+              s.wheel_event_message || '',
+              s.radio_muted_by_wheel
+            )
+          } else if (lastWheelEventIdRef.current === null) {
+            lastWheelEventIdRef.current = 0
+          }
+        }
       } catch {
         // Backend starting or unauthorized
       }
     }
     poll()
-    const timer = setInterval(poll, 2500)
+    const timer = setInterval(poll, 1000)
     return () => {
       active = false
       clearInterval(timer)
     }
-  }, [isLocked])
+  }, [isLocked, handleWheelEvent])
 
   const loadSessionsAndRefs = useCallback(async () => {
     if (isLocked) return
@@ -489,7 +532,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.2.0
+              v0.2.1
             </span>
           </div>
 
@@ -737,6 +780,7 @@ export default function App() {
           <LiveBoard
             collapsed={panels.liveCollapsed}
             onToggleCollapse={() => togglePanel('liveCollapsed')}
+            onWheelEvent={handleWheelEvent}
           />
 
           {!comparison ? (
@@ -1147,6 +1191,43 @@ export default function App() {
           onClose={isLocked ? undefined : () => setShowLoginModal(false)}
           onLoggedIn={handleAuthChanged}
         />
+      )}
+
+      {/* Instant Steering-Wheel Command Toast Feedback */}
+      {wheelToast && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
+          <div
+            className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
+              wheelToast.kind === 'request_strategy_update'
+                ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
+                : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+            }`}
+          >
+            {wheelToast.kind === 'request_strategy_update' ? (
+              <Sparkles className="w-4 h-4" />
+            ) : live?.radio_muted_by_wheel ? (
+              <VolumeX className="w-4 h-4" />
+            ) : (
+              <Radio className="w-4 h-4" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] uppercase tracking-wider font-bold text-cyan-300">
+              SimHub Lenkrad-Befehl
+            </div>
+            <div className="text-xs font-semibold text-slate-100 mt-0.5">
+              {wheelToast.message}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setWheelToast(null)}
+            className="text-slate-400 hover:text-slate-200 p-1 shrink-0"
+            title="Schließen"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       )}
     </div>
   )

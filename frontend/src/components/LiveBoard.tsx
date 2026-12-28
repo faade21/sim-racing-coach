@@ -6,10 +6,13 @@ import type { LiveTelemetrySnapshot } from '../types'
 interface Props {
   collapsed: boolean
   onToggleCollapse: () => void
+  onWheelEvent?: (eventId: number, kind: string, message: string, radioMuted: boolean) => void
 }
 
-export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse }) => {
+export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWheelEvent }) => {
   const [snap, setSnap] = useState<LiveTelemetrySnapshot | null>(null)
+  const onWheelEventRef = React.useRef(onWheelEvent)
+  onWheelEventRef.current = onWheelEvent
 
   useEffect(() => {
     let ws: WebSocket | null = null
@@ -24,7 +27,16 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse }) => {
       ws = new WebSocket(`${proto}//${window.location.host}/api/ws/live${qs}`)
       ws.onmessage = (ev) => {
         try {
-          setSnap(JSON.parse(ev.data) as LiveTelemetrySnapshot)
+          const parsed = JSON.parse(ev.data) as LiveTelemetrySnapshot
+          setSnap(parsed)
+          if (parsed.wheel_event_id && onWheelEventRef.current) {
+            onWheelEventRef.current(
+              parsed.wheel_event_id,
+              parsed.wheel_event_kind || '',
+              parsed.wheel_event_message || '',
+              Boolean(parsed.radio_muted_by_wheel)
+            )
+          }
         } catch {
           // ignore malformed frame
         }

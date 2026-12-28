@@ -294,3 +294,6 @@ class LiveStatus(BaseModel):
     active_voice: str = ""
     last_radio_script: str = ""
     last_radio_audio_url: Optional[str] = None
+    wheel_event_id: int = 0
+    wheel_event_kind: str = ""
+    wheel_event_message: str = ""

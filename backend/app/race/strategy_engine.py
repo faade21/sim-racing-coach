@@ -157,6 +157,7 @@ class RaceStrategyEngine:
         self._pit_window_plan_done: bool = False
         self._last_tactic_lap: int = 0
         self._last_strategy_req_seq: int = 0
+        self._strategy_seq_initialized: bool = False
         self._tactic_cooldown_mono: float = 0.0
 
         # Manual timer baseline when user sets manual time override
@@ -174,6 +175,12 @@ class RaceStrategyEngine:
         self._tactic_cooldown_mono = time.monotonic()
         return changed
 
+    def mark_strategy_seq(self, seq: int) -> None:
+        """Records a strategy request sequence already handled via instant UDP command."""
+        self._strategy_seq_initialized = True
+        if seq > self._last_strategy_req_seq:
+            self._last_strategy_req_seq = seq
+
     def check_live_tactical_trigger(self, frame: TelemetryFrame) -> Optional[tuple[str, bool]]:
         """
         Hands-free real-time tactical triggers (no clicking required):
@@ -181,6 +188,11 @@ class RaceStrategyEngine:
         - Full Course Yellow while a pit stop is still needed -> immediate FCY stop evaluation
         Returns (trigger_reason, force_speak) or None.
         """
+        # Sync initial seq on first frame after backend startup to avoid stale re-triggers
+        if not self._strategy_seq_initialized:
+            self._strategy_seq_initialized = True
+            self._last_strategy_req_seq = frame.strategy_request_seq
+
         # 1. Steering wheel button request (works even outside cooldown)
         if frame.strategy_request_seq > self._last_strategy_req_seq:
             self._last_strategy_req_seq = frame.strategy_request_seq

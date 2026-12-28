@@ -176,7 +176,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.2.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.2.1", "gemini_configured": settings.has_valid_ai_key()}
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)
@@ -472,8 +472,8 @@ def build_api_router(
             while True:
                 snap = receiver.get_live_telemetry_snapshot()
                 await ws.send_text(json.dumps(snap))
-                # 10 Hz while driving live, 1 Hz when offline/idle
-                await asyncio.sleep(0.1 if snap["simhub_connected"] else 1.0)
+                # 10 Hz while driving live, 4 Hz in standby so instant wheel commands arrive fast
+                await asyncio.sleep(0.1 if snap["simhub_connected"] else 0.25)
         except WebSocketDisconnect:
             return
         except Exception:

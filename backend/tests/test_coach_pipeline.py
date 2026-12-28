@@ -509,3 +509,66 @@ def test_race_config_persistence_and_driver_session_assignment(tmp_path: Path, m
         assert patched.status_code == 200
         assert patched.json()["driver_label"] == "Christian"
         assert client.get("/api/sessions?driver=__unassigned__", headers=headers).json() == []
+
+
+def test_instant_wheel_udp_commands_in_standby(tmp_path: Path, monkeypatch):
+    import json
+    from app.config import settings
+    from app.ingest.udp_receiver import TelemetryUDPReceiver
+    from app.race.strategy_engine import RaceStrategyEngine
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    db = Database(tmp_path / "wheel.db")
+    slicer = LapSlicer(db=db)
+    race_engine = RaceStrategyEngine()
+    triggered: list[tuple[str, bool, bool]] = []
+
+    async def on_tactic(reason: str, force_speak: bool, muted: bool) -> None:
+        triggered.append((reason, force_speak, muted))
+
+    receiver = TelemetryUDPReceiver(
+        lap_slicer=slicer,
+        race_engine=race_engine,
+        on_live_tactical_trigger=on_tactic,
+    )
+
+    # 1. Instant ToggleRadioMute in Standby (zero telemetry frames sent)
+    receiver.handle_datagram(
+        json.dumps(
+            {
+                "type": "command",
+                "command": "toggle_radio_mute",
+                "radio_muted": True,
+                "strategy_request_seq": 0,
+            }
+        ).encode("utf-8")
+    )
+    st = receiver.get_live_status()
+    assert st.simhub_connected is False
+    assert st.radio_muted_by_wheel is True
+    assert st.wheel_event_id == 1
+    assert st.wheel_event_kind == "toggle_radio_mute"
+    assert "stummgeschaltet" in st.wheel_event_message
+
+    # 2. Instant RequestStrategyUpdate in Standby -> queues callback & prevents duplicate trigger
+    receiver.handle_datagram(
+        json.dumps(
+            {
+                "type": "command",
+                "command": "request_strategy_update",
+                "radio_muted": False,
+                "strategy_request_seq": 2,
+            }
+        ).encode("utf-8")
+    )
+    st2 = receiver.get_live_status()
+    assert st2.radio_muted_by_wheel is False
+    assert st2.wheel_event_id == 2
+    assert st2.wheel_event_kind == "request_strategy_update"
+    assert not receiver._command_queue.empty()
+
+    # Subsequent telemetry frame carrying the same seq=2 MUST NOT double-trigger
+    dup_frame = TelemetryFrame(strategy_request_seq=2)
+    assert race_engine.check_live_tactical_trigger(dup_frame) is None

@@ -29,6 +29,7 @@ namespace SimRacingCoach.SimHubPlugin
         private static readonly double TicksToMs = 1000.0 / Stopwatch.Frequency;
 
         private readonly ConcurrentQueue<TelemetryFrame> _queue = new ConcurrentQueue<TelemetryFrame>();
+        private readonly ConcurrentQueue<string> _commandQueue = new ConcurrentQueue<string>();
         private readonly AutoResetEvent _frameAvailable = new AutoResetEvent(false);
 
         private volatile bool _running;
@@ -88,6 +89,33 @@ namespace SimRacingCoach.SimHubPlugin
                 Settings.RadioMuted = muted;
                 SaveSettingsNow();
             }
+            EnqueueCommand("toggle_radio_mute");
+            try
+            {
+                this.TriggerEvent("RadioMuteToggled");
+            }
+            catch
+            {
+            }
+        }
+
+        private void EnqueueCommand(string commandName)
+        {
+            try
+            {
+                string json = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{{\"type\":\"command\",\"command\":\"{0}\",\"radio_muted\":{1},\"strategy_request_seq\":{2}}}",
+                    commandName,
+                    _radioMuted ? "true" : "false",
+                    _strategyRequestSeq
+                );
+                _commandQueue.Enqueue(json);
+                _frameAvailable.Set();
+            }
+            catch
+            {
+            }
         }
 
         public void SaveSettingsNow()
@@ -127,6 +155,10 @@ namespace SimRacingCoach.SimHubPlugin
             this.AttachDelegate("LastLapDelta", delegate { return _lastLapDelta; });
             this.AttachDelegate("RadioMuted", delegate { return _radioMuted; });
 
+            // Native SimHub Events (visible in "Controls and Events -> Events" for LEDs / ShakeIt)
+            this.AddEvent("PitRadioReceived");
+            this.AddEvent("RadioMuteToggled");
+
             // Wheel-mappable SimHub action to mute/unmute post-lap pit radio
             this.AddAction("ToggleRadioMute", delegate(PluginManager pm, string actionName)
             {
@@ -138,6 +170,7 @@ namespace SimRacingCoach.SimHubPlugin
             this.AddAction("RequestStrategyUpdate", delegate(PluginManager pm, string actionName)
             {
                 Interlocked.Increment(ref _strategyRequestSeq);
+                EnqueueCommand("request_strategy_update");
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Wheel requested strategy update #" + _strategyRequestSeq);
             });
 
@@ -395,8 +428,21 @@ namespace SimRacingCoach.SimHubPlugin
                 IPEndPoint endpoint = new IPEndPoint(IPAddress.Parse(TargetHost), TelemetryUdpPort);
                 while (_running)
                 {
+                    string cmdJson;
                     TelemetryFrame frame;
-                    if (_queue.TryDequeue(out frame))
+                    if (_commandQueue.TryDequeue(out cmdJson))
+                    {
+                        try
+                        {
+                            byte[] cmdBytes = Encoding.UTF8.GetBytes(cmdJson);
+                            udp.Send(cmdBytes, cmdBytes.Length, endpoint);
+                        }
+                        catch
+                        {
+                            // Backend offline or transient socket error
+                        }
+                    }
+                    else if (_queue.TryDequeue(out frame))
                     {
                         try
                         {
@@ -437,7 +483,22 @@ namespace SimRacingCoach.SimHubPlugin
                         string line = lines[i].Trim();
                         if (line.StartsWith("tip="))
                         {
-                            _lastLapTip = line.Substring(4);
+                            string newTip = line.Substring(4);
+                            if (!string.IsNullOrEmpty(newTip) && !string.Equals(newTip, _lastLapTip, StringComparison.Ordinal))
+                            {
+                                _lastLapTip = newTip;
+                                try
+                                {
+                                    this.TriggerEvent("PitRadioReceived");
+                                }
+                                catch
+                                {
+                                }
+                            }
+                            else
+                            {
+                                _lastLapTip = newTip;
+                            }
                         }
                         else if (line.StartsWith("delta="))
                         {
