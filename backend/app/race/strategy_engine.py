@@ -112,6 +112,10 @@ class RaceStrategyState(BaseModel):
     # Recent Race Engineer Radio Alerts
     recent_alerts: list[RaceAlert] = Field(default_factory=list)
 
+    # Pit Confirm ("Box this lap" acknowledged via steering wheel or Pitwall)
+    pit_confirmed: bool = False
+    pit_confirm_checklist: str = ""
+
     # Latest hands-free Tactical Strategy Plan (auto-pushed over WS)
     latest_tactical_plan: Optional[dict] = None
     last_tactical_trigger: str = ""
@@ -159,6 +163,11 @@ class RaceStrategyEngine:
         self._last_strategy_req_seq: int = 0
         self._strategy_seq_initialized: bool = False
         self._tactic_cooldown_mono: float = 0.0
+
+        # Pit Confirm state ("Box this lap" confirmed from wheel / Pitwall)
+        self._pit_confirmed: bool = False
+        self._pit_confirm_checklist: str = ""
+        self._was_in_pit_lane: bool = False
 
         # Manual timer baseline when user sets manual time override
         self._manual_start_mono: float = time.monotonic()
@@ -235,6 +244,7 @@ class RaceStrategyEngine:
 
         if (
             not self._pit_window_plan_done
+            and not self._pit_confirmed
             and st.pit_stops_remaining > 0
             and st.fuel_laps_remaining <= st.config.safety_margin_laps + 4.0
         ):
@@ -304,10 +314,62 @@ class RaceStrategyEngine:
         self._recent_alerts.appendleft(alert)
         return alert
 
+    def set_pit_confirmed(self, confirmed: bool) -> RaceAlert:
+        """Toggles Pit Confirm ('Box this lap') vs 'Stay Out' and returns a crisp spoken checklist alert."""
+        self._pit_confirmed = confirmed
+        if confirmed:
+            st = self.get_state()
+            parts: list[str] = ["Box bestätigt."]
+            if st.refuel_required_l > 0.5:
+                parts.append(f"Nachtanken {st.refuel_required_l:.1f} Liter")
+            elif st.simhub_connected or st.is_simulated_demo:
+                parts.append("kein Nachtanken nötig")
+            if st.simhub_connected or st.is_simulated_demo:
+                parts.append("Reifen wechseln" if st.change_tyres_recommended else "ohne Reifenwechsel")
+            if st.pit_speed_limit_kmh and st.pit_speed_limit_kmh > 10:
+                parts.append(f"Speed-Limit {int(round(st.pit_speed_limit_kmh))} km/h")
+            if len(parts) == 1:
+                parts.append("Boxencrew ist bereit — Speed-Limit beachten")
+            checklist = parts[0] + " " + ", ".join(parts[1:]) + "."
+            self._pit_confirm_checklist = checklist
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="PIT_CONFIRMED",
+                    severity="info",
+                    title="BOX BESTÄTIGT — Crew bereit",
+                    radio_script=checklist,
+                    urgent=True,
+                )
+            )
+
+        self._pit_confirm_checklist = ""
+        return self._record_alert(
+            RaceAlert(
+                timestamp=_utc_hhmmss(),
+                kind="STAY_OUT",
+                severity="info",
+                title="STAY OUT — Boxenstopp abgebrochen",
+                radio_script="Verstanden, Stay Out. Du bleibst draußen.",
+                urgent=True,
+            )
+        )
+
+    def reset_pit_confirm_on_pit_exit(self) -> None:
+        """Auto-resets Pit Confirm once the driver leaves the pit lane for a fresh stint."""
+        self._pit_confirmed = False
+        self._pit_confirm_checklist = ""
+        self._pit_window_plan_done = False
+
     def process_live_frame(self, frame: TelemetryFrame) -> Optional[RaceAlert]:
         self._last_frame = frame
         self._last_frame_mono = time.monotonic()
         self._is_demo = False
+
+        in_pit_now = bool(frame.is_in_pit_lane or frame.is_in_pit)
+        if self._was_in_pit_lane and not in_pit_now and self._pit_confirmed:
+            self.reset_pit_confirm_on_pit_exit()
+        self._was_in_pit_lane = in_pit_now
 
         if not self.is_race_mode_active() or not self.config.urgent_flag_radio_enabled:
             return None
@@ -391,6 +453,10 @@ class RaceStrategyEngine:
         return self._build_post_lap_race_alert(state)
 
     def _build_post_lap_race_alert(self, state: RaceStrategyState) -> Optional[RaceAlert]:
+        # Suppress redundant BOX_NOW / PIT_SOON nagging once driver already confirmed Pit Stop!
+        if self._pit_confirmed:
+            return None
+
         # Priority 1: BOX THIS LAP
         if state.fuel_status == "box_now":
             tyre_txt = "Reifen wechseln" if state.change_tyres_recommended else "ohne Reifenwechsel"
@@ -584,6 +650,11 @@ class RaceStrategyEngine:
                 simhub_connected=False,
                 is_simulated_demo=False,
                 recent_alerts=list(self._recent_alerts),
+                pit_confirmed=self._pit_confirmed,
+                pit_confirm_checklist=self._pit_confirm_checklist,
+                latest_tactical_plan=self._latest_tactical_plan,
+                last_tactical_trigger=self._last_tactical_trigger,
+                last_tactical_updated_at=self._last_tactical_updated_at,
             )
 
         # Average lap time & fuel burn per lap
@@ -783,6 +854,8 @@ class RaceStrategyEngine:
             tyre_recommendation=tyre_rec,
             pressure_adjustments=press_adj,
             recent_alerts=list(self._recent_alerts),
+            pit_confirmed=self._pit_confirmed,
+            pit_confirm_checklist=self._pit_confirm_checklist,
             latest_tactical_plan=self._latest_tactical_plan,
             last_tactical_trigger=self._last_tactical_trigger,
             last_tactical_updated_at=self._last_tactical_updated_at,

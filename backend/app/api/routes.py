@@ -106,6 +106,11 @@ class TacticalPlanRequest(BaseModel):
     generate_audio: bool = False
 
 
+class PitConfirmRequest(BaseModel):
+    confirmed: bool = True
+    generate_audio: bool = False
+
+
 class SessionDriverUpdateRequest(BaseModel):
     driver_label: str = ""
 
@@ -176,7 +181,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.2.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.2.2", "gemini_configured": settings.has_valid_ai_key()}
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)
@@ -670,6 +675,24 @@ def build_api_router(
         auth.require_driver(request)
         race.update_config(req)
         return race.get_state()
+
+    @router.post("/race/pit-confirm")
+    def set_pit_confirm(req: PitConfirmRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        alert = race.set_pit_confirmed(req.confirmed)
+        audio_url: Optional[str] = None
+        if req.generate_audio and alert.radio_script:
+            wav_path = radio.synthesize_radio_wav(
+                alert.radio_script,
+                filename_stem=f"pit_confirm_{int(req.confirmed)}_{int(time.time())}",
+            )
+            if wav_path:
+                audio_url = f"/api/audio/{wav_path.name}"
+        return {
+            "alert": alert.model_dump(),
+            "audio_url": audio_url,
+            "state": race.get_state().model_dump(),
+        }
 
     @router.post("/race/simulate")
     def simulate_race_scenario(req: RaceSimulateRequest, request: Request) -> dict:

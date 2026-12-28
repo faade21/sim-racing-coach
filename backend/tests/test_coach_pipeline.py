@@ -572,3 +572,59 @@ def test_instant_wheel_udp_commands_in_standby(tmp_path: Path, monkeypatch):
     # Subsequent telemetry frame carrying the same seq=2 MUST NOT double-trigger
     dup_frame = TelemetryFrame(strategy_request_seq=2)
     assert race_engine.check_live_tactical_trigger(dup_frame) is None
+
+
+def test_pit_confirm_toggle_suppresses_nagging_and_resets_on_pit_exit(tmp_path: Path, monkeypatch):
+    import json
+    from app.config import settings
+    from app.ingest.udp_receiver import TelemetryUDPReceiver
+    from app.race.strategy_engine import RaceStrategyEngine
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    db = Database(tmp_path / "pitconfirm.db")
+    slicer = LapSlicer(db=db)
+    race_engine = RaceStrategyEngine()
+    race_engine.simulate_demo_scenario("box_now")
+
+    receiver = TelemetryUDPReceiver(lap_slicer=slicer, race_engine=race_engine)
+
+    # 1. Wheel presses ConfirmPitStop -> checklist generated & pit_confirmed=True
+    receiver.handle_datagram(
+        json.dumps(
+            {
+                "type": "command",
+                "command": "confirm_pit_stop",
+                "radio_muted": False,
+                "strategy_request_seq": 0,
+                "pit_confirmed": True,
+            }
+        ).encode("utf-8")
+    )
+    st = race_engine.get_state()
+    assert st.pit_confirmed is True
+    assert "Box bestätigt" in st.pit_confirm_checklist
+    assert "Liter" in st.pit_confirm_checklist
+
+    # 2. While pit_confirmed=True, post-lap BOX_NOW nagging is suppressed
+    assert race_engine.on_lap_finished(138.0, 3.2) is None
+
+    # 3. Entering and then exiting pit lane auto-resets pit_confirmed=False
+    race_engine.process_live_frame(TelemetryFrame(is_in_pit_lane=True, session_is_race=True))
+    assert race_engine.get_state().pit_confirmed is True
+    race_engine.process_live_frame(TelemetryFrame(is_in_pit_lane=False, is_in_pit=False, session_is_race=True))
+    assert race_engine.get_state().pit_confirmed is False
+    assert race_engine.get_state().pit_confirm_checklist == ""
+
+    # 4. REST endpoint toggle works for Stay Out as well
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        res_on = client.post("/api/race/pit-confirm", json={"confirmed": True, "generate_audio": False})
+        assert res_on.status_code == 200
+        assert res_on.json()["state"]["pit_confirmed"] is True
+
+        res_off = client.post("/api/race/pit-confirm", json={"confirmed": False, "generate_audio": False})
+        assert res_off.status_code == 200
+        assert res_off.json()["state"]["pit_confirmed"] is False
+        assert res_off.json()["alert"]["kind"] == "STAY_OUT"

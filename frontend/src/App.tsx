@@ -532,7 +532,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.2.1
+              v0.2.2
             </span>
           </div>
 
@@ -1198,12 +1198,16 @@ export default function App() {
         <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
           <div
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-              wheelToast.kind === 'request_strategy_update'
-                ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
-                : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+              wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset'
+                ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                : wheelToast.kind === 'request_strategy_update'
+                  ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
+                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
             }`}
           >
-            {wheelToast.kind === 'request_strategy_update' ? (
+            {wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset' ? (
+              <Flag className="w-4 h-4" />
+            ) : wheelToast.kind === 'request_strategy_update' ? (
               <Sparkles className="w-4 h-4" />
             ) : live?.radio_muted_by_wheel ? (
               <VolumeX className="w-4 h-4" />

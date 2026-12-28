@@ -35,6 +35,8 @@ namespace SimRacingCoach.SimHubPlugin
         private volatile bool _running;
         private volatile bool _backendConnected;
         private volatile bool _radioMuted;
+        private volatile bool _pitConfirmed;
+        private bool _wasInPitLane;
         private int _strategyRequestSeq;
         private long _sentPacketCount;
         private long _lastEnqueuedTicks;
@@ -105,10 +107,11 @@ namespace SimRacingCoach.SimHubPlugin
             {
                 string json = string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
-                    "{{\"type\":\"command\",\"command\":\"{0}\",\"radio_muted\":{1},\"strategy_request_seq\":{2}}}",
+                    "{{\"type\":\"command\",\"command\":\"{0}\",\"radio_muted\":{1},\"strategy_request_seq\":{2},\"pit_confirmed\":{3}}}",
                     commandName,
                     _radioMuted ? "true" : "false",
-                    _strategyRequestSeq
+                    _strategyRequestSeq,
+                    _pitConfirmed ? "true" : "false"
                 );
                 _commandQueue.Enqueue(json);
                 _frameAvailable.Set();
@@ -154,10 +157,12 @@ namespace SimRacingCoach.SimHubPlugin
             this.AttachDelegate("LastLapTip", delegate { return _lastLapTip; });
             this.AttachDelegate("LastLapDelta", delegate { return _lastLapDelta; });
             this.AttachDelegate("RadioMuted", delegate { return _radioMuted; });
+            this.AttachDelegate("PitConfirmed", delegate { return _pitConfirmed; });
 
             // Native SimHub Events (visible in "Controls and Events -> Events" for LEDs / ShakeIt)
             this.AddEvent("PitRadioReceived");
             this.AddEvent("RadioMuteToggled");
+            this.AddEvent("PitConfirmChanged");
 
             // Wheel-mappable SimHub action to mute/unmute post-lap pit radio
             this.AddAction("ToggleRadioMute", delegate(PluginManager pm, string actionName)
@@ -172,6 +177,21 @@ namespace SimRacingCoach.SimHubPlugin
                 Interlocked.Increment(ref _strategyRequestSeq);
                 EnqueueCommand("request_strategy_update");
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Wheel requested strategy update #" + _strategyRequestSeq);
+            });
+
+            // Wheel-mappable SimHub action to confirm "Box this lap" (toggle: 2nd press = Stay Out)
+            this.AddAction("ConfirmPitStop", delegate(PluginManager pm, string actionName)
+            {
+                _pitConfirmed = !_pitConfirmed;
+                EnqueueCommand("confirm_pit_stop");
+                try
+                {
+                    this.TriggerEvent("PitConfirmChanged");
+                }
+                catch
+                {
+                }
+                SimHub.Logging.Current.Info("AI Racing Coach Bridge: Pit confirm = " + _pitConfirmed);
             });
 
             // Auto-start the Python backend silently inside SimHub if enabled
@@ -214,6 +234,23 @@ namespace SimRacingCoach.SimHubPlugin
                 {
                     return;
                 }
+
+                // Auto-reset Pit Confirm cleanly after leaving pit lane for the next stint
+                bool inPitNow = (nd.IsInPitLane > 0) || (nd.IsInPit > 0);
+                if (_wasInPitLane && !inPitNow && _pitConfirmed)
+                {
+                    _pitConfirmed = false;
+                    EnqueueCommand("pit_exit_reset");
+                    try
+                    {
+                        this.TriggerEvent("PitConfirmChanged");
+                    }
+                    catch
+                    {
+                    }
+                    SimHub.Logging.Current.Info("AI Racing Coach Bridge: Pit confirm auto-reset on pit exit.");
+                }
+                _wasInPitLane = inPitNow;
 
                 // Rate-limit to max 30 Hz driving / 2 Hz parked (never drop lap transitions!)
                 long nowTicks = Stopwatch.GetTimestamp();

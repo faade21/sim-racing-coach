@@ -188,6 +188,12 @@ export const api = {
       body: JSON.stringify(patch),
     }),
 
+  setPitConfirm: (confirmed: boolean, generate_audio = false) =>
+    req<{ alert: RaceAlert; audio_url: string | null; state: RaceStrategyState }>('/api/race/pit-confirm', {
+      method: 'POST',
+      body: JSON.stringify({ confirmed, generate_audio }),
+    }),
+
   simulateRaceScenario: (scenario: string, generate_audio = false) =>
     req<{ alert: RaceAlert; audio_url: string | null; state: RaceStrategyState }>('/api/race/simulate', {
       method: 'POST',

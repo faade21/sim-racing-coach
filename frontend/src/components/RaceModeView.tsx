@@ -55,6 +55,7 @@ const TACTICAL_PRESETS = [
 export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit }) => {
   const [state, setState] = useState<RaceStrategyState | null>(null)
   const [simulating, setSimulating] = useState<string | null>(null)
+  const [togglingPitConfirm, setTogglingPitConfirm] = useState(false)
   const [demoAudioUrl, setDemoAudioUrl] = useState<string | null>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
 
@@ -104,6 +105,26 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit }) => 
   const updateCfg = async (patch: Partial<RaceConfig>) => {
     const next = await api.updateRaceConfig(patch)
     setState(next)
+  }
+
+  const handleTogglePitConfirm = async () => {
+    if (!state || togglingPitConfirm) return
+    setTogglingPitConfirm(true)
+    try {
+      const res = await api.setPitConfirm(!state.pit_confirmed, geminiConfigured)
+      setState(res.state)
+      if (res.audio_url) {
+        setDemoAudioUrl(res.audio_url)
+        setTimeout(() => {
+          if (audioRef.current) {
+            audioRef.current.load()
+            audioRef.current.play().catch(() => {})
+          }
+        }, 120)
+      }
+    } finally {
+      setTogglingPitConfirm(false)
+    }
   }
 
   const runSimulation = async (scenario: string, withAudio: boolean) => {
@@ -215,8 +236,47 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit }) => 
               {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '60 / 80'}
             </div>
           </div>
+
+          {canEdit && (
+            <button
+              type="button"
+              disabled={togglingPitConfirm}
+              onClick={handleTogglePitConfirm}
+              title="Boxenstopp für diese Runde bestätigen (oder per Lenkrad-Action CoachBridgePlugin.ConfirmPitStop)"
+              className={`px-3 py-2 rounded-lg text-xs font-extrabold tracking-wide border transition flex items-center gap-1.5 disabled:opacity-50 ${
+                state.pit_confirmed
+                  ? 'bg-emerald-500 text-black border-emerald-400 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20'
+                  : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-emerald-400 hover:text-emerald-300'
+              }`}
+            >
+              <CheckCircle2 className="w-4 h-4" />
+              {state.pit_confirmed ? 'BOX BESTÄTIGT (Stay Out)' : 'Pit Confirm'}
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Prominent Pit Confirmed Banner (visible to Driver & LAN Spectators) */}
+      {state.pit_confirmed && (
+        <div className="bg-emerald-500/15 border-2 border-emerald-400 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-lg bg-emerald-500 text-black flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
+                BOX BESTÄTIGT — CREW BEREIT (Auto-Reset bei Boxenausfahrt)
+              </div>
+              <div className="text-sm font-semibold text-slate-100 mt-0.5">
+                {state.pit_confirm_checklist || 'Boxenstopp für diese Runde bestätigt.'}
+              </div>
+            </div>
+          </div>
+          <span className="text-[11px] font-mono text-emerald-300/90">
+            Weitere BOX-NOW-Meldungen pausiert
+          </span>
+        </div>
+      )}
 
       {/* Main 3 Pitwall Cards */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">

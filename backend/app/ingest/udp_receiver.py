@@ -125,6 +125,32 @@ class TelemetryUDPReceiver:
                     except asyncio.QueueEmpty:
                         pass
                 self._command_queue.put_nowait({"command": cmd, "radio_muted": muted, "seq": seq})
+            elif cmd == "confirm_pit_stop":
+                confirmed = bool(payload.get("pit_confirmed", True))
+                alert = self.race_engine.set_pit_confirmed(confirmed) if self.race_engine is not None else None
+                msg = (
+                    alert.radio_script
+                    if alert is not None
+                    else ("Lenkrad: BOX BESTÄTIGT — Crew bereit" if confirmed else "Lenkrad: STAY OUT — Abbruch")
+                )
+                self._record_wheel_event("confirm_pit_stop", msg)
+                self.send_simhub_feedback(
+                    tip=msg,
+                    delta="BOX CONFIRM" if confirmed else "STAY OUT",
+                )
+                if alert is not None:
+                    if self._command_queue.full():
+                        try:
+                            self._command_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            pass
+                    self._command_queue.put_nowait(
+                        {"command": cmd, "radio_muted": muted, "alert": alert}
+                    )
+            elif cmd == "pit_exit_reset":
+                if self.race_engine is not None:
+                    self.race_engine.reset_pit_confirm_on_pit_exit()
+                self._record_wheel_event("pit_exit_reset", "Boxenausfahrt erkannt — Pit Confirm zurückgesetzt")
             return
 
         now = time.monotonic()
@@ -173,6 +199,10 @@ class TelemetryUDPReceiver:
                         True,
                         bool(cmd.get("radio_muted", False)),
                     )
+                elif cmd.get("command") == "confirm_pit_stop" and self.on_urgent_race_alert is not None:
+                    alert = cmd.get("alert")
+                    if alert is not None:
+                        await self.on_urgent_race_alert(alert, bool(cmd.get("radio_muted", False)))
             except Exception as exc:
                 logger.exception("Error handling instant wheel command: %s", exc)
 

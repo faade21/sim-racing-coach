@@ -47,9 +47,11 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
   - Backend starten / stoppen / neu starten (unsichtbar über `pythonw.exe` ohne offene Konsole und ohne Handle-Vererbung auf Spiel-UDP-Ports).
   - LAN-Zugriff umschalten + Klick-Link direkt ins Dashboard.
   - 30-Hz UDP-Telemetrie-Bridge (`127.0.0.1:20777`) & Rückkanal (`20778`) für SimHub-Overlay-Properties (`AICoach.LastLapTip`, `AICoach.LastLapDelta`, `AICoach.PitAdvice`, …).
-  - **Auf das Lenkrad mappbare SimHub-Actions:**
-    - `ToggleRadioMute` – Boxenfunk stumm-/einschalten
+  - **Auf das Lenkrad mappbare SimHub-Actions** (*Steuerungen → Neues Mapping → Ziel: `CoachBridgePlugin.*`*):
+    - `ToggleRadioMute` – Boxenfunk stumm-/einschalten (inkl. Sofort-Push im Standby/Menü)
     - `RequestStrategyUpdate` – Sofortiges KI-Strategie-Update (Plan A/B/C) anfordern
+    - `ConfirmPitStop` – **Pit Confirm („Box diese Runde“)** mit gesprochener Boxenstopp-Checkliste, Pitwall-Banner, Zweitdruck = *Stay Out* & Auto-Reset nach Boxenausfahrt
+  - **SimHub-Ereignisse** (*Ereignisse*, z. B. für Lenkrad-LEDs / ShakeIt): `PitRadioReceived`, `RadioMuteToggled`, `PitConfirmChanged`
 
 ---
 

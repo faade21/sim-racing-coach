@@ -316,6 +316,8 @@ export interface RaceStrategyState {
   tyre_recommendation: string
   pressure_adjustments: string[]
   recent_alerts: RaceAlert[]
+  pit_confirmed: boolean
+  pit_confirm_checklist: string
   latest_tactical_plan: TacticalPlanResponse | null
   last_tactical_trigger: string
   last_tactical_updated_at: string
