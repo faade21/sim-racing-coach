@@ -432,20 +432,7 @@ class LapSlicer:
         is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
         is_outlap = self._buf.started_in_pit
 
-        # Compute exact sectors (official SimHub S1/S2/S3 if valid, otherwise 2m-trace virtual sectors for GT7)
-        track_id = self._session_key[1] if self._session_key else ""
-        s1_s, s2_s, s3_s, sectors_source = resolve_lap_sectors(
-            df,
-            lap_time_s,
-            next_frame.s1_last_s,
-            next_frame.s2_last_s,
-            next_frame.s3_last_s,
-            track_id=track_id,
-            track_name=self.current_track_name,
-            force_trace=self._is_gt7_session,
-        )
-
-        # Compare against session's existing clean laps for spin / off-track / pit / single-sector outlier detection
+        # Compare against session's existing clean laps for spatial sector lines & incident/outlier detection
         existing_laps = self.db.list_laps(self._session_id)
         clean_prev = [l for l in existing_laps if l.is_valid and not l.is_outlap and not l.is_inlap]
         ref_df = None
@@ -468,6 +455,20 @@ class LapSlicer:
                     ref_df = load_lap_trace(best_row["parquet_path"])
                 except Exception:
                     ref_df = None
+
+        # Compute exact sectors (official SimHub S1/S2/S3 if valid, otherwise spatial FIA-line 2m-trace sectors for GT7)
+        track_id = self._session_key[1] if self._session_key else ""
+        s1_s, s2_s, s3_s, sectors_source = resolve_lap_sectors(
+            df,
+            lap_time_s,
+            next_frame.s1_last_s,
+            next_frame.s2_last_s,
+            next_frame.s3_last_s,
+            track_id=track_id,
+            track_name=self.current_track_name,
+            force_trace=self._is_gt7_session,
+            ref_df=ref_df,
+        )
 
         end_fuel = 0.0
         for f_tail in reversed(frames):

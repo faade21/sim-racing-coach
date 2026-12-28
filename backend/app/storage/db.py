@@ -347,9 +347,8 @@ class Database:
             if not needs_work:
                 continue
 
-            # Pass 1: Load traces & compute exact sectors for every lap
+            # Pass 1: Load traces & pick fastest valid lap as spatial FIA timing-line reference
             dfs: dict[int, Optional[object]] = {}
-            resolved: dict[int, tuple[Optional[float], Optional[float], Optional[float], str]] = {}
             for r in rows:
                 df = None
                 try:
@@ -358,18 +357,7 @@ class Database:
                 except Exception:
                     df = None
                 dfs[r["id"]] = df
-                resolved[r["id"]] = resolve_lap_sectors(
-                    df,
-                    float(r["lap_time_s"]),
-                    r.get("s1_s"),
-                    r.get("s2_s"),
-                    r.get("s3_s"),
-                    track_id=s.track_id,
-                    track_name=s.track_name,
-                    force_trace=is_gt7_game(s.game),
-                )
 
-            # Determine fastest valid lap trace & median pace + best sectors for incident/outlier detection
             valid_rows = [r for r in rows if r["is_valid"] and not r["is_outlap"] and not r["is_inlap"]]
             if not valid_rows:
                 valid_rows = rows
@@ -378,6 +366,21 @@ class Database:
             ref_df = dfs.get(ref_row["id"]) if ref_row else None
             median_times = sorted(float(r["lap_time_s"]) for r in valid_rows)
             session_median = median_times[len(median_times) // 2] if median_times else None
+
+            resolved: dict[int, tuple[Optional[float], Optional[float], Optional[float], str]] = {}
+            for r in rows:
+                lid = r["id"]
+                resolved[lid] = resolve_lap_sectors(
+                    dfs[lid],
+                    float(r["lap_time_s"]),
+                    r.get("s1_s"),
+                    r.get("s2_s"),
+                    r.get("s3_s"),
+                    track_id=s.track_id,
+                    track_name=s.track_name,
+                    force_trace=is_gt7_game(s.game),
+                    ref_df=None if (ref_row and lid == ref_row["id"]) else ref_df,
+                )
 
             def _min_sec(idx: int) -> Optional[float]:
                 vals = [resolved[r["id"]][idx] for r in valid_rows if resolved[r["id"]][idx] is not None]

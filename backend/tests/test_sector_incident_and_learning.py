@@ -758,3 +758,59 @@ def test_race_state_stays_visible_during_pause(tmp_path, monkeypatch):
     assert st.fuel_l == 54.0
     assert st.position == 3
     assert st.fuel_per_lap_l == 16.0
+
+
+def test_gt7_s3_pitstop_detected_as_pit_in_and_pb_lap_never_outlier():
+    # Brands Hatch style GT7 pit box in S3: fuel_used=0.0 (refueled in box!), S3 +22s, normal S1/S2
+    pit_df = _make_trace(track_len=3916.0, lap_time_s=109.144)
+    tag, detail, det_out, det_in = detect_lap_incident(
+        pit_df,
+        lap_number=5,
+        lap_time_s=109.144,
+        is_outlap=False,
+        is_inlap=False,
+        session_median_lap_s=89.5,
+        sector_times=(28.614, 28.572, 51.958),
+        session_best_sectors=(28.5, 28.4, 30.2),
+        fuel_used=0.0,
+    )
+    assert tag == "pit_in"
+    assert det_in is True
+    assert det_out is False
+    assert "Boxenstopp" in detail
+
+    # PB / fast lap MUST NEVER be flagged as sector_outlier even if one sector is slightly slower than theoretical best
+    pb_df = _make_trace(track_len=3916.0, lap_time_s=88.586)
+    pb_tag, _, _, _ = detect_lap_incident(
+        pb_df,
+        lap_number=4,
+        lap_time_s=88.586,
+        is_outlap=False,
+        is_inlap=False,
+        session_median_lap_s=90.0,
+        sector_times=(28.4, 28.1, 32.086),
+        session_best_sectors=(28.4, 28.1, 30.2),
+        fuel_used=14.8,
+    )
+    assert pb_tag == ""
+
+    # High-speed GT7 pause jump (+6.5s wall-clock freeze at 210 km/h in S2) MUST be scrubbed from S1/S2/S3!
+    paused_df = _make_trace(track_len=3916.0, lap_time_s=89.0)
+    mid_idx = len(paused_df) // 2
+    paused_df.loc[mid_idx:, "lap_time_s"] = paused_df.loc[mid_idx:, "lap_time_s"] + 6.5
+    s1, s2, s3, src = resolve_lap_sectors(
+        paused_df,
+        lap_time_s=89.0,
+        raw_s1=None,
+        raw_s2=None,
+        raw_s3=None,
+        track_id="brands_hatch_gp",
+        track_name="Brands Hatch GP",
+        force_trace=True,
+    )
+    assert src == "trace"
+    assert s1 is not None and s2 is not None and s3 is not None
+    # Brands Hatch splits (0.310, 0.665) on uniform trace -> ~27.6s / ~31.6s / ~29.8s (NOT inflated by +6.5s!)
+    assert 26.5 < s1 < 28.8
+    assert 30.5 < s2 < 32.8
+    assert 28.5 < s3 < 31.0
