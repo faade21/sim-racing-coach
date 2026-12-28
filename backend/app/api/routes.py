@@ -229,7 +229,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.9.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.9.1", "gemini_configured": settings.has_valid_ai_key()}
 
     @router.post("/simhub/switch-game")
     def switch_simhub_game(req: SimHubSwitchGameRequest, request: Request) -> dict:

@@ -21,6 +21,7 @@ import {
   Settings,
   Shield,
   Sparkles,
+  Sun,
   User,
   UserPlus,
   UserX,
@@ -30,6 +31,7 @@ import {
 } from 'lucide-react'
 import pkg from '../package.json'
 import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
+import { useScreenWakeLock } from './hooks/useScreenWakeLock'
 import { CoachPanel } from './components/CoachPanel'
 import { CornerTable } from './components/CornerTable'
 import { LiveBoard } from './components/LiveBoard'
@@ -239,6 +241,7 @@ export default function App() {
     }
   })
   const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
+  const wakeLock = useScreenWakeLock()
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [wheelToast, setWheelToast] = useState<{ kind: string; message: string } | null>(null)
@@ -1014,6 +1017,31 @@ export default function App() {
               </div>
             )}
           </div>
+
+          {/* Screen Wake Lock Toggle (keeps tablet/laptop display awake even over LAN HTTP!) */}
+          <button
+            type="button"
+            onClick={wakeLock.toggle}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
+              wakeLock.enabled
+                ? wakeLock.active
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                  : 'bg-amber-500/10 text-amber-200/80 border-amber-500/30 hover:bg-amber-500/20'
+                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+            }`}
+            title={
+              wakeLock.enabled
+                ? wakeLock.mode === 'native'
+                  ? 'Bildschirm bleibt an (Native Wake Lock aktiv)'
+                  : wakeLock.mode === 'video'
+                    ? 'Bildschirm bleibt an (LAN-Fallback aktiv)'
+                    : 'Bildschirm-Wachhalter bereit (aktiviert sich beim ersten Klick/Tippen)'
+                : 'Verhindern, dass der Bildschirm während der Session ausgeht'
+            }
+          >
+            <Sun className="w-3.5 h-3.5" />
+            Wach: {wakeLock.enabled ? 'EIN' : 'AUS'}
+          </button>
 
           {/* Browser Live Audio Auto-Play Toggle (ideal for LAN tablets/laptops & headsets) */}
           <button
