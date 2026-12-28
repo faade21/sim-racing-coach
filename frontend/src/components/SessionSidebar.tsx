@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react'
 import {
+  Calendar,
   Car,
   Clock,
   Download,
@@ -28,11 +29,14 @@ interface Props {
   referenceMode: 'session_best' | 'all_time_best'
   gameFilter: string
   driverFilter: string
+  dateFrom: string
+  dateTo: string
   availableDrivers: string[]
   hasUnassignedDrivers: boolean
   activeDriverUsername: string
   onGameFilterChange: (game: string) => void
   onDriverFilterChange: (driver: string) => void
+  onDateRangeChange: (dateFrom: string, dateTo: string) => void
   onSelectSession: (sessionId: number) => void
   onAssignSessionDriver: (sessionId: number, driverLabel: string) => Promise<void>
   onDeleteSession: (sessionId: number) => Promise<void>
@@ -67,6 +71,15 @@ function formatSessionTimestamp(iso: string): { short: string; full: string } {
   }
 }
 
+function localDateStr(offsetDays = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
 export const SessionSidebar: React.FC<Props> = ({
   sessions,
   carGarage,
@@ -78,11 +91,14 @@ export const SessionSidebar: React.FC<Props> = ({
   referenceMode,
   gameFilter,
   driverFilter,
+  dateFrom,
+  dateTo,
   availableDrivers,
   hasUnassignedDrivers,
   activeDriverUsername,
   onGameFilterChange,
   onDriverFilterChange,
+  onDateRangeChange,
   onSelectSession,
   onAssignSessionDriver,
   onDeleteSession,
@@ -177,6 +193,57 @@ export const SessionSidebar: React.FC<Props> = ({
               </option>
             ))}
           </select>
+        </div>
+
+        {/* Date Range Filter (Default: Last 14 Days) */}
+        <div className="mt-2 space-y-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+              <Calendar className="w-3 h-3" />
+              Zeitraum
+            </span>
+            <div className="flex items-center gap-1">
+              {[
+                { label: 'Heute', from: localDateStr(0), to: localDateStr(0) },
+                { label: '7T', from: localDateStr(-6), to: localDateStr(0) },
+                { label: '14T', from: localDateStr(-13), to: localDateStr(0) },
+                { label: 'Alle', from: '', to: '' },
+              ].map((p) => {
+                const active = dateFrom === p.from && dateTo === p.to
+                return (
+                  <button
+                    key={p.label}
+                    type="button"
+                    onClick={() => onDateRangeChange(p.from, p.to)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition ${
+                      active
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                    }`}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1.5">
+            <input
+              type="date"
+              value={dateFrom}
+              onChange={(e) => onDateRangeChange(e.target.value, dateTo)}
+              title="Von Datum"
+              className="w-full bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
+            />
+            <input
+              type="date"
+              value={dateTo}
+              onChange={(e) => onDateRangeChange(dateFrom, e.target.value)}
+              title="Bis Datum"
+              className="w-full bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
+            />
+          </div>
         </div>
       </div>
 

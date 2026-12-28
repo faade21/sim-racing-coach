@@ -777,3 +777,56 @@ def test_gt7_catalog_status_and_local_override_refresh(tmp_path: Path, monkeypat
     # Restore clean cache for any subsequent tests
     (tmp_path / "gt7_cars.json").unlink()
     clear_gt7_catalog_cache()
+
+
+def test_sessions_sorted_by_started_at_and_date_range_filter(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    db = Database()
+    s_old = db.create_session(
+        game="GranTurismo7",
+        track_id="gt7_monza",
+        track_name="Monza Old",
+        track_length_m=5756.0,
+        car_id="3600",
+        car_model="Porsche 911 GT3 R",
+    )
+    s_mid = db.create_session(
+        game="GranTurismo7",
+        track_id="gt7_monza",
+        track_name="Monza Mid",
+        track_length_m=5756.0,
+        car_id="3600",
+        car_model="Porsche 911 GT3 R",
+    )
+    s_new = db.create_session(
+        game="GranTurismo7",
+        track_id="gt7_monza",
+        track_name="Monza New",
+        track_length_m=5756.0,
+        car_id="3600",
+        car_model="Porsche 911 GT3 R",
+    )
+    # Set explicit started_at timestamps (make old have a newer updated_at to prove started_at wins!)
+    with db._connect() as conn:
+        conn.execute(
+            "UPDATE sessions SET started_at = '2026-12-01T10:00:00+00:00', updated_at = '2026-12-28T20:00:00+00:00' WHERE id = ?",
+            (s_old,),
+        )
+        conn.execute("UPDATE sessions SET started_at = '2026-12-20T14:30:00+00:00' WHERE id = ?", (s_mid,))
+        conn.execute("UPDATE sessions SET started_at = '2026-12-28T09:00:00+00:00' WHERE id = ?", (s_new,))
+
+    # Verify strict descending started_at sort
+    all_sessions = db.list_sessions()
+    assert [s.id for s in all_sessions] == [s_new, s_mid, s_old]
+
+    # Verify 14-day date_from / date_to filter via API
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        r = client.get("/api/sessions?date_from=2026-12-15&date_to=2026-12-28")
+        assert r.status_code == 200
+        ids = [s["id"] for s in r.json()]
+        assert ids == [s_new, s_mid]

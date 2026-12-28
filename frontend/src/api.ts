@@ -172,10 +172,12 @@ export const api = {
       }
     ),
 
-  listSessions: (game?: string, driver?: string) => {
+  listSessions: (game?: string, driver?: string, dateFrom?: string, dateTo?: string) => {
     const params = new URLSearchParams()
     if (game) params.set('game', game)
     if (driver) params.set('driver', driver)
+    if (dateFrom) params.set('date_from', dateFrom)
+    if (dateTo) params.set('date_to', dateTo)
     const qs = params.toString()
     return req<SessionSummary[]>(qs ? `/api/sessions?${qs}` : '/api/sessions')
   },

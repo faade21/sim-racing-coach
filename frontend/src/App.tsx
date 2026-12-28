@@ -104,23 +104,51 @@ interface SavedUiState {
   appView: 'analysis' | 'race'
   gameFilter: string
   driverFilter: string
+  dateFrom: string
+  dateTo: string
   selectedSessionId: number | null
   selectedLapId: number | null
   referenceLapId: number | null
   referenceMode: 'session_best' | 'all_time_best'
 }
 
-const DEFAULT_UI_STATE: SavedUiState = {
-  appView: 'analysis',
-  gameFilter: '',
-  driverFilter: '',
-  selectedSessionId: null,
-  selectedLapId: null,
-  referenceLapId: null,
-  referenceMode: 'session_best',
+function getLocalYmd(offsetDays = 0): string {
+  const d = new Date()
+  d.setDate(d.getDate() + offsetDays)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function localDayStartIso(ymd: string): string | undefined {
+  if (!ymd) return undefined
+  const d = new Date(`${ymd}T00:00:00`)
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
+}
+
+function localDayEndIso(ymd: string): string | undefined {
+  if (!ymd) return undefined
+  const d = new Date(`${ymd}T23:59:59.999`)
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString()
+}
+
+function defaultUiState(): SavedUiState {
+  return {
+    appView: 'analysis',
+    gameFilter: '',
+    driverFilter: '',
+    dateFrom: getLocalYmd(-13),
+    dateTo: getLocalYmd(0),
+    selectedSessionId: null,
+    selectedLapId: null,
+    referenceLapId: null,
+    referenceMode: 'session_best',
+  }
 }
 
 function loadUiState(): SavedUiState {
+  const defaults = defaultUiState()
   try {
     const raw = localStorage.getItem('simcoach_ui_state_v1')
     if (raw) {
@@ -129,6 +157,8 @@ function loadUiState(): SavedUiState {
         appView: parsed.appView === 'race' ? 'race' : 'analysis',
         gameFilter: typeof parsed.gameFilter === 'string' ? parsed.gameFilter : '',
         driverFilter: typeof parsed.driverFilter === 'string' ? parsed.driverFilter : '',
+        dateFrom: typeof parsed.dateFrom === 'string' ? parsed.dateFrom : defaults.dateFrom,
+        dateTo: typeof parsed.dateTo === 'string' ? parsed.dateTo : defaults.dateTo,
         selectedSessionId: typeof parsed.selectedSessionId === 'number' ? parsed.selectedSessionId : null,
         selectedLapId: typeof parsed.selectedLapId === 'number' ? parsed.selectedLapId : null,
         referenceLapId: typeof parsed.referenceLapId === 'number' ? parsed.referenceLapId : null,
@@ -138,7 +168,7 @@ function loadUiState(): SavedUiState {
   } catch {
     // ignore
   }
-  return DEFAULT_UI_STATE
+  return defaults
 }
 
 export default function App() {
@@ -154,6 +184,8 @@ export default function App() {
   const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
   const [gameFilter, setGameFilter] = useState(initialUi.gameFilter)
   const [driverFilter, setDriverFilter] = useState(initialUi.driverFilter)
+  const [dateFrom, setDateFrom] = useState(initialUi.dateFrom)
+  const [dateTo, setDateTo] = useState(initialUi.dateTo)
   const [selectedSessionId, setSelectedSessionId] = useState<number | null>(initialUi.selectedSessionId)
   const [laps, setLaps] = useState<LapSummary[]>([])
   const [selectedLapId, setSelectedLapId] = useState<number | null>(initialUi.selectedLapId)
@@ -239,6 +271,8 @@ export default function App() {
         appView,
         gameFilter,
         driverFilter,
+        dateFrom,
+        dateTo,
         selectedSessionId,
         selectedLapId,
         referenceLapId,
@@ -248,7 +282,7 @@ export default function App() {
     } catch {
       // ignore
     }
-  }, [appView, gameFilter, driverFilter, selectedSessionId, selectedLapId, referenceLapId, referenceMode])
+  }, [appView, gameFilter, driverFilter, dateFrom, dateTo, selectedSessionId, selectedLapId, referenceLapId, referenceMode])
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -374,7 +408,12 @@ export default function App() {
   const loadSessionsAndRefs = useCallback(async () => {
     if (isLocked) return
     const [list, driverMeta, refs, garage, aiCfg] = await Promise.all([
-      api.listSessions(gameFilter || undefined, driverFilter || undefined),
+      api.listSessions(
+        gameFilter || undefined,
+        driverFilter || undefined,
+        localDayStartIso(dateFrom),
+        localDayEndIso(dateTo)
+      ),
       api.listSessionDrivers().catch(() => ({ drivers: [], has_unassigned: false })),
       api.listReferenceLaps(),
       api.getCarGarage(),
@@ -391,7 +430,7 @@ export default function App() {
     } else if (list.length === 0) {
       setSelectedSessionId(null)
     }
-  }, [gameFilter, driverFilter, selectedSessionId, isLocked, canEdit])
+  }, [gameFilter, driverFilter, dateFrom, dateTo, selectedSessionId, isLocked, canEdit])
 
   useEffect(() => {
     loadSessionsAndRefs()
@@ -685,7 +724,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.4.2
+              v0.4.3
             </span>
           </div>
 
@@ -1025,11 +1064,17 @@ export default function App() {
               referenceMode={referenceMode}
               gameFilter={gameFilter}
               driverFilter={driverFilter}
+              dateFrom={dateFrom}
+              dateTo={dateTo}
               availableDrivers={availableDrivers}
               hasUnassignedDrivers={hasUnassignedDrivers}
               activeDriverUsername={activeDriverUsername}
               onGameFilterChange={setGameFilter}
               onDriverFilterChange={setDriverFilter}
+              onDateRangeChange={(from, to) => {
+                setDateFrom(from)
+                setDateTo(to)
+              }}
               onSelectSession={(sid) => {
                 setSelectedSessionId(sid)
                 setReferenceLapId(null)

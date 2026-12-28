@@ -286,6 +286,8 @@ class Database:
         self,
         game: Optional[str] = None,
         driver: Optional[str] = None,
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
     ) -> list[SessionSummary]:
         query = """
             SELECT
@@ -305,9 +307,21 @@ class Database:
         elif driver:
             where_clauses.append("LOWER(TRIM(COALESCE(s.driver_label, ''))) = LOWER(TRIM(?))")
             params.append(driver)
+        if date_from:
+            df_val = date_from.strip()
+            if len(df_val) == 10:
+                df_val = f"{df_val}T00:00:00+00:00"
+            where_clauses.append("s.started_at >= ?")
+            params.append(df_val)
+        if date_to:
+            dt_val = date_to.strip()
+            if len(dt_val) == 10:
+                dt_val = f"{dt_val}T23:59:59.999999+00:00"
+            where_clauses.append("s.started_at <= ?")
+            params.append(dt_val)
         if where_clauses:
             query += " WHERE " + " AND ".join(where_clauses)
-        query += " GROUP BY s.id ORDER BY s.updated_at DESC"
+        query += " GROUP BY s.id ORDER BY s.started_at DESC, s.id DESC"
 
         with self._connect() as conn:
             rows = conn.execute(query, params).fetchall()
