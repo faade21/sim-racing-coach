@@ -396,19 +396,20 @@ def analyze_lap_comparison(
     has_steering = bool(np.std(steer_arr) > 0.5)
 
     # Automatically pick the 2 horizontal ground-plane axes with largest span
-    # (works whether a sim uses X/Z ground like ACC/LMU/GT7 or X/Y ground like iRacing)
+    # and map to true North-up 2D coordinates so left/right turns are never mirrored:
+    # - Right-handed Y-up sims (GT7, ACC, LMU): +X = East, +Z = South -> (pos_x, -pos_z)
+    # - Z-up sims (iRacing): +X = East, +Y = North -> (pos_x, pos_y)
     px = ref_df["pos_x"].to_numpy()[idx]
     py = ref_df["pos_y"].to_numpy()[idx]
     pz = ref_df["pos_z"].to_numpy()[idx]
-    axes = [
-        (float(np.ptp(px)), px),
-        (float(np.ptp(py)), py),
-        (float(np.ptp(pz)), pz),
-    ]
-    # Keep relative order of the two largest-span axes so orientation stays natural
-    smallest_axis = int(np.argmin([a[0] for a in axes]))
-    horiz = [axes[i][1] for i in range(3) if i != smallest_axis]
-    map_x, map_y = horiz[0], horiz[1]
+    spans = [float(np.ptp(px)), float(np.ptp(py)), float(np.ptp(pz))]
+    smallest_axis = int(np.argmin(spans))
+    if smallest_axis == 1:
+        map_x, map_y = px, -pz
+    elif smallest_axis == 2:
+        map_x, map_y = px, py
+    else:
+        map_x, map_y = py, pz
 
     traces = TraceSeries(
         dist_m=[round(float(v), 1) for v in dist[idx]],

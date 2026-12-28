@@ -214,7 +214,7 @@ def _synthesize_lap(
             "tc_active": tc_active,
             "pos_x": track_x,
             "pos_y": np.zeros(n),
-            "pos_z": track_y,
+            "pos_z": -track_y,
             "tyre_temp_fl": tyre_fl,
             "tyre_temp_fr": tyre_fr,
             "tyre_temp_rl": tyre_rl,

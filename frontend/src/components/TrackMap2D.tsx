@@ -75,7 +75,12 @@ export const TrackMap2D: React.FC<Props> = ({
       return { corner: c, path: dPath, apexPt, color }
     })
 
-    return { w, h, pts, fullPath, cornerPaths, startPt: pts[0] }
+    // Compute crisp driving-direction angle at Start/Finish
+    const dirIdx = Math.min(pts.length - 1, Math.max(1, Math.floor(pts.length * 0.02)))
+    const dirAngleDeg =
+      (Math.atan2(pts[dirIdx][1] - pts[0][1], pts[dirIdx][0] - pts[0][0]) * 180) / Math.PI
+
+    return { w, h, pts, fullPath, cornerPaths, startPt: pts[0], dirAngleDeg }
   }, [traces, corners])
 
   const hoverPt = useMemo(() => {
@@ -175,15 +180,17 @@ export const TrackMap2D: React.FC<Props> = ({
           )
         })}
 
-        {/* Start/Finish marker */}
-        <circle
-          cx={layout.startPt[0]}
-          cy={layout.startPt[1]}
-          r={4}
-          fill="#ffffff"
-          stroke="#080b10"
-          strokeWidth={1.5}
-        />
+        {/* Start/Finish directional chevron */}
+        <g
+          transform={`translate(${layout.startPt[0].toFixed(1)}, ${layout.startPt[1].toFixed(1)}) rotate(${layout.dirAngleDeg.toFixed(1)})`}
+        >
+          <polygon
+            points="7,0 -4,-4.5 -2,0 -4,4.5"
+            fill="#ffffff"
+            stroke="#080b10"
+            strokeWidth={1.2}
+          />
+        </g>
 
         {/* Live hover car cursor synced with charts */}
         {hoverPt && (
