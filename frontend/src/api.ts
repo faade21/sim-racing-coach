@@ -115,6 +115,28 @@ export const api = {
 
   getLiveStatus: () => req<LiveStatus>('/api/live'),
 
+  getGT7CatalogStatus: () =>
+    req<{
+      cars_count: number
+      tracks_count: number
+      using_local_override: boolean
+      last_checked_utc: string
+      last_updated_utc: string
+      source: string
+      auto_refresh_days: number
+    }>('/api/gt7/catalog'),
+
+  refreshGT7Catalog: () =>
+    req<{
+      ok: boolean
+      updated: boolean
+      cars_count: number
+      tracks_count: number
+      backfilled_sessions: number
+      last_updated_utc: string
+      message: string
+    }>('/api/gt7/catalog/refresh', { method: 'POST' }),
+
   toggleRadio: (enabled: boolean) =>
     req<{ radio_enabled: boolean }>('/api/live/radio', {
       method: 'POST',

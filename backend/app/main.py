@@ -234,17 +234,38 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 logger.info("Enriched %s existing GT7 session(s) with car names & track signatures", gt7_fixed)
         except Exception as exc:
             logger.warning("GT7 session backfill skipped: %s", exc)
+        bg_refresh_task: asyncio.Task | None = None
         if start_udp:
             await receiver.start()
+
+            async def _bg_gt7_refresh() -> None:
+                from app.analysis.gt7_catalog import refresh_gt7_catalog
+
+                try:
+                    res = await asyncio.to_thread(refresh_gt7_catalog, False)
+                    if res.get("updated"):
+                        n = await asyncio.to_thread(db.backfill_gt7_sessions)
+                        logger.info(
+                            "Auto-updated GT7 database (%s cars, %s tracks, %s sessions enriched)",
+                            res.get("cars_count"),
+                            res.get("tracks_count"),
+                            n,
+                        )
+                except Exception as exc:
+                    logger.debug("Background GT7 catalog check skipped: %s", exc)
+
+            bg_refresh_task = asyncio.create_task(_bg_gt7_refresh())
         try:
             yield
         finally:
+            if bg_refresh_task and not bg_refresh_task.done():
+                bg_refresh_task.cancel()
             if start_udp:
                 await receiver.stop()
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.4.0",
+        version="0.4.1",
         lifespan=lifespan,
     )
     app.add_middleware(

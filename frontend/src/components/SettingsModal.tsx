@@ -3,7 +3,9 @@ import {
   Activity,
   CheckCircle2,
   Cpu,
+  Database,
   Radio,
+  RefreshCw,
   Save,
   Shield,
   Trash2,
@@ -57,9 +59,22 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   const [newUserRole, setNewUserRole] = useState<'spectator' | 'driver'>('spectator')
   const [authMsg, setAuthMsg] = useState<string | null>(null)
 
+  const [gt7Catalog, setGt7Catalog] = useState<{
+    cars_count: number
+    tracks_count: number
+    using_local_override: boolean
+    last_checked_utc: string
+    last_updated_utc: string
+    source: string
+    auto_refresh_days: number
+  } | null>(null)
+  const [refreshingGt7, setRefreshingGt7] = useState(false)
+  const [gt7Msg, setGt7Msg] = useState<{ ok: boolean; text: string } | null>(null)
+
   useEffect(() => {
     api.getAISettings().then(setCfg).catch(() => {})
     api.authMe().then(setAuthInfo).catch(() => {})
+    api.getGT7CatalogStatus().then(setGt7Catalog).catch(() => {})
   }, [])
 
   const saveCurrent = async (): Promise<boolean> => {
@@ -651,6 +666,85 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     <strong>Replay → Play</strong> — oben springt die Anzeige sofort auf <strong>LIVE (~60 Hz)</strong>!
                   </li>
                 </ol>
+              </div>
+
+              {/* Gran Turismo 7 Car & Track Signature Database Auto-Updater */}
+              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Database className="w-4 h-4 text-cyan-400" />
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        Gran Turismo 7 Datenbank (Autos &amp; Strecken)
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Prüft automatisch alle {gt7Catalog?.auto_refresh_days ?? 7} Tage im Hintergrund • Quelle: gt7-datalogger (MIT)
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={refreshingGt7}
+                    onClick={async () => {
+                      setRefreshingGt7(true)
+                      setGt7Msg(null)
+                      try {
+                        const res = await api.refreshGT7Catalog()
+                        const st = await api.getGT7CatalogStatus()
+                        setGt7Catalog(st)
+                        setGt7Msg({
+                          ok: res.ok,
+                          text:
+                            res.message +
+                            (res.backfilled_sessions > 0
+                              ? ` (${res.backfilled_sessions} Session(s) nachbenannt)`
+                              : ''),
+                        })
+                        if (res.backfilled_sessions > 0) {
+                          await onSaved()
+                        }
+                      } catch (err) {
+                        setGt7Msg({
+                          ok: false,
+                          text: `Fehler: ${err instanceof Error ? err.message : String(err)}`,
+                        })
+                      } finally {
+                        setRefreshingGt7(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-semibold hover:bg-cyan-500/30 disabled:opacity-40 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingGt7 ? 'animate-spin' : ''}`} />
+                    {refreshingGt7 ? 'Aktualisiere...' : 'Jetzt aktualisieren'}
+                  </button>
+                </div>
+
+                {gt7Catalog && (
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono tabular-nums">
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">GT7 Fahrzeuge</span>
+                      <span className="text-cyan-300 font-bold">{gt7Catalog.cars_count}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">Strecken-Layouts</span>
+                      <span className="text-cyan-300 font-bold">{gt7Catalog.tracks_count}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">Letztes Update</span>
+                      <span className="text-slate-300">
+                        {gt7Catalog.last_updated_utc
+                          ? new Date(gt7Catalog.last_updated_utc).toLocaleDateString('de-DE')
+                          : 'Mitgeliefert'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {gt7Msg && (
+                  <div className={`text-[11px] ${gt7Msg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {gt7Msg.text}
+                  </div>
+                )}
               </div>
             </div>
           )}

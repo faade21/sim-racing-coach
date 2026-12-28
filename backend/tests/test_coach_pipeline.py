@@ -733,3 +733,47 @@ def test_gt7_car_and_track_signature_detection(tmp_path: Path, monkeypatch):
     partial = identify_gt7_track(pts[:40, 0], pts[:40, 1], full_lap=False)
     assert partial is not None
     assert "Monza" in partial.track_name
+
+
+def test_gt7_catalog_status_and_local_override_refresh(tmp_path: Path, monkeypatch):
+    import json
+    from app.analysis.gt7_catalog import (
+        clear_gt7_catalog_cache,
+        get_gt7_catalog_status,
+        resolve_gt7_car,
+    )
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    clear_gt7_catalog_cache()
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        st = client.get("/api/gt7/catalog").json()
+        assert st["cars_count"] >= 500
+        assert st["tracks_count"] >= 80
+        assert st["using_local_override"] is False
+
+    # Simulate a local updated gt7_cars.json written by the auto-updater with a brand-new car ID 9999
+    override_cars = {
+        "cars": {
+            "9999": {
+                "name": "Future Prototype '27",
+                "full_name": "Porsche Future Prototype '27",
+                "manufacturer": "Porsche",
+                "category": "Gr.1",
+            }
+        }
+    }
+    (tmp_path / "gt7_cars.json").write_text(json.dumps(override_cars), encoding="utf-8")
+    clear_gt7_catalog_cache()
+
+    name, cls = resolve_gt7_car("9999", "9999", "")
+    assert name == "Porsche Future Prototype '27"
+    assert cls == "Gr.1"
+    assert get_gt7_catalog_status()["using_local_override"] is True
+
+    # Restore clean cache for any subsequent tests
+    (tmp_path / "gt7_cars.json").unlink()
+    clear_gt7_catalog_cache()

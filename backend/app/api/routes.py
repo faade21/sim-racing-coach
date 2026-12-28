@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
+from app.analysis.gt7_catalog import get_gt7_catalog_status, refresh_gt7_catalog
 from app.auth import (
     ActiveRigDriverRequest,
     AuthManager,
@@ -189,7 +190,22 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.4.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.4.1", "gemini_configured": settings.has_valid_ai_key()}
+
+    @router.get("/gt7/catalog")
+    def gt7_catalog_status(request: Request) -> dict:
+        auth.require_read_access(request)
+        return get_gt7_catalog_status()
+
+    @router.post("/gt7/catalog/refresh")
+    def gt7_catalog_refresh(request: Request) -> dict:
+        auth.require_driver(request)
+        res = refresh_gt7_catalog(force=True)
+        backfilled = 0
+        if res.get("ok"):
+            backfilled = db.backfill_gt7_sessions()
+        res["backfilled_sessions"] = backfilled
+        return res
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)
