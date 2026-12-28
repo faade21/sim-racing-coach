@@ -392,6 +392,11 @@ export interface RaceStrategyState {
   fuel_save_model_source?: 'heuristic' | 'blended' | 'telemetry'
   fuel_save_sec_per_pct?: number
   fuel_save_samples_count?: number
+  live_lap_fuel_projected_l?: number | null
+  fuel_corridor_status?: 'inactive' | 'on_target' | 'over' | 'under'
+  fuel_corridor_delta_l?: number
+  lap_progress_pct?: number
+  is_final_lap?: boolean
   fuel_status: 'ok' | 'fuel_save' | 'pit_soon' | 'box_now' | 'unknown'
   pit_recommendation: string
   car_ahead_name: string

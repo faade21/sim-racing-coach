@@ -489,3 +489,134 @@ def test_simhub_switch_game_endpoint_whitelist_and_popen(tmp_path, monkeypatch):
         assert ok.status_code == 200
         assert ok.json()["game_code"] == "GranTurismo7"
         assert launched == [[str(fake_exe), "-switchgame", "GranTurismo7"]]
+
+
+def test_last_lap_never_calls_box_fuel_corridor_and_pit_entry_exit_reminders(tmp_path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    eng = RaceStrategyEngine()
+    eng.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=10,
+            safety_margin_laps=1.0,
+            pit_stop_loss_s=25.0,
+        )
+    )
+
+    # Seed normal burn: 16.5 L/lap
+    eng.on_lap_finished(92.0, 16.5)
+
+    # 1. FINAL LAP (Lap 10 of 10 -> laps_rem_race = 1.0, 18.0 L left -> 1.09 laps)
+    # Must NEVER call BOX_NOW on the final lap!
+    final_frame = TelemetryFrame(
+        ts_ms=10_000,
+        game="GranTurismo7",
+        track_id="brands",
+        track_name="Brands Hatch",
+        track_length_m=3890.0,
+        car_id="gtr",
+        car_model="Nissan GT-R GT3",
+        current_lap=9,  # manual_start_lap=0 -> done=9 -> laps_rem=1.0
+        completed_laps=9,
+        remaining_laps=1,
+        fuel=18.0,
+        max_fuel=100.0,
+        speed_kmh=190.0,
+        track_pos_pct=0.05,
+        pit_speed_limit_kmh=60.0,
+    )
+    eng.process_live_frame(final_frame)
+    st_final = eng.get_state()
+    assert st_final.is_final_lap is True
+    assert st_final.fuel_status == "ok"
+    assert st_final.pit_stops_remaining == 0
+    alert_final = eng.on_lap_finished(92.0, 16.5)
+    assert alert_final is not None and alert_final.kind != "BOX_NOW"
+
+    # 2. MID-LAP FUEL CORRIDOR COACHING (Lap 6 of 10 -> 4 laps remaining, 60 L left -> target ~14.6 L/lap vs 16.5 L/lap!)
+    eng2 = RaceStrategyEngine()
+    eng2.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=10,
+            safety_margin_laps=1.0,
+            pit_stop_loss_s=25.0,
+        )
+    )
+    eng2.on_lap_finished(92.0, 16.5)
+    # Start of Lap 7 (4 laps remaining, 60 L in tank -> target ~14.56 L/lap)
+    f_start = TelemetryFrame(
+        ts_ms=1000,
+        game="GranTurismo7",
+        track_id="brands",
+        track_name="Brands Hatch",
+        track_length_m=3890.0,
+        car_id="gtr",
+        car_model="Nissan GT-R GT3",
+        current_lap=6,
+        completed_laps=6,
+        fuel=60.0,
+        max_fuel=100.0,
+        speed_kmh=190.0,
+        track_pos_pct=0.02,
+    )
+    eng2.process_live_frame(f_start)
+    # At 40% of lap, already burned 7.2 L -> projected 18.0 L/lap (well over ~14.6 L target!) -> MUST fire OVER alert!
+    f_over = f_start.model_copy(update={"ts_ms": 35_000, "fuel": 52.8, "track_pos_pct": 0.40})
+    alert_over = eng2.process_live_frame(f_over)
+    assert alert_over is not None
+    assert alert_over.kind == "FUEL_CORRIDOR_OVER"
+
+    # Post-lap on-target confirmation (burned 14.5 L vs ~14.5 L target)
+    alert_ok = eng2.on_lap_finished(92.5, 14.5)
+    assert alert_ok is not None
+    assert alert_ok.kind == "FUEL_SAVE"
+    assert "Perfekt im Korridor" in alert_ok.radio_script
+
+    # 3. FINAL-THIRD PIT ENTRY REMINDER + PIT EXIT WHITE-LINE REMINDER
+    eng3 = RaceStrategyEngine()
+    eng3.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=10,
+            safety_margin_laps=1.0,
+            pit_stop_loss_s=25.0,
+        )
+    )
+    eng3.on_lap_finished(92.0, 16.5)
+    # Lap 5 of 10 (5 laps remaining), only 20 L left (1.2 laps -> BOX NOW!)
+    f_pit_lap = TelemetryFrame(
+        ts_ms=1000,
+        game="AssettoCorsaCompetizione",
+        track_id="brands",
+        track_name="Brands Hatch",
+        track_length_m=3890.0,
+        car_id="gtr",
+        car_model="Nissan GT-R GT3",
+        current_lap=5,
+        completed_laps=4,
+        fuel=20.0,
+        max_fuel=100.0,
+        speed_kmh=180.0,
+        track_pos_pct=0.72,  # Final third of lap!
+        pit_speed_limit_kmh=60.0,
+    )
+    alert_entry = eng3.process_live_frame(f_pit_lap)
+    assert alert_entry is not None
+    assert alert_entry.kind == "PIT_ENTRY_REMINDER"
+    assert "Pit-Limiter" in alert_entry.radio_script
+    assert "weiße" in alert_entry.radio_script
+
+    # Enter pit lane, then exit pit lane -> PIT_EXIT_REMINDER with white line warning!
+    eng3.process_live_frame(f_pit_lap.model_copy(update={"ts_ms": 15_000, "is_in_pit_lane": True, "speed_kmh": 58.0}))
+    alert_exit = eng3.process_live_frame(
+        f_pit_lap.model_copy(update={"ts_ms": 40_000, "is_in_pit_lane": False, "fuel": 95.0, "speed_kmh": 85.0})
+    )
+    assert alert_exit is not None
+    assert alert_exit.kind == "PIT_EXIT_REMINDER"
+    assert "Ausfahrtslinie" in alert_exit.radio_script

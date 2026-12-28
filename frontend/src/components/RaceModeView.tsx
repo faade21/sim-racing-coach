@@ -390,6 +390,30 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                     ? `Teil-kalibriert (~${(state.fuel_save_sec_per_pct ?? 0.05).toFixed(3)} s/% • ${state.fuel_save_samples_count ?? 0} Runden)`
                     : `Faustformel (~${(state.fuel_save_sec_per_pct ?? 0.05).toFixed(2)} s/% • lernt ab 4 variierenden Runden)`}
               </div>
+              {state.live_lap_fuel_projected_l != null && state.fuel_corridor_status && state.fuel_corridor_status !== 'inactive' && (
+                <div
+                  className={`ml-6 mt-1 px-2 py-1 rounded border text-[11px] font-mono flex items-center justify-between gap-2 ${
+                    state.fuel_corridor_status === 'over'
+                      ? 'bg-rose-500/20 border-rose-400/60 text-rose-200'
+                      : state.fuel_corridor_status === 'under'
+                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                        : 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                  }`}
+                >
+                  <span>
+                    Live-Hochrechnung: <strong>{state.live_lap_fuel_projected_l.toFixed(1)} L/R</strong> (
+                    {(state.fuel_corridor_delta_l ?? 0) > 0 ? '+' : ''}
+                    {(state.fuel_corridor_delta_l ?? 0).toFixed(1)} L)
+                  </span>
+                  <span className="font-bold uppercase text-[10px]">
+                    {state.fuel_corridor_status === 'over'
+                      ? 'ZU HOCH — MEHR SPAREN'
+                      : state.fuel_corridor_status === 'under'
+                        ? 'UNTER ZIEL — LUFT FÜR TEMPO'
+                        : 'IM KORRIDOR ✓'}
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>

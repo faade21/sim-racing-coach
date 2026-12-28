@@ -88,21 +88,10 @@ class LapSlicer:
         """
         Detects when the driver exited to menu, restarted an event, or teleported to another track
         while SimHub kept the same synthetic track_id (common on GT7 where DT__... persists all day!).
+        Carefully preserves mid-race GT7 pauses (same lap & position) and GT7 pit-stop cutscenes (200m).
         """
-        # 1. Long telemetry silence (menu / track loading / event change)
-        ts_gap_s = ((curr.ts_ms - prev.ts_ms) / 1000.0) if (curr.ts_ms > 0 and prev.ts_ms > 0) else 0.0
-        mono_gap_s = (now_mono - self._last_frame_mono) if self._last_frame_mono > 0 else 0.0
-        gap_s = max(ts_gap_s, mono_gap_s)
-        if gap_s >= 45.0:
-            return (True, f"telemetry gap {gap_s:.0f}s")
-
-        # 2. Lap counter jumped backwards (race / time-trial restart!)
-        if prev.completed_laps > 0 and curr.completed_laps < prev.completed_laps:
-            return (True, f"completed_laps reset {prev.completed_laps}->{curr.completed_laps}")
-        if prev.current_lap >= 2 and 0 < curr.current_lap < prev.current_lap:
-            return (True, f"current_lap reset {prev.current_lap}->{curr.current_lap}")
-
-        # 3. Massive 3D coordinate teleport (> 150m in a single frame -> restart or track switch!)
+        # Compute 3D jump first so pause-resume vs menu-change can be distinguished cleanly
+        jump_m = 0.0
         if (
             curr.pos_x is not None
             and curr.pos_z is not None
@@ -111,8 +100,28 @@ class LapSlicer:
             and not (curr.is_in_pit or curr.is_in_pit_lane or prev.is_in_pit or prev.is_in_pit_lane)
         ):
             jump_m = math.hypot(curr.pos_x - prev.pos_x, curr.pos_z - prev.pos_z)
-            if jump_m > 150.0:
-                return (True, f"3D teleport {jump_m:.0f}m")
+
+        # 1. Lap counter jumped backwards (race / time-trial restart!)
+        if prev.completed_laps > 0 and curr.completed_laps < prev.completed_laps:
+            return (True, f"completed_laps reset {prev.completed_laps}->{curr.completed_laps}")
+        if prev.current_lap >= 2 and 0 < curr.current_lap < prev.current_lap:
+            return (True, f"current_lap reset {prev.current_lap}->{curr.current_lap}")
+
+        # 2. Telemetry silence:
+        # - >= 300s (5 min) -> always new session
+        # - >= 45s ONLY if car moved > 120m or lap reset to 0/1 (ignores simple GT7 mid-race Pause/Unpause!)
+        ts_gap_s = ((curr.ts_ms - prev.ts_ms) / 1000.0) if (curr.ts_ms > 0 and prev.ts_ms > 0) else 0.0
+        mono_gap_s = (now_mono - self._last_frame_mono) if self._last_frame_mono > 0 else 0.0
+        gap_s = max(ts_gap_s, mono_gap_s)
+        if gap_s >= 300.0:
+            return (True, f"long telemetry gap {gap_s:.0f}s")
+        if gap_s >= 45.0 and (jump_m > 120.0 or curr.current_lap <= 1):
+            return (True, f"menu/event gap {gap_s:.0f}s")
+
+        # 3. Massive 3D coordinate teleport (> 600m = track change, or > 150m on Lap 0/1 restart)
+        # Note: GT7 pit-stop cutscenes can teleport 150-400m mid-race (lap >= 2) WITHOUT setting is_in_pit_lane!
+        if jump_m > 600.0 or (jump_m > 150.0 and curr.current_lap <= 1):
+            return (True, f"3D teleport {jump_m:.0f}m")
 
         return (False, "")
 
