@@ -23,6 +23,7 @@ class RaceConfig(BaseModel):
     tyre_change_wear_threshold_pct: float = 40.0
     mandatory_pit_stops: int = 0
     mandatory_tyre_change: bool = False
+    pit_stop_loss_s: float = 25.0
     urgent_flag_radio_enabled: bool = True
     auto_tactics_enabled: bool = True
 
@@ -36,6 +37,7 @@ class RaceConfigUpdate(BaseModel):
     tyre_change_wear_threshold_pct: Optional[float] = None
     mandatory_pit_stops: Optional[int] = None
     mandatory_tyre_change: Optional[bool] = None
+    pit_stop_loss_s: Optional[float] = None
     pit_stops_completed: Optional[int] = None
     urgent_flag_radio_enabled: Optional[bool] = None
     auto_tactics_enabled: Optional[bool] = None
@@ -99,6 +101,8 @@ class RaceStrategyState(BaseModel):
     fuel_target_per_lap_l: Optional[float] = None
     fuel_save_per_lap_l: float = 0.0
     fuel_save_pct: float = 0.0
+    fuel_save_target_stops: Optional[int] = None
+    fuel_save_net_gain_s: float = 0.0
     fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
     pit_recommendation: str = "Warte auf Telemetriedaten..."
 
@@ -652,18 +656,31 @@ class RaceStrategyEngine:
                 )
             )
 
-        # Priority 2: Realistic Fuel-Save beats an extra ~25s splash-and-dash stop!
-        if state.fuel_status == "fuel_save" and state.fuel_target_per_lap_l and self._can_fire_alert("FUEL_SAVE", 90.0):
+        # Priority 2: Early or Stint-End Fuel-Save that eliminates an entire pit stop (net faster than pit_stop_loss_s!)
+        if (
+            state.fuel_save_possible
+            and state.fuel_target_per_lap_l
+            and state.fuel_save_net_gain_s >= 3.0
+            and self._can_fire_alert("FUEL_SAVE", 120.0)
+        ):
+            target_stops = state.fuel_save_target_stops or 0
+            if target_stops == 0:
+                script = (
+                    f"Sprit sparen statt Extra-Stopp! Zielverbrauch {state.fuel_target_per_lap_l:.1f} Liter pro Runde – "
+                    f"spart dir netto rund {state.fuel_save_net_gain_s:.0f} Sekunden."
+                )
+            else:
+                script = (
+                    f"Früh Sprit sparen! Mit {state.fuel_target_per_lap_l:.1f} Litern pro Runde reichen {target_stops} statt {target_stops + 1} Stopps – "
+                    f"rund {state.fuel_save_net_gain_s:.0f} Sekunden schneller."
+                )
             return self._record_alert(
                 RaceAlert(
                     timestamp=_utc_hhmmss(),
                     kind="FUEL_SAVE",
                     severity="info",
-                    title=f"Sprit sparen: Ziel {state.fuel_target_per_lap_l:.1f} L/Runde",
-                    radio_script=(
-                        f"Sprit sparen statt Extra-Stopp! Dir fehlen nur {state.fuel_save_deficit_l:.1f} Liter bis ins Ziel. "
-                        f"Zielverbrauch {state.fuel_target_per_lap_l:.1f} Liter pro Runde mit Fuel Map oder leichtem Lift and Coast."
-                    ),
+                    title=f"Sprit sparen: Ziel {state.fuel_target_per_lap_l:.1f} L/R (+{state.fuel_save_net_gain_s:.0f}s netto)",
+                    radio_script=script,
                     urgent=False,
                 )
             )
@@ -908,6 +925,8 @@ class RaceStrategyEngine:
         fuel_target_per_lap: Optional[float] = None
         fuel_save_per_lap = 0.0
         fuel_save_pct = 0.0
+        fuel_save_target_stops: Optional[int] = None
+        fuel_save_net_gain_s = 0.0
         fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
         pit_rec = "Spritdaten werden erfasst..."
 
@@ -934,45 +953,58 @@ class RaceStrategyEngine:
                         fuel_status = "ok"
                         pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
                 else:
-                    # Trade-off analysis: Can realistic Fuel-Save (<=18% via Fuel Map / Lift & Coast)
-                    # avoid a costly ~25s extra pit stop when no mandatory stop is still required?
-                    tight_laps = max(1.0, laps_rem_race + 0.15)
-                    tight_needed = tight_laps * fuel_per_lap
-                    tight_deficit = max(0.0, tight_needed - effective_fuel)
-                    target_burn = effective_fuel / tight_laps
-                    save_per_lap = max(0.0, fuel_per_lap - target_burn)
-                    save_pct = (save_per_lap / fuel_per_lap) * 100.0
+                    tank_cap = effective_max_fuel if effective_max_fuel > 10.0 else 100.0
+                    usable_tank = max(tank_cap * 0.96, 20.0)
+                    fuel_pit_stops = max(1, math.ceil(refuel_req / usable_tank))
+                    full_push_stops = max(fuel_pit_stops, mandatory_stops_rem)
 
-                    can_save_instead_of_extra_stop = (
-                        mandatory_stops_rem == 0
-                        and laps_rem_race >= 1.2
-                        and fuel_laps_rem > 1.15
-                        and save_pct <= 18.0
-                    )
+                    # Full-Race N -> N-1 Stop Optimization (works as early as Lap 2, even with 1 or 2 stops ahead!):
+                    # Weighs total Lift&Coast / Fuel-Map pace loss over remaining laps against pit_stop_loss_s.
+                    target_stops = full_push_stops - 1
+                    pit_loss_s = max(10.0, self.config.pit_stop_loss_s)
+                    if target_stops >= mandatory_stops_rem and laps_rem_race >= 1.2:
+                        max_fuel_for_target_stops = effective_fuel + target_stops * usable_tank
+                        tight_laps = max(1.0, laps_rem_race + 0.15)
+                        target_burn = max_fuel_for_target_stops / tight_laps
+                        save_per_lap = max(0.0, fuel_per_lap - target_burn)
+                        save_pct = (save_per_lap / fuel_per_lap) * 100.0
+                        # Progressive motorsport pace cost: ~0.05s per % up to 8%, ~0.09s per % above 8%
+                        cost_per_lap_s = min(save_pct, 8.0) * 0.05 + max(0.0, save_pct - 8.0) * 0.09
+                        total_save_cost_s = cost_per_lap_s * laps_rem_race
+                        net_gain_s = pit_loss_s - total_save_cost_s
 
-                    if can_save_instead_of_extra_stop:
-                        fuel_save_possible = True
-                        fuel_save_deficit = round(tight_deficit, 1)
-                        fuel_target_per_lap = round(target_burn, 2)
-                        fuel_save_per_lap = round(save_per_lap, 2)
-                        fuel_save_pct = round(save_pct, 1)
+                        feasible_now = (target_stops > 0) or (fuel_laps_rem > 1.15)
+                        if feasible_now and 0.1 < save_pct <= 18.0 and net_gain_s >= 3.0:
+                            fuel_save_possible = True
+                            fuel_save_deficit = round(max(0.0, tight_laps * fuel_per_lap - max_fuel_for_target_stops), 1)
+                            fuel_target_per_lap = round(target_burn, 2)
+                            fuel_save_per_lap = round(save_per_lap, 2)
+                            fuel_save_pct = round(save_pct, 1)
+                            fuel_save_target_stops = target_stops
+                            fuel_save_net_gain_s = round(net_gain_s, 1)
+
+                    if fuel_save_possible and fuel_save_target_stops == 0:
                         pit_stops = 0
                         pit_window_left = None
                         fuel_status = "fuel_save"
                         pit_rec = (
-                            f"SPRIT SPAREN statt Extra-Stopp! Ziel: {target_burn:.1f} L/Runde "
-                            f"(−{save_per_lap:.1f} L / −{save_pct:.0f}% pro Runde) — spart dir ~25s Boxenstopp."
+                            f"SPRIT SPAREN statt Extra-Stopp (+{fuel_save_net_gain_s:.0f}s netto)! "
+                            f"Ziel: {fuel_target_per_lap:.1f} L/R (−{fuel_save_per_lap:.1f} L / −{fuel_save_pct:.0f}%)."
                         )
                     else:
-                        tank_cap = effective_max_fuel if effective_max_fuel > 10.0 else 110.0
-                        fuel_pit_stops = max(1, math.ceil(refuel_req / max(tank_cap * 0.9, 20.0)))
-                        pit_stops = max(fuel_pit_stops, mandatory_stops_rem)
+                        pit_stops = fuel_save_target_stops if (fuel_save_possible and fuel_save_target_stops is not None) else full_push_stops
                         pit_window_left = round(max(0.0, fuel_laps_rem - safety), 1)
-
                         mand_note = f" (deckt {mandatory_stops_rem} Pflichtstopp)" if mandatory_stops_rem > 0 else ""
+
                         if fuel_laps_rem <= safety + 0.4:
                             fuel_status = "box_now"
                             pit_rec = f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken{mand_note}."
+                        elif fuel_save_possible and fuel_save_target_stops is not None:
+                            fuel_status = "fuel_save"
+                            pit_rec = (
+                                f"FRÜH SPRIT SPAREN: Mit {fuel_target_per_lap:.1f} L/R (−{fuel_save_pct:.0f}%) reichen "
+                                f"{fuel_save_target_stops} statt {full_push_stops} Stopps (+{fuel_save_net_gain_s:.0f}s netto vs. {pit_loss_s:.0f}s Stopp)!"
+                            )
                         elif fuel_laps_rem <= safety + 3.2:
                             fuel_status = "pit_soon"
                             pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L{mand_note})."
@@ -1125,6 +1157,8 @@ class RaceStrategyEngine:
             fuel_target_per_lap_l=fuel_target_per_lap,
             fuel_save_per_lap_l=fuel_save_per_lap,
             fuel_save_pct=fuel_save_pct,
+            fuel_save_target_stops=fuel_save_target_stops,
+            fuel_save_net_gain_s=fuel_save_net_gain_s,
             fuel_status=fuel_status,
             pit_recommendation=pit_rec,
             car_ahead_name=f.car_ahead_name,

@@ -1081,3 +1081,57 @@ def test_refuel_counts_mandatory_stop_and_fuelsave_beats_last_lap_splash(tmp_pat
     assert plan.recommended_plan == "Plan A"
     assert "Sprit sparen" in plan.variants[0].title
     assert plan.variants[0].recommended is True
+
+
+def test_early_lap2_full_race_stop_reduction_vs_pit_loss(tmp_path: Path, monkeypatch):
+    from app.coach.gemini_coach import GeminiCoachService
+    from app.config import settings
+    from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine
+    from app.race.tactical_advisor import TacticalAdvisorService
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    eng = RaceStrategyEngine()
+    eng.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            distance_override_mode="laps",
+            distance_override_value=12,
+            mandatory_pit_stops=1,
+            pit_stop_loss_s=28.0,
+        )
+    )
+
+    # Lap 2 of 12 (10 laps remaining), 100L tank, currently 81L left, burning 19.0 L/lap:
+    # Full push needs ~209L total -> 81L + 96L (1 stop) = 177L -> would require 2 STOPS!
+    # Early fuel-save target for 1 STOP: 177L / 10.15 = 17.44 L/lap (-8.2% burn!)
+    # Pace cost ~4.2s over 10 laps vs 28s pit stop -> +23.8s NET GAIN!
+    eng.process_live_frame(
+        TelemetryFrame(
+            game="GranTurismo7",
+            track_id="gt7_monza",
+            car_id="3600",
+            session_is_race=True,
+            current_lap=2,
+            completed_laps=1,
+            speed_kmh=230.0,
+            fuel=81.0,
+            max_fuel=100.0,
+        )
+    )
+    eng.on_lap_finished(111.5, 19.0)
+
+    st = eng.get_state()
+    assert st.fuel_save_possible is True
+    assert st.fuel_save_target_stops == 1  # Reduces 2 stops -> 1 stop right on Lap 2!
+    assert st.pit_stops_remaining == 1
+    assert st.fuel_target_per_lap_l is not None and 17.0 <= st.fuel_target_per_lap_l <= 17.8
+    assert st.fuel_save_net_gain_s > 15.0
+    assert st.fuel_status == "fuel_save"
+    assert "1 statt 2 Stopps" in st.pit_recommendation
+
+    plan = TacticalAdvisorService(GeminiCoachService()).generate_tactical_plans(st)
+    assert plan.recommended_plan == "Plan A"
+    assert "1-Stopp statt 2" in plan.variants[0].title

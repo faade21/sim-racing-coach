@@ -106,38 +106,50 @@ def _build_deterministic_variants(state: RaceStrategyState, focus_note: str) -> 
             model_used="deterministic-fallback",
         )
 
-    # If realistic Fuel-Save avoids an extra ~25s splash-and-dash, make Fuel-Save Plan A!
+    # If realistic Fuel-Save eliminates an entire pit stop (0 instead of 1, OR 1 instead of 2!), make it Plan A!
     if state.fuel_save_possible and state.fuel_target_per_lap_l:
         target_l = state.fuel_target_per_lap_l
         save_l = state.fuel_save_per_lap_l
         save_pct = state.fuel_save_pct
+        target_stops = state.fuel_save_target_stops or 0
+        net_gain = state.fuel_save_net_gain_s
+        pit_loss = state.config.pit_stop_loss_s
+        stops_label = (
+            "Kein Extra-Stopp!"
+            if target_stops == 0
+            else f"{target_stops} Stopp(s) statt {target_stops + 1} (Fenster R{early_stop_lap}–{safe_stop_lap})"
+        )
         variants = [
             StrategyVariant(
                 plan_code="Plan A",
-                title=f"Sprit sparen (Ziel {target_l:.1f} L/Runde)",
+                title=(
+                    f"Sprit sparen (Ziel {target_l:.1f} L/Runde)"
+                    if target_stops == 0
+                    else f"Früh sparen: {target_stops}-Stopp statt {target_stops + 1} (Ziel {target_l:.1f} L/R)"
+                ),
                 recommended=True,
                 risk_level="Niedrig" if save_pct <= 10.0 else "Mittel",
-                pit_window="Kein Extra-Stopp!",
-                refuel_l=0.0,
-                tyre_action="Auf aktuellen Reifen durchfahren",
+                pit_window=stops_label,
+                refuel_l=0.0 if target_stops == 0 else refuel,
+                tyre_action="Auf aktuellen Reifen durchfahren" if target_stops == 0 else f"{tyre_txt}{press_note}",
                 rationale=(
-                    f"Es fehlen nur {state.fuel_save_deficit_l:.1f} L bis ins Ziel. "
-                    f"Mit −{save_l:.1f} L/Runde (−{save_pct:.0f}% via Fuel Map / Lift & Coast) sparst du dir ~25 s für einen Extra-Stopp!"
+                    f"Mit −{save_l:.1f} L/Runde (−{save_pct:.0f}% via Fuel Map / Lift & Coast) sparst du dir einen kompletten {pit_loss:.0f}s-Stopp → "
+                    f"geschätzter Netto-Zeitgewinn: +{net_gain:.0f} s!"
                 ),
-                trigger_condition=f"Standard: Zielverbrauch ≤ {target_l:.1f} L/Runde halten.",
+                trigger_condition=f"Standard: Zielverbrauch ≤ {target_l:.1f} L/Runde einhalten.",
             ),
             StrategyVariant(
                 plan_code="Plan B",
-                title="Vollgas + Kurzer Splash & Dash",
+                title=f"Vollgas ({target_stops + 1}-Stopp-Strategie)",
                 recommended=False,
                 risk_level="Mittel",
                 pit_window=f"Spätestens Runde {safe_stop_lap}",
                 refuel_l=refuel,
-                tyre_action="Ohne Reifenwechsel (nur kurz nachtanken)",
+                tyre_action=f"{tyre_txt}{press_note}" if target_stops > 0 else "Ohne Reifenwechsel (nur kurz nachtanken)",
                 rationale=(
-                    f"Nur sinnvoll, wenn du im direkten Zweikampf kein Tempo abgeben kannst – kostet aber ~22–28 s in der Box für +{refuel:.1f} L."
+                    f"Volle Leistung ohne Spritsparen – kostet aber ~{pit_loss:.0f} s für den zusätzlichen Stopp (netto ~{net_gain:.0f} s langsamer als Plan A)."
                 ),
-                trigger_condition="Falls Zielverbrauch nicht erreichbar ist oder Zweikampf volle Leistung erzwingt.",
+                trigger_condition="Nur falls Zweikampf volle Leistung erzwingt oder Zielverbrauch nicht haltbar ist.",
             ),
             StrategyVariant(
                 plan_code="Plan C",
@@ -147,19 +159,22 @@ def _build_deterministic_variants(state: RaceStrategyState, focus_note: str) -> 
                 pit_window="Nur bei FCY / Gelb",
                 refuel_l=round(refuel + state.fuel_per_lap_l * 0.5, 1),
                 tyre_action="Splash & Dash + ggf. frische Reifen",
-                rationale="Falls noch eine FCY kommt, kannst du ohne vollen Zeitverlust nachtanken und bis ins Ziel voll pushen.",
+                rationale="Bei Full Course Yellow sofort stoppen: halbiert den Stopp-Verlust und erlaubt danach Vollgas bis ins Ziel.",
                 trigger_condition="Sobald FCY oder Safety Car ausgerufen wird.",
             ),
         ]
+        radio_txt = (
+            f"Plan A: Sprit sparen statt Extra-Stopp! Ziel {target_l:.1f} Liter pro Runde – spart dir netto {net_gain:.0f} Sekunden."
+            if target_stops == 0
+            else f"Plan A: Ab jetzt leicht Sprit sparen auf {target_l:.1f} Liter pro Runde – so schaffen wir {target_stops} statt {target_stops + 1} Stopps und gewinnen rund {net_gain:.0f} Sekunden."
+        )
         return TacticalPlanResponse(
             situation_summary=(
-                f"P{state.position or '-'} • Sprit knapp (−{state.fuel_save_deficit_l:.1f} L) • "
-                f"Fuel-Save Ziel {target_l:.1f} L/Runde (−{save_pct:.0f}%) schlägt Extra-Stopp."
+                f"P{state.position or '-'} • Stopp-Optimierung ({target_stops} statt {target_stops + 1} Stopps) • "
+                f"Fuel-Save Ziel {target_l:.1f} L/R (−{save_pct:.0f}%) gewinnt netto +{net_gain:.0f} s."
             ),
             recommended_plan="Plan A",
-            radio_summary=(
-                f"Plan A: Sprit sparen statt Extra-Stopp! Ziel {target_l:.1f} Liter pro Runde mit Fuel Map oder leichtem Lift and Coast."
-            ),
+            radio_summary=radio_txt,
             variants=variants,
             model_used="deterministic-fallback",
         )
@@ -283,6 +298,9 @@ class TacticalAdvisorService:
             "fuel_target_per_lap_l": state.fuel_target_per_lap_l,
             "fuel_save_per_lap_l": state.fuel_save_per_lap_l,
             "fuel_save_pct": state.fuel_save_pct,
+            "fuel_save_target_stops": state.fuel_save_target_stops,
+            "fuel_save_net_gain_s": state.fuel_save_net_gain_s,
+            "pit_stop_loss_s": state.config.pit_stop_loss_s,
             "car_ahead": {
                 "name": state.car_ahead_name,
                 "pos": state.car_ahead_pos,
@@ -320,7 +338,7 @@ class TacticalAdvisorService:
             "Strenge Regeln:\n"
             "1. Verwende AUSSCHLIESSLICH die mathematisch berechneten Zahlen aus dem Kontext (Liter, Runden, Abstände, Pflichtstopps, Pace-Degradation) – erfinde keine neuen Werte.\n"
             "2. Wenn `mandatory_stops_remaining > 0`, darfst du NIEMALS 'durchfahren ohne Stopp' empfehlen – plane den Pflichtstopp (inkl. `mandatory_tyre_change` falls true) taktisch optimal ein.\n"
-            "3. WICHTIG — Spritsparen vs. Extra-Stopp: Wenn `fuel_save_possible == true` (kein Pflichtstopp mehr offen, Sparquote <= 18%), empfiehl IMMER **Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde via Fuel Map / Lift & Coast)** statt eines unsinnigen ~25s Extra-Stopps in der letzten Runde für ein paar Liter!\n"
+            "3. WICHTIG — Gesamtrennen-Stopp-Optimierung vs. Boxenstopp-Dauer (`pit_stop_loss_s`): Wenn `fuel_save_possible == true` (egal ob 0 statt 1 Stopp ODER schon früh in Runde 2 für 1 statt 2 Stopps!), empfiehl IMMER **Plan A = Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde)** und nenne den Netto-Zeitgewinn (`fuel_save_net_gain_s` s vs. `pit_stop_loss_s` s Boxenstopp)!\n"
             "4. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (fresh / gradual / cliff) – erfinde keine Verschleiß-Prozentwerte.\n"
             "5. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit & Reifen.\n"
             "6. Genau EINE Variante hat `recommended: true`.\n"

@@ -190,7 +190,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.5.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.5.2", "gemini_configured": settings.has_valid_ai_key()}
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:

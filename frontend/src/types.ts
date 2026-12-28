@@ -263,6 +263,7 @@ export interface RaceConfig {
   tyre_change_wear_threshold_pct: number
   mandatory_pit_stops: number
   mandatory_tyre_change: boolean
+  pit_stop_loss_s?: number
   urgent_flag_radio_enabled: boolean
   auto_tactics_enabled: boolean
 }
@@ -320,6 +321,8 @@ export interface RaceStrategyState {
   fuel_target_per_lap_l?: number | null
   fuel_save_per_lap_l?: number
   fuel_save_pct?: number
+  fuel_save_target_stops?: number | null
+  fuel_save_net_gain_s?: number
   fuel_status: 'ok' | 'fuel_save' | 'pit_soon' | 'box_now' | 'unknown'
   pit_recommendation: string
   car_ahead_name: string

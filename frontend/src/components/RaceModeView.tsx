@@ -364,12 +364,21 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             <div className="p-2.5 rounded-lg bg-cyan-500/15 border border-cyan-400/60 text-xs text-cyan-100 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0 text-cyan-300" />
               <span>
-                <strong>Spritsparen schlägt Extra-Stopp:</strong> Zielverbrauch{' '}
+                <strong>
+                  {(state.fuel_save_target_stops ?? 0) === 0
+                    ? 'Spritsparen spart Extra-Stopp'
+                    : `Früh sparen: ${state.fuel_save_target_stops} statt ${(state.fuel_save_target_stops ?? 0) + 1} Stopps`}
+                  :
+                </strong>{' '}
+                Ziel{' '}
                 <strong className="font-mono text-cyan-300">
                   {(state.fuel_target_per_lap_l ?? 0).toFixed(1)} L/Runde
                 </strong>{' '}
-                (−{(state.fuel_save_per_lap_l ?? 0).toFixed(1)} L / −{(state.fuel_save_pct ?? 0).toFixed(0)}%) via Fuel Map
-                oder leichtes Lift &amp; Coast spart dir ~25 s statt {state.fuel_save_deficit_l.toFixed(1)} L nachzutanken!
+                (−{(state.fuel_save_per_lap_l ?? 0).toFixed(1)} L / −{(state.fuel_save_pct ?? 0).toFixed(0)}%) →{' '}
+                <strong className="text-emerald-300 font-mono">
+                  +{(state.fuel_save_net_gain_s ?? 0).toFixed(0)}s netto
+                </strong>{' '}
+                gegenüber {(state.config.pit_stop_loss_s ?? 25).toFixed(0)}s Boxenstopp!
               </span>
             </div>
           )}
@@ -885,8 +894,23 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             </div>
 
             <div className="flex flex-col justify-between">
-              <label className="block text-[11px] text-slate-400 mb-1">Reifen-Pflicht</label>
-              <label className="flex items-center gap-2 cursor-pointer text-slate-300 py-1">
+              <label className="block text-[11px] text-slate-400 mb-1">Boxenstopp-Zeitverlust (s)</label>
+              <div className="flex items-center gap-1">
+                {[20, 25, 30, 35].map((sec) => (
+                  <button
+                    key={sec}
+                    onClick={() => updateCfg({ pit_stop_loss_s: sec })}
+                    className={`flex-1 py-1 rounded border text-[11px] font-mono ${
+                      Math.round(state.config.pit_stop_loss_s ?? 25) === sec
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
+                        : 'bg-carbon-800 text-slate-400 border-carbon-700'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer text-slate-300 pt-1.5">
                 <input
                   type="checkbox"
                   checked={Boolean(state.config.mandatory_tyre_change)}

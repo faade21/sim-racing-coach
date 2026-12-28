@@ -724,7 +724,7 @@ export default function App() {
               AI Racing Sim Coach
             </h1>
             <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v0.5.1
+              v0.5.2
             </span>
           </div>
 
