@@ -3,6 +3,8 @@ import type {
   AISettingsUpdate,
   AuthMeResponse,
   CoachDebriefResponse,
+  GT7UDPStatus,
+  GT7UDPUpdate,
   ImportedReferenceLap,
   LapComparisonResponse,
   LapSummary,
@@ -163,6 +165,14 @@ export const api = {
 
   updateAISettings: (patch: AISettingsUpdate) =>
     req<AISettingsPublic>('/api/settings/ai', {
+      method: 'PUT',
+      body: JSON.stringify(patch),
+    }),
+
+  getGT7UDPSettings: () => req<GT7UDPStatus>('/api/settings/gt7-udp'),
+
+  updateGT7UDPSettings: (patch: GT7UDPUpdate) =>
+    req<GT7UDPStatus>('/api/settings/gt7-udp', {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),

@@ -30,11 +30,13 @@ from app.coach.pit_radio import PitRadioService
 from app.config import (
     AISettingsPublic,
     AISettingsUpdate,
+    GT7UDPSettingsUpdate,
     PROJECT_ROOT,
     resolve_voice_name,
     settings,
 )
 from app.ingest.demo_generator import create_demo_session
+from app.ingest.gt7_udp_receiver import GT7NativeUDPReceiver
 from app.ingest.udp_receiver import TelemetryUDPReceiver
 from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine, RaceStrategyState
 from app.race.tactical_advisor import TacticalAdvisorService, TacticalPlanResponse
@@ -169,6 +171,7 @@ def build_api_router(
     radio: PitRadioService,
     race_engine: Optional[RaceStrategyEngine] = None,
     auth_manager: Optional[AuthManager] = None,
+    gt7_udp: Optional[GT7NativeUDPReceiver] = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api")
     garage = CarGarageService()
@@ -229,7 +232,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.11.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.12.0", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -428,9 +431,20 @@ def build_api_router(
     def live_status(request: Request) -> LiveStatus:
         auth.require_read_access(request)
         status = receiver.get_live_status()
-        running = True if status.simhub_connected else _is_simhub_process_running()
+        gt7_cfg = settings.get_gt7_udp_settings()
+        gt7_enabled = gt7_udp.is_enabled if gt7_udp is not None else gt7_cfg.enabled
+        gt7_connected = gt7_udp.is_connected if gt7_udp is not None else False
+        gt7_relay_active = bool(gt7_enabled and gt7_cfg.forward_enabled and gt7_connected)
+
+        status.gt7_native_enabled = gt7_enabled
+        status.gt7_native_connected = gt7_connected
+        status.gt7_relay_active = gt7_relay_active
+
+        running = True if (status.simhub_connected and not gt7_connected) else _is_simhub_process_running()
         status.simhub_running = running
-        if status.simhub_connected and status.game:
+        if gt7_connected:
+            status.simhub_active_game = "GranTurismo7"
+        elif status.simhub_connected and status.game:
             status.simhub_active_game = status.game
         elif running and status.plugin_installed:
             status.simhub_active_game = _read_simhub_active_game_from_log()
@@ -444,6 +458,51 @@ def build_api_router(
         receiver.radio_enabled = req.enabled
         settings.update_ai_settings(AISettingsUpdate(pit_radio_enabled=req.enabled))
         return {"radio_enabled": receiver.radio_enabled}
+
+    @router.get("/settings/gt7-udp")
+    def get_gt7_udp_settings(request: Request) -> dict:
+        auth.require_driver(request)
+        if gt7_udp is not None:
+            return gt7_udp.get_status_dict()
+        cfg = settings.get_gt7_udp_settings()
+        return {
+            **cfg.model_dump(),
+            "listening": False,
+            "connected": False,
+            "packets_per_sec": 0.0,
+            "forwarded_per_sec": 0.0,
+            "total_packets": 0,
+            "total_forwarded": 0,
+            "last_packet_size": 0,
+            "last_sender_ip": "",
+            "car_on_track": False,
+            "is_paused": False,
+            "is_loading": False,
+            "error": "",
+        }
+
+    @router.put("/settings/gt7-udp")
+    async def update_gt7_udp_settings(req: GT7UDPSettingsUpdate, request: Request) -> dict:
+        auth.require_driver(request)
+        updated = settings.update_gt7_udp_settings(req)
+        if gt7_udp is not None:
+            await gt7_udp.reconfigure(updated)
+            return gt7_udp.get_status_dict()
+        return {
+            **updated.model_dump(),
+            "listening": False,
+            "connected": False,
+            "packets_per_sec": 0.0,
+            "forwarded_per_sec": 0.0,
+            "total_packets": 0,
+            "total_forwarded": 0,
+            "last_packet_size": 0,
+            "last_sender_ip": "",
+            "car_on_track": False,
+            "is_paused": False,
+            "is_loading": False,
+            "error": "",
+        }
 
     @router.get("/settings/ai", response_model=AISettingsPublic)
     def get_ai_settings(request: Request) -> AISettingsPublic:

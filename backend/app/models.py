@@ -339,6 +339,9 @@ class LiveStatus(BaseModel):
     simhub_connected: bool
     simhub_running: bool = False
     simhub_active_game: str = ""
+    gt7_native_enabled: bool = False
+    gt7_native_connected: bool = False
+    gt7_relay_active: bool = False
     packets_per_sec: float
     total_packets_received: int = 0
     plugin_installed: bool = False

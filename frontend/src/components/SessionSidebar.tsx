@@ -97,6 +97,7 @@ function toLocalYmd(iso: string): string | null {
 const INCIDENT_BADGES: Record<string, { label: string; cls: string }> = {
   pit_in: { label: 'BOX IN', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
   pit_out: { label: 'BOX OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+  pit_stop: { label: 'BOX IN/OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
   spin: { label: 'DREHER', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
   off_track: { label: 'ABFLUG', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
   sector_outlier: { label: 'AUSREISSER', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },

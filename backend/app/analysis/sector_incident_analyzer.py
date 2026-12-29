@@ -212,6 +212,73 @@ def _has_pit_limiter_plateau(seg_speed: np.ndarray, *, min_points: int = 35) -> 
     return (True, float(q50))
 
 
+def _find_computer_pit_limiter_segment(
+    dist: np.ndarray,
+    speed: np.ndarray,
+    lat_dev: Optional[np.ndarray],
+    *,
+    win_pts: int = 10,
+    min_run_pts: int = 60,
+) -> Optional[tuple[float, float, float, Optional[float]]]:
+    """
+    Track-agnostic detector for a computer-controlled pit-lane speed limiter anywhere on the lap
+    (including mid-lap pit lanes like Eiger Nordwand AND Lap 1 before any reference lap exists!).
+    - With reference trace (lat_dev): >= 120m continuous flat speed (45-88 km/h, spread <= 1.8 km/h)
+      with at least 75% of the plateau >= 10m laterally off the reference racing line.
+    - Without reference trace (Lap 1): stricter laser-flat speed check (>= 110m, spread <= 0.9 km/h)
+      which only a computer speed limiter can maintain.
+    Returns (start_dist_m, end_dist_m, mean_speed_kmh, median_dev_m_or_None) or None.
+    """
+    n = len(speed)
+    has_lat = lat_dev is not None and len(lat_dev) == n
+    req_run = min_run_pts if has_lat else max(55, min_run_pts - 5)
+    max_spread = 1.8 if has_lat else 0.9
+    if n < req_run + win_pts or len(dist) != n:
+        return None
+
+    best_run = 0
+    best_start = 0
+    best_end = 0
+    cur_run = 0
+    cur_start = 0
+
+    for i in range(n - win_pts + 1):
+        w = speed[i : i + win_pts]
+        w_mean = float(np.mean(w))
+        if 45.0 <= w_mean <= 88.0 and float(np.max(w) - np.min(w)) <= max_spread:
+            if cur_run == 0:
+                cur_start = i
+            cur_run += 1
+            if cur_run > best_run:
+                best_run = cur_run
+                best_start = cur_start
+                best_end = i + win_pts - 1
+        else:
+            cur_run = 0
+
+    if best_run < req_run:
+        return None
+
+    seg_speed = speed[best_start : best_end + 1]
+    if float(np.min(seg_speed)) < 26.0:
+        return None
+
+    med_dev: Optional[float] = None
+    if has_lat and lat_dev is not None:
+        seg_dev = lat_dev[best_start : best_end + 1]
+        q25_dev = float(np.percentile(seg_dev, 25.0))
+        med_dev = float(np.median(seg_dev))
+        if q25_dev < 10.0 or med_dev < 12.0:
+            return None
+
+    return (
+        float(dist[best_start]),
+        float(dist[best_end]),
+        float(np.mean(seg_speed)),
+        med_dev,
+    )
+
+
 def detect_lap_incident(
     df: Optional[pd.DataFrame],
     *,
@@ -232,6 +299,8 @@ def detect_lap_incident(
     directly from the 2-meter telemetry trace + sector splits.
     Returns (incident_tag, incident_detail, detected_outlap, detected_inlap).
     """
+    if is_inlap and is_outlap:
+        return ("pit_stop", "Boxendurchfahrt (Box In/Out)", True, True)
     if is_inlap:
         return ("pit_in", "Boxeneinfahrt (Inlap)", False, True)
     if is_outlap:
@@ -314,6 +383,87 @@ def detect_lap_incident(
                         False,
                     )
 
+        # Precompute lateral deviation to reference racing line (reused for pit-lane & off-track checks)
+        lat_dev: Optional[np.ndarray] = None
+        if ref_df is not None and len(ref_df) >= 50 and total_dist > 500.0:
+            lap_xy = _horizontal_coords(df)
+            ref_xy = _horizontal_coords(ref_df)
+            if lap_xy is not None and ref_xy is not None:
+                lat_dev = _nearest_curve_deviation(lap_xy[0], lap_xy[1], ref_xy[0], ref_xy[1])
+
+        # 2b. Track-agnostic computer Pit-Limiter plateau (works anywhere on track AND on Lap 1 without ref_df!)
+        if total_dist > 500.0:
+            pit_seg = _find_computer_pit_limiter_segment(dist, speed, lat_dev)
+            if pit_seg is not None:
+                seg_start, seg_end, seg_v, seg_dev = pit_seg
+                seg_len = max(0.0, seg_end - seg_start)
+                start_frac = seg_start / total_dist
+                end_frac = seg_end / total_dist
+                dev_suffix = f", {seg_dev:.0f} m neben Strecke" if seg_dev is not None else ""
+                if start_frac <= 0.15 and end_frac < 0.75:
+                    return (
+                        "pit_out",
+                        f"Boxenausfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})",
+                        True,
+                        False,
+                    )
+                if end_frac >= 0.85 and start_frac > 0.25:
+                    return (
+                        "pit_in",
+                        f"Boxeneinfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})",
+                        False,
+                        True,
+                    )
+                mid_d = 0.5 * (seg_start + seg_end)
+                return (
+                    "pit_stop",
+                    f"Boxendurchfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m bei {mid_d:.0f} m)",
+                    True,
+                    True,
+                )
+
+        # 2c. Parallel pit-lane geometry near Start/Finish (works even before limiter engages, e.g. Spa entry)
+        if lat_dev is not None and "speed_kmh" in ref_df.columns:
+            ref_speed_arr = ref_df["speed_kmh"].to_numpy(dtype=np.float64)
+            tail_mask = dist >= total_dist * 0.88
+            tail_speed = speed[tail_mask]
+            tail_dev = lat_dev[tail_mask]
+            if len(tail_speed) >= 20 and float(np.min(tail_speed)) >= 26.0:
+                end_dev = float(np.median(lat_dev[-20:]))
+                end_speed = float(np.median(speed[-15:]))
+                ref_end_speed = float(np.median(ref_speed_arr[-15:]))
+                if (
+                    float(np.max(tail_dev)) >= 14.0
+                    and end_dev >= 10.0
+                    and end_speed <= 105.0
+                    and (ref_end_speed - end_speed) >= 35.0
+                ):
+                    return (
+                        "pit_in",
+                        f"Boxeneinfahrt erkannt (Boxengasse ~{end_speed:.0f} km/h, {end_dev:.0f} m neben Strecke)",
+                        False,
+                        True,
+                    )
+
+            if lap_number >= 2:
+                head_mask = dist <= total_dist * 0.12
+                head_speed = speed[head_mask]
+                if len(head_speed) >= 20 and float(np.min(head_speed)) >= 26.0:
+                    start_dev = float(np.median(lat_dev[:20]))
+                    start_speed = float(np.median(speed[:15]))
+                    ref_start_speed = float(np.median(ref_speed_arr[:15]))
+                    if (
+                        start_dev >= 13.0
+                        and start_speed <= 100.0
+                        and (ref_start_speed - start_speed) >= 50.0
+                    ):
+                        return (
+                            "pit_out",
+                            f"Boxenausfahrt erkannt (Boxengasse ~{start_speed:.0f} km/h, {start_dev:.0f} m neben Strecke)",
+                            True,
+                            False,
+                        )
+
         # 3. Mid-lap spin / near-stop detection (exclude first 8% on Lap 1 standing starts)
         lo_frac = 0.08 if lap_number <= 1 else 0.02
         hi_frac = 0.99
@@ -333,27 +483,23 @@ def detect_lap_incident(
                 )
 
         # Off-track / gravel excursion via true perpendicular distance to reference racing line
-        if ref_df is not None and len(ref_df) >= 50 and total_dist > 500.0:
-            lap_xy = _horizontal_coords(df)
-            ref_xy = _horizontal_coords(ref_df)
-            if lap_xy is not None and ref_xy is not None:
-                lat_dev = _nearest_curve_deviation(lap_xy[0], lap_xy[1], ref_xy[0], ref_xy[1])
-                mid_dev = lat_dev[mid_mask]
-                if len(mid_dev) >= 20:
-                    # Require at least 12 grid points (~24m) > 16m off the reference track curve
-                    # AND either >=22m excursion or slower-than-median lap (avoids false positives on fast kerb cuts!)
-                    over_16 = int(np.sum(mid_dev > 16.0))
-                    max_dev = float(np.max(mid_dev))
-                    slow_lap = session_median_lap_s is None or lap_time_s >= session_median_lap_s + 1.0
-                    if over_16 >= 12 and (max_dev >= 22.0 or (max_dev >= 18.0 and slow_lap)):
-                        dev_idx = int(np.argmax(mid_dev))
-                        dev_d = float(mid_dist[dev_idx])
-                        return (
-                            "off_track",
-                            f"Abflug / starke Linienabweichung bei {dev_d:.0f} m ({max_dev:.0f} m neben Ideallinie)",
-                            False,
-                            False,
-                        )
+        if lat_dev is not None:
+            mid_dev = lat_dev[mid_mask]
+            if len(mid_dev) >= 20:
+                # Require at least 12 grid points (~24m) > 16m off the reference track curve
+                # AND either >=22m excursion or slower-than-median lap (avoids false positives on fast kerb cuts!)
+                over_16 = int(np.sum(mid_dev > 16.0))
+                max_dev = float(np.max(mid_dev))
+                slow_lap = session_median_lap_s is None or lap_time_s >= session_median_lap_s + 1.0
+                if over_16 >= 12 and (max_dev >= 22.0 or (max_dev >= 18.0 and slow_lap)):
+                    dev_idx = int(np.argmax(mid_dev))
+                    dev_d = float(mid_dist[dev_idx])
+                    return (
+                        "off_track",
+                        f"Abflug / starke Linienabweichung bei {dev_d:.0f} m ({max_dev:.0f} m neben Ideallinie)",
+                        False,
+                        False,
+                    )
 
     # Single-sector anomaly detection (1 sector >> +2.4s while other 2 sectors are on normal pace)
     # Guard: NEVER flag a fast/PB lap (lap must actually be >= +2.0s slower than theoretical best)!

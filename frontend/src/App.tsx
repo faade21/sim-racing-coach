@@ -952,11 +952,20 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
     />
   )
 
+  const gt7DirectReady = Boolean(live?.gt7_native_enabled)
+  const gt7DirectLive = Boolean(live?.gt7_native_connected)
   const simhubReady = Boolean(
-    live && (live.simhub_connected || (live.plugin_installed && live.simhub_running))
+    live &&
+      (live.simhub_connected ||
+        gt7DirectLive ||
+        gt7DirectReady ||
+        (live.plugin_installed && live.simhub_running))
   )
-  const activeSimHubGameRaw =
-    live?.simhub_connected && live?.game ? live.game : live?.simhub_active_game || ''
+  const activeSimHubGameRaw = gt7DirectLive
+    ? 'GranTurismo7'
+    : live?.simhub_connected && live?.game
+      ? live.game
+      : live?.simhub_active_game || (gt7DirectReady ? 'GranTurismo7' : '')
   const activeSimHubGameLabel = formatSimHubGame(activeSimHubGameRaw)
 
   return (
@@ -1015,15 +1024,19 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             } ${!canEdit ? 'cursor-default' : ''}`}
             title={
               simhubReady
-                ? live?.simhub_connected
-                  ? `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`
-                  : `SimHub bereit • ${activeSimHubGameLabel.full || 'Kein Spiel gewählt'} — Klicken zum Simulator wechseln`
+                ? gt7DirectLive
+                  ? `GT7 Direkt-UDP Live (${live?.packets_per_sec ?? 0} Hz${live?.gt7_relay_active ? ' • Relay aktiv' : ''}) — Klicken zum Simulator wechseln`
+                  : live?.simhub_connected
+                    ? `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`
+                    : gt7DirectReady && !live?.simhub_running
+                      ? 'GT7 Direkt-UDP bereit (wartet auf PlayStation) — Klicken zum Simulator wechseln'
+                      : `SimHub bereit • ${activeSimHubGameLabel.full || 'Kein Spiel gewählt'} — Klicken zum Simulator wechseln`
                 : 'SimHub nicht bereit (nicht gestartet oder Plugin nicht aktiv)'
             }
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                live?.simhub_connected
+                live?.simhub_connected || gt7DirectLive
                   ? 'bg-emerald-400 animate-pulse'
                   : simhubReady
                     ? 'bg-emerald-400'
@@ -1032,12 +1045,15 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             />
             {simhubReady ? (
               <>
-                <span className="hidden lg:inline truncate max-w-[220px]">
-                  {activeSimHubGameLabel.full || 'SimHub bereit'}
-                  {live?.simhub_connected ? ` • Live` : ''}
+                <span className="hidden lg:inline truncate max-w-[240px]">
+                  {gt7DirectLive
+                    ? `Gran Turismo 7 (Direkt) • Live`
+                    : gt7DirectReady && !live?.simhub_running && !live?.simhub_connected
+                      ? 'GT7 Direkt (Bereit)'
+                      : `${activeSimHubGameLabel.full || 'SimHub bereit'}${live?.simhub_connected ? ' • Live' : ''}`}
                 </span>
-                <span className="lg:hidden truncate max-w-[78px]">
-                  {activeSimHubGameLabel.short || 'Bereit'}
+                <span className="lg:hidden truncate max-w-[84px]">
+                  {gt7DirectLive ? 'GT7 Live' : activeSimHubGameLabel.short || 'Bereit'}
                 </span>
               </>
             ) : (
@@ -1403,9 +1419,11 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   <span className="flex items-center gap-2 min-w-0">
                     <Activity className="w-4 h-4 text-slate-400 shrink-0" />
                     <span className="truncate">
-                      {live?.simhub_connected
-                        ? `SimHub Live (${live.packets_per_sec} Hz)`
-                        : 'SimHub Plugin & Diagnose'}
+                      {gt7DirectLive
+                        ? `GT7 Direkt-UDP (${live?.packets_per_sec ?? 0} Hz)`
+                        : live?.simhub_connected
+                          ? `SimHub Live (${live.packets_per_sec} Hz)`
+                          : 'SimHub & GT7 Direkt-UDP'}
                     </span>
                   </span>
                   <span

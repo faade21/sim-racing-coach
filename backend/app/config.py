@@ -83,6 +83,28 @@ class AISettingsUpdate(BaseModel):
     auto_generate_car_images: Optional[bool] = None
 
 
+class GT7UDPSettingsState(BaseModel):
+    enabled: bool = False
+    playstation_ip: str = ""
+    heartbeat_port: int = 33739
+    listen_port: int = 33740
+    packet_type: Literal["A", "B", "~"] = "A"
+    forward_enabled: bool = True
+    forward_host: str = "127.0.0.1"
+    forward_port: int = 33741
+
+
+class GT7UDPSettingsUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    playstation_ip: Optional[str] = None
+    heartbeat_port: Optional[int] = None
+    listen_port: Optional[int] = None
+    packet_type: Optional[Literal["A", "B", "~"]] = None
+    forward_enabled: Optional[bool] = None
+    forward_host: Optional[str] = None
+    forward_port: Optional[int] = None
+
+
 VOICE_PRESETS: dict[str, dict[str, str]] = {
     "gemini": {
         "male": "Charon",
@@ -141,8 +163,9 @@ class Settings(BaseSettings):
     # Local storage
     data_dir: Path = PROJECT_ROOT / "data"
 
-    # Runtime persisted AI configuration
+    # Runtime persisted AI & GT7 UDP configuration
     _ai_state: Optional[AISettingsState] = None
+    _gt7_udp_state: Optional[GT7UDPSettingsState] = None
 
     @property
     def db_path(self) -> Path:
@@ -164,9 +187,52 @@ class Settings(BaseSettings):
     def ai_settings_path(self) -> Path:
         return self.data_dir / "ai_settings.json"
 
+    @property
+    def gt7_udp_settings_path(self) -> Path:
+        return self.data_dir / "gt7_udp_settings.json"
+
+    def get_gt7_udp_settings(self) -> GT7UDPSettingsState:
+        cached = getattr(self, "_gt7_udp_state", None)
+        if cached is not None:
+            return cached
+        state = GT7UDPSettingsState()
+        if self.gt7_udp_settings_path.exists():
+            try:
+                raw = json.loads(self.gt7_udp_settings_path.read_text(encoding="utf-8"))
+                merged = state.model_dump()
+                merged.update({k: v for k, v in raw.items() if v is not None})
+                state = GT7UDPSettingsState.model_validate(merged)
+            except Exception as exc:
+                logger.warning("Could not load %s: %s", self.gt7_udp_settings_path, exc)
+        self._gt7_udp_state = state
+        return state
+
+    def update_gt7_udp_settings(self, patch: GT7UDPSettingsUpdate) -> GT7UDPSettingsState:
+        current = self.get_gt7_udp_settings().model_dump()
+        updates = patch.model_dump(exclude_none=True)
+        for str_field in ("playstation_ip", "forward_host"):
+            if str_field in updates:
+                updates[str_field] = str(updates[str_field]).strip()
+        for port_field in ("heartbeat_port", "listen_port", "forward_port"):
+            if port_field in updates:
+                val = int(updates[port_field])
+                if val < 1024 or val > 65535:
+                    raise ValueError(f"Ungültiger UDP-Port für {port_field}: {val} (erlaubt: 1024–65535)")
+                updates[port_field] = val
+        current.update(updates)
+        new_state = GT7UDPSettingsState.model_validate(current)
+        self._gt7_udp_state = new_state
+        self.gt7_udp_settings_path.parent.mkdir(parents=True, exist_ok=True)
+        self.gt7_udp_settings_path.write_text(
+            json.dumps(new_state.model_dump(), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        return new_state
+
     def get_ai_settings(self) -> AISettingsState:
-        if self._ai_state is not None:
-            return self._ai_state
+        cached = getattr(self, "_ai_state", None)
+        if cached is not None:
+            return cached
 
         env_key = self.gemini_api_key.strip()
         if env_key == "your_gemini_api_key_here":

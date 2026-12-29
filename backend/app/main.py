@@ -19,6 +19,7 @@ from app.coach.pit_radio import PitRadioService
 from app.coach.radio_queue import PitRadioQueue, RadioQueueItem
 from app.config import PROJECT_ROOT, settings
 from app.ingest.demo_generator import seed_demo_session_if_empty
+from app.ingest.gt7_udp_receiver import GT7NativeUDPReceiver
 from app.ingest.lap_slicer import LapSlicer
 from app.ingest.udp_receiver import TelemetryUDPReceiver
 from app.race.strategy_engine import RaceAlert, RaceStrategyEngine
@@ -57,8 +58,9 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
     race_engine = RaceStrategyEngine()
     tactical_advisor = TacticalAdvisorService(coach)
 
-    # Forward declaration so callbacks can update live status & SimHub overlay
+    # Forward declarations so callbacks can update live status & SimHub overlay
     receiver_holder: list[TelemetryUDPReceiver] = []
+    gt7_udp_holder: list[GT7NativeUDPReceiver] = []
 
     def _on_radio_item_dispatch(item: RadioQueueItem) -> None:
         receiver = receiver_holder[0] if receiver_holder else None
@@ -278,8 +280,11 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         on_urgent_race_alert=_broadcast_race_alert,
         on_live_tactical_trigger=_run_auto_tactical_update,
         get_active_driver=auth.get_active_driver,
+        should_ignore_simhub_gt7=lambda: bool(gt7_udp_holder and gt7_udp_holder[0].is_enabled),
     )
     receiver_holder.append(receiver)
+    gt7_udp = GT7NativeUDPReceiver(on_frame=receiver.inject_external_frame)
+    gt7_udp_holder.append(gt7_udp)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -309,6 +314,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         radio_queue.start()
         if start_udp:
             await receiver.start()
+            await gt7_udp.start()
 
             async def _bg_gt7_refresh() -> None:
                 from app.analysis.gt7_catalog import refresh_gt7_catalog
@@ -334,11 +340,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             if bg_refresh_task and not bg_refresh_task.done():
                 bg_refresh_task.cancel()
             if start_udp:
+                await gt7_udp.stop()
                 await receiver.stop()
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.11.1",
+        version="0.12.0",
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -348,7 +355,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    app.include_router(build_api_router(db, receiver, coach, radio, race_engine, auth))
+    app.include_router(build_api_router(db, receiver, coach, radio, race_engine, auth, gt7_udp=gt7_udp))
 
     # Serve built React dashboard & PWA assets directly from FastAPI so only 1 background process is needed
     dist_dir = PROJECT_ROOT / "frontend" / "dist"

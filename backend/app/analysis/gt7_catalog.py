@@ -24,7 +24,7 @@ GT7_CARS_URL = "https://raw.githubusercontent.com/jbhoorasingh/gt7-datalogger/ma
 GT7_SIGNATURES_URL = "https://raw.githubusercontent.com/jbhoorasingh/gt7-datalogger/main/backend/app/data/track-signatures.json"
 AUTO_REFRESH_INTERVAL_DAYS = 7
 
-_SYNTHETIC_TRACK_RE = re.compile(r"^(dt__\d+|unknown|track_?\d*|\s*)$", re.IGNORECASE)
+_SYNTHETIC_TRACK_RE = re.compile(r"^(dt__\d+|gt7_native|unknown|track_?\d*|\s*)$", re.IGNORECASE)
 
 
 @dataclass(frozen=True)

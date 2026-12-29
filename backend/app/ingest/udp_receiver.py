@@ -35,12 +35,14 @@ class TelemetryUDPReceiver:
         on_urgent_race_alert: Optional[Callable[[RaceAlert, bool], Awaitable[None]]] = None,
         on_live_tactical_trigger: Optional[Callable[[str, bool, bool], Awaitable[None]]] = None,
         get_active_driver: Optional[Callable[[], str]] = None,
+        should_ignore_simhub_gt7: Optional[Callable[[], bool]] = None,
     ) -> None:
         self.lap_slicer = lap_slicer
         self.race_engine = race_engine
         self.on_urgent_race_alert = on_urgent_race_alert
         self.on_live_tactical_trigger = on_live_tactical_trigger
         self.get_active_driver = get_active_driver
+        self.should_ignore_simhub_gt7 = should_ignore_simhub_gt7
         self._transport: Optional[asyncio.DatagramTransport] = None
         self._packet_times: deque[float] = deque(maxlen=120)
         self._total_packets: int = 0
@@ -226,6 +228,15 @@ class TelemetryUDPReceiver:
                 self._record_wheel_event("pit_exit_reset", "Boxenausfahrt erkannt — Pit Confirm zurückgesetzt")
             return
 
+        # When native GT7 UDP is active (single source of truth), skip SimHub's relayed GT7 telemetry
+        # to prevent duplicate frames/laps while still keeping ACC/iRacing/LMU & SimHub wheel commands!
+        if (
+            self.should_ignore_simhub_gt7 is not None
+            and self.should_ignore_simhub_gt7()
+            and is_gt7_game(str(payload.get("game") or ""))
+        ):
+            return
+
         now = time.monotonic()
         self._last_packet_mono = now
         self._total_packets += 1
@@ -261,6 +272,21 @@ class TelemetryUDPReceiver:
             self._queue.put_nowait(frame)
         except Exception as exc:
             logger.debug("Dropped malformed UDP telemetry packet: %s", exc)
+
+    def inject_external_frame(self, frame: TelemetryFrame) -> None:
+        """Accepts a decoded TelemetryFrame from a direct native receiver (e.g. GT7NativeUDPReceiver)."""
+        now = time.monotonic()
+        self._last_packet_mono = now
+        self._total_packets += 1
+        self._packet_times.append(now)
+        frame.radio_muted = self._wheel_radio_muted
+        self._last_frame = frame
+        if self._queue.full():
+            try:
+                self._queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        self._queue.put_nowait(frame)
 
     async def _command_worker_loop(self) -> None:
         while True:

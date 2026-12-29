@@ -119,8 +119,15 @@ class LapSlicer:
             return (True, f"menu/event gap {gap_s:.0f}s")
 
         # 3. Massive 3D coordinate teleport (> 600m = track change, or > 150m on Lap 0/1 restart)
-        # Note: GT7 pit-stop cutscenes can teleport 150-400m mid-race (lap >= 2) WITHOUT setting is_in_pit_lane!
-        if jump_m > 600.0 or (jump_m > 150.0 and curr.current_lap <= 1):
+        # Note: GT7 pit-stop cutscenes can teleport 150-1200m mid-race (lap >= 2, same/next lap)
+        # on long pit lanes (Spa, Le Mans, Nordschleife) while exiting at pit speed (<= 95 km/h) or after refueling!
+        mid_race_pit_cutscene = (
+            prev.current_lap >= 2
+            and curr.current_lap in (prev.current_lap, prev.current_lap + 1)
+            and (curr.speed_kmh <= 95.0 or curr.fuel > prev.fuel + 1.5)
+        )
+        max_jump_m = 1500.0 if mid_race_pit_cutscene else 600.0
+        if jump_m > max_jump_m or (jump_m > 150.0 and curr.current_lap <= 1):
             return (True, f"3D teleport {jump_m:.0f}m")
 
         return (False, "")
@@ -432,9 +439,13 @@ class LapSlicer:
         is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
         is_outlap = self._buf.started_in_pit
 
-        # Compare against session's existing clean laps for spatial sector lines & incident/outlier detection
+        # Compare against session's existing clean laps (excluding pit/spin/off-track laps!)
         existing_laps = self.db.list_laps(self._session_id)
-        clean_prev = [l for l in existing_laps if l.is_valid and not l.is_outlap and not l.is_inlap]
+        clean_prev = [
+            l
+            for l in existing_laps
+            if l.is_valid and not l.is_outlap and not l.is_inlap and not (l.incident_tag or "")
+        ]
         ref_df = None
         session_median: Optional[float] = None
         best_sectors: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None

@@ -16,7 +16,13 @@ import {
   XCircle,
 } from 'lucide-react'
 import { api } from '../api'
-import type { AISettingsPublic, AISettingsUpdate, AuthMeResponse, LiveStatus } from '../types'
+import type {
+  AISettingsPublic,
+  AISettingsUpdate,
+  AuthMeResponse,
+  GT7UDPStatus,
+  LiveStatus,
+} from '../types'
 
 export type SettingsTab = 'llm' | 'radio' | 'simhub' | 'auth'
 
@@ -74,11 +80,47 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   const [refreshingGt7, setRefreshingGt7] = useState(false)
   const [gt7Msg, setGt7Msg] = useState<{ ok: boolean; text: string } | null>(null)
 
+  const [gt7Udp, setGt7Udp] = useState<GT7UDPStatus | null>(null)
+  const [gt7UdpDirty, setGt7UdpDirty] = useState(false)
+
   useEffect(() => {
     api.getAISettings().then(setCfg).catch(() => {})
     api.authMe().then(setAuthInfo).catch(() => {})
     api.getGT7CatalogStatus().then(setGt7Catalog).catch(() => {})
+    api.getGT7UDPSettings().then(setGt7Udp).catch(() => {})
   }, [])
+
+  // Live-refresh GT7 native UDP diagnostics every 2.5s while viewing the SimHub & GT7 tab
+  useEffect(() => {
+    if (tab !== 'simhub') return
+    const timer = window.setInterval(() => {
+      api
+        .getGT7UDPSettings()
+        .then((fresh) => {
+          setGt7Udp((prev) => {
+            if (!prev || !gt7UdpDirty) return fresh
+            // Keep unsaved form fields intact while updating live counters/status
+            return {
+              ...prev,
+              listening: fresh.listening,
+              connected: fresh.connected,
+              packets_per_sec: fresh.packets_per_sec,
+              forwarded_per_sec: fresh.forwarded_per_sec,
+              total_packets: fresh.total_packets,
+              total_forwarded: fresh.total_forwarded,
+              last_packet_size: fresh.last_packet_size,
+              last_sender_ip: fresh.last_sender_ip,
+              car_on_track: fresh.car_on_track,
+              is_paused: fresh.is_paused,
+              is_loading: fresh.is_loading,
+              error: fresh.error,
+            }
+          })
+        })
+        .catch(() => {})
+    }, 2500)
+    return () => window.clearInterval(timer)
+  }, [tab, gt7UdpDirty])
 
   const saveCurrent = async (): Promise<boolean> => {
     if (!cfg) return false
@@ -158,9 +200,45 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
     }
   }
 
+  const saveGT7UdpSettings = async (): Promise<boolean> => {
+    if (!gt7Udp) return false
+    setSaving(true)
+    setSaveMsg(null)
+    try {
+      const updated = await api.updateGT7UDPSettings({
+        enabled: gt7Udp.enabled,
+        playstation_ip: gt7Udp.playstation_ip.trim(),
+        heartbeat_port: Number(gt7Udp.heartbeat_port) || 33739,
+        listen_port: Number(gt7Udp.listen_port) || 33740,
+        packet_type: gt7Udp.packet_type,
+        forward_enabled: gt7Udp.forward_enabled,
+        forward_host: gt7Udp.forward_host.trim() || '127.0.0.1',
+        forward_port: Number(gt7Udp.forward_port) || 33741,
+      })
+      setGt7Udp(updated)
+      setGt7UdpDirty(false)
+      setSaveMsg(
+        updated.error
+          ? `Fehler: ${updated.error}`
+          : updated.enabled
+            ? 'GT7 Direkt-UDP gespeichert & sofort aktiv!'
+            : 'GT7 Direkt-UDP deaktiviert (SimHub-Modus aktiv).'
+      )
+      await onSaved()
+      return !updated.error
+    } catch (err) {
+      setSaveMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleFooterSave = async () => {
     if (tab === 'auth') {
       await saveAuthSettings()
+    } else if (tab === 'simhub') {
+      await saveGT7UdpSettings()
     } else {
       await saveCurrent()
     }
@@ -209,7 +287,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-3 border-b border-carbon-700 flex items-center justify-between bg-carbon-950/60">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">KI-API, Boxenfunk &amp; SimHub</h3>
+            <h3 className="text-sm font-bold text-slate-100">KI-API, Boxenfunk, SimHub &amp; GT7</h3>
             <p className="text-[11px] text-slate-400">
               Änderungen werden lokal gespeichert und sind sofort ohne Neustart aktiv.
             </p>
@@ -224,7 +302,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
           {[
             { id: 'llm' as const, label: 'KI-API & Modell', icon: Cpu },
             { id: 'radio' as const, label: 'Stimme & Boxenfunk', icon: Radio },
-            { id: 'simhub' as const, label: 'SimHub Plugin', icon: Activity },
+            { id: 'simhub' as const, label: 'SimHub & GT7', icon: Activity },
             { id: 'auth' as const, label: 'Zugang & Beobachter', icon: Shield },
           ].map((t) => {
             const Icon = t.icon
@@ -642,9 +720,271 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
           )}
 
           {tab === 'simhub' && (
-            <div className="space-y-3">
+            <div className="space-y-3.5">
+              {/* Native GT7 Direct PlayStation UDP Receiver + 1:1 Zero-Copy Relay */}
+              {gt7Udp && (
+                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-700 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        Gran Turismo 7 — Direkter PlayStation-Empfang &amp; UDP-Relay
+                      </div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">
+                        PlayStation als Single Source of Truth (echtes Pause-Flag, 60 Hz, Lenkwinkel) mit optionaler 1:1-Weiterleitung.
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        gt7Udp.error
+                          ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                          : gt7Udp.connected
+                            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                            : gt7Udp.enabled && gt7Udp.listening
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                              : 'bg-carbon-900 text-slate-400 border-carbon-700'
+                      }`}
+                    >
+                      {gt7Udp.error
+                        ? 'PORT-FEHLER'
+                        : gt7Udp.connected
+                          ? `LIVE • ${gt7Udp.packets_per_sec} Hz`
+                          : gt7Udp.enabled && gt7Udp.listening
+                            ? `WARTE AUF PS5 (Port ${gt7Udp.listen_port})`
+                            : 'AUS'}
+                    </span>
+                  </div>
+
+                  {/* Enable native GT7 toggle */}
+                  <label className="flex items-start gap-2.5 cursor-pointer text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={gt7Udp.enabled}
+                      onChange={(e) => {
+                        setGt7UdpDirty(true)
+                        setSaveMsg(null)
+                        setGt7Udp({ ...gt7Udp, enabled: e.target.checked })
+                      }}
+                      className="mt-0.5 rounded border-carbon-600 bg-carbon-900 text-cyan-400"
+                    />
+                    <span>
+                      <strong className="block">Nativen GT7 UDP-Empfang aktivieren</strong>
+                      <span className="text-[11px] text-slate-400">
+                        Während aktiv, wird GT7-Telemetrie von SimHub (Port 20777) automatisch ignoriert — ACC/iRacing/LMU &amp; Lenkrad-Tasten bleiben unberührt.
+                      </span>
+                    </span>
+                  </label>
+
+                  {/* PlayStation & Receiver Ports */}
+                  <div
+                    className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 transition ${
+                      gt7Udp.enabled ? '' : 'opacity-50'
+                    }`}
+                  >
+                    <div className="sm:col-span-2 md:col-span-2">
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        PlayStation IP-Adresse
+                      </label>
+                      <input
+                        type="text"
+                        value={gt7Udp.playstation_ip}
+                        onChange={(e) => {
+                          setGt7UdpDirty(true)
+                          setGt7Udp({ ...gt7Udp, playstation_ip: e.target.value })
+                        }}
+                        placeholder="z. B. 192.168.178.42 (leer = passiv)"
+                        className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        PS Heartbeat-Port
+                      </label>
+                      <input
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        value={gt7Udp.heartbeat_port}
+                        onChange={(e) => {
+                          setGt7UdpDirty(true)
+                          setGt7Udp({ ...gt7Udp, heartbeat_port: Number(e.target.value) })
+                        }}
+                        className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        Empfangs-Port (Lokal)
+                      </label>
+                      <input
+                        type="number"
+                        min={1024}
+                        max={65535}
+                        value={gt7Udp.listen_port}
+                        onChange={(e) => {
+                          setGt7UdpDirty(true)
+                          setGt7Udp({ ...gt7Udp, listen_port: Number(e.target.value) })
+                        }}
+                        className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Packet Type selector */}
+                  <div className={gt7Udp.enabled ? '' : 'opacity-50'}>
+                    <label className="block text-slate-400 font-semibold mb-1">
+                      GT7 Telemetrie-Pakettyp
+                    </label>
+                    <div className="grid grid-cols-3 gap-2">
+                      {[
+                        { id: 'A' as const, title: 'Typ A (296 B)', sub: 'Standard & max. kompatibel' },
+                        { id: 'B' as const, title: 'Typ B (316 B)', sub: '+ Lenkwinkel & Motion' },
+                        { id: '~' as const, title: 'Typ ~ (344 B)', sub: 'Erweitert (GT7 neu)' },
+                      ].map((pt) => (
+                        <button
+                          key={pt.id}
+                          type="button"
+                          onClick={() => {
+                            setGt7UdpDirty(true)
+                            setGt7Udp({ ...gt7Udp, packet_type: pt.id })
+                          }}
+                          className={`p-2 rounded-lg border text-left transition ${
+                            gt7Udp.packet_type === pt.id
+                              ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
+                              : 'bg-carbon-800 border-carbon-600 text-slate-300 hover:border-cyan-400/50'
+                          }`}
+                        >
+                          <div className="font-semibold text-[11px]">{pt.title}</div>
+                          <div className="text-[10px] text-slate-400">{pt.sub}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 1:1 Unmodified UDP Forwarding (Relay) */}
+                  <div className={`pt-2.5 border-t border-carbon-800 space-y-2.5 ${gt7Udp.enabled ? '' : 'opacity-50'}`}>
+                    <label className="flex items-start gap-2.5 cursor-pointer text-slate-100">
+                      <input
+                        type="checkbox"
+                        checked={gt7Udp.forward_enabled}
+                        onChange={(e) => {
+                          setGt7UdpDirty(true)
+                          setGt7Udp({ ...gt7Udp, forward_enabled: e.target.checked })
+                        }}
+                        className="mt-0.5 rounded border-carbon-600 bg-carbon-900 text-cyan-400"
+                      />
+                      <span>
+                        <strong className="block">UDP-Durchleitung aktivieren (1:1 Relay an SimHub / 3rd-Party)</strong>
+                        <span className="text-[11px] text-slate-400">
+                          Leitet jedes verschlüsselte Rohpaket unverändert weiter — ideal für SimHub Bass-Shaker &amp; Dashes.
+                        </span>
+                      </span>
+                    </label>
+
+                    {gt7Udp.forward_enabled && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pl-6">
+                        <div className="sm:col-span-2">
+                          <label className="block text-slate-400 font-semibold mb-1">
+                            Weiterleitungs-Ziel (IP / Host)
+                          </label>
+                          <input
+                            type="text"
+                            value={gt7Udp.forward_host}
+                            onChange={(e) => {
+                              setGt7UdpDirty(true)
+                              setGt7Udp({ ...gt7Udp, forward_host: e.target.value })
+                            }}
+                            placeholder="127.0.0.1"
+                            className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 font-semibold mb-1">
+                            Weiterleitungs-Port
+                          </label>
+                          <input
+                            type="number"
+                            min={1024}
+                            max={65535}
+                            value={gt7Udp.forward_port}
+                            onChange={(e) => {
+                              setGt7UdpDirty(true)
+                              setGt7Udp({ ...gt7Udp, forward_port: Number(e.target.value) })
+                            }}
+                            className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Live Diagnostics Readout (Display Well) */}
+                  {gt7Udp.enabled && (
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px] font-mono tabular-nums">
+                      <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                        <span className="text-slate-500 block font-sans text-[10px]">Empfang (PS5)</span>
+                        <span className={gt7Udp.connected ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
+                          {gt7Udp.packets_per_sec} Hz ({gt7Udp.last_packet_size || 0} B)
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                        <span className="text-slate-500 block font-sans text-[10px]">1:1 Relay</span>
+                        <span className={gt7Udp.forward_enabled && gt7Udp.connected ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
+                          {gt7Udp.forward_enabled ? `${gt7Udp.forwarded_per_sec} Hz` : 'Aus'}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                        <span className="text-slate-500 block font-sans text-[10px]">GT7 Status</span>
+                        <span
+                          className={
+                            gt7Udp.is_paused
+                              ? 'text-amber-300 font-bold'
+                              : gt7Udp.car_on_track
+                                ? 'text-emerald-400 font-bold'
+                                : 'text-slate-400'
+                          }
+                        >
+                          {!gt7Udp.connected
+                            ? 'Standby'
+                            : gt7Udp.is_paused
+                              ? 'Pausiert'
+                              : gt7Udp.is_loading
+                                ? 'Lädt...'
+                                : gt7Udp.car_on_track
+                                  ? 'Auf Strecke'
+                                  : 'Menü'}
+                        </span>
+                      </div>
+                      <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                        <span className="text-slate-500 block font-sans text-[10px]">Pakete gesamt</span>
+                        <span className="text-slate-200">{gt7Udp.total_packets}</span>
+                      </div>
+                    </div>
+                  )}
+
+                  {gt7Udp.error && (
+                    <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/35 text-[11px] text-rose-300">
+                      {gt7Udp.error}
+                    </div>
+                  )}
+
+                  <div className="text-[10px] text-slate-400 leading-relaxed bg-carbon-900/70 border border-carbon-800 rounded-lg p-2.5">
+                    <strong className="text-slate-200">Zwei flexible Setups möglich:</strong>
+                    <br />
+                    1) <strong>Coach direkt an PS5 (empfohlen):</strong> PlayStation-IP eintragen, Empfangs-Port{' '}
+                    <code className="text-cyan-300">33740</code>, UDP-Durchleitung EIN auf{' '}
+                    <code className="text-cyan-300">127.0.0.1:33741</code> — und in SimHub unter GT7-Einstellungen den
+                    Empfangs-Port auf <code className="text-cyan-300">33741</code> stellen.
+                    <br />
+                    2) <strong>Alternativ über SimHub-Forwarding:</strong> SimHub empfängt direkt von der PS5 und leitet per
+                    SimHub-GT7-Plugin auf z. B. Port <code className="text-cyan-300">33741</code> weiter — hier dann
+                    Empfangs-Port <code className="text-cyan-300">33741</code> eintragen, PlayStation-IP leer lassen und
+                    Durchleitung AUS.
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-3 rounded-lg bg-carbon-800 border border-carbon-700">
+                <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800">
                   <div className="text-[10px] uppercase text-slate-400">Plugin-DLL in SimHub</div>
                   <div
                     className={`mt-1 font-bold flex items-center gap-1.5 ${
@@ -663,8 +1003,8 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                   </div>
                 </div>
 
-                <div className="p-3 rounded-lg bg-carbon-800 border border-carbon-700">
-                  <div className="text-[10px] uppercase text-slate-400">UDP Telemetrie-Stream (Port 20777)</div>
+                <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800">
+                  <div className="text-[10px] uppercase text-slate-400">Aktiver Telemetrie-Stream</div>
                   <div
                     className={`mt-1 font-bold font-mono tabular-nums ${
                       live?.simhub_connected ? 'text-emerald-400' : 'text-slate-400'
@@ -1076,7 +1416,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
           })()}
         </div>
 
-        {/* Footer — ONE single Save button matching the active tab (hidden on read-only SimHub tab) */}
+        {/* Footer — ONE single Save button matching the active tab */}
         <div className="px-4 sm:px-5 py-3 border-t border-carbon-700 bg-carbon-950/60 flex items-center justify-between gap-2">
           <span
             className={`text-xs truncate ${
@@ -1093,17 +1433,15 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
             >
               Schließen
             </button>
-            {tab !== 'simhub' && (
-              <button
-                type="button"
-                onClick={handleFooterSave}
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
-              >
-                <Save className="w-3.5 h-3.5" />
-                {saving ? 'Speichert...' : 'Speichern'}
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleFooterSave}
+              disabled={saving}
+              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+            >
+              <Save className="w-3.5 h-3.5" />
+              {saving ? 'Speichert...' : 'Speichern'}
+            </button>
           </div>
         </div>
       </div>

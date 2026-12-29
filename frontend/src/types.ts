@@ -254,6 +254,9 @@ export interface LiveStatus {
   simhub_connected: boolean
   simhub_running?: boolean
   simhub_active_game?: string
+  gt7_native_enabled?: boolean
+  gt7_native_connected?: boolean
+  gt7_relay_active?: boolean
   packets_per_sec: number
   total_packets_received: number
   plugin_installed: boolean
@@ -282,6 +285,40 @@ export interface LiveStatus {
   latest_lap_id?: number | null
   latest_lap_number?: number
   latest_debrief_lap_id?: number | null
+}
+
+export interface GT7UDPStatus {
+  enabled: boolean
+  playstation_ip: string
+  heartbeat_port: number
+  listen_port: number
+  packet_type: 'A' | 'B' | '~'
+  forward_enabled: boolean
+  forward_host: string
+  forward_port: number
+  listening: boolean
+  connected: boolean
+  packets_per_sec: number
+  forwarded_per_sec: number
+  total_packets: number
+  total_forwarded: number
+  last_packet_size: number
+  last_sender_ip: string
+  car_on_track: boolean
+  is_paused: boolean
+  is_loading: boolean
+  error: string
+}
+
+export interface GT7UDPUpdate {
+  enabled?: boolean
+  playstation_ip?: string
+  heartbeat_port?: number
+  listen_port?: number
+  packet_type?: 'A' | 'B' | '~'
+  forward_enabled?: boolean
+  forward_host?: string
+  forward_port?: number
 }
 
 export interface AISettingsPublic {

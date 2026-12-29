@@ -865,3 +865,94 @@ def test_gt7_practice_no_fuel_burn_and_start_finish_spin_never_false_pit():
     )
     assert tag2 != "pit_out"
     assert det_out2 is False and det_in2 is False
+
+
+def test_gt7_parallel_pit_lane_drive_through_detected_even_without_refuel_or_slow_lap():
+    # Build a clean Spa-length reference lap (6936m) crossing S/F at 165 km/h
+    ref_df = _make_trace(track_len=6936.0, lap_time_s=151.8)
+    ref_df["speed_kmh"] = 165.0
+
+    # 1. Pit-lane drive-through on a FASTER lap (144.9s vs 151.8s) with fuel_used=0.0 (GT7 Practice!):
+    # Last 240m splits 20m laterally into the parallel pit road & slows to 80 km/h at Start/Finish
+    pit_in_df = ref_df.copy()
+    pit_in_df["lap_time_s"] = np.linspace(0.0, 144.9, len(pit_in_df))
+    tail_mask = pit_in_df["dist_m"] >= 6700.0
+    pit_in_df.loc[tail_mask, "pos_x"] = pit_in_df.loc[tail_mask, "pos_x"] + 18.0
+    pit_in_df.loc[pit_in_df["dist_m"] >= 6880.0, "speed_kmh"] = 80.0
+
+    tag, detail, det_out, det_in = detect_lap_incident(
+        pit_in_df,
+        lap_number=3,
+        lap_time_s=144.9,
+        is_outlap=False,
+        is_inlap=False,
+        ref_df=ref_df,
+        session_median_lap_s=151.8,
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag == "pit_in"
+    assert det_in is True and det_out is False
+    assert "Boxeneinfahrt" in detail
+
+    # 2. Parallel Pit-Exit on Lap 4 (first 150m stays 18m laterally off racing line at 78 km/h)
+    pit_out_df = ref_df.copy()
+    head_mask = pit_out_df["dist_m"] <= 160.0
+    pit_out_df.loc[head_mask, "pos_x"] = pit_out_df.loc[head_mask, "pos_x"] + 18.0
+    pit_out_df.loc[head_mask, "speed_kmh"] = 78.0
+
+    tag_out, detail_out, det_out2, det_in2 = detect_lap_incident(
+        pit_out_df,
+        lap_number=4,
+        lap_time_s=155.0,
+        is_outlap=False,
+        is_inlap=False,
+        ref_df=ref_df,
+        session_median_lap_s=151.8,
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag_out == "pit_out"
+    assert det_out2 is True and det_in2 is False
+    assert "Boxenausfahrt" in detail_out
+
+    # 3. Eiger Nordwand style MID-LAP pit lane (Sector 2, 1450..1630m of 2358m, laser-flat 79.4 km/h, 45m off line)
+    # MUST be detected as 'pit_stop' (BOX IN/OUT) with both det_in=True and det_out=True!
+    eiger_ref = _make_trace(track_len=2358.0, lap_time_s=66.0)
+    eiger_ref["speed_kmh"] = 145.0
+    eiger_pit = eiger_ref.copy()
+    eiger_pit["lap_time_s"] = np.linspace(0.0, 73.4, len(eiger_pit))
+    mid_pit = (eiger_pit["dist_m"] >= 1450.0) & (eiger_pit["dist_m"] <= 1630.0)
+    eiger_pit.loc[mid_pit, "pos_x"] = eiger_pit.loc[mid_pit, "pos_x"] + 45.0
+    eiger_pit.loc[mid_pit, "speed_kmh"] = 79.4
+
+    tag_mid, detail_mid, det_out3, det_in3 = detect_lap_incident(
+        eiger_pit,
+        lap_number=3,
+        lap_time_s=73.4,
+        is_outlap=False,
+        is_inlap=False,
+        ref_df=eiger_ref,
+        session_median_lap_s=66.0,
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag_mid == "pit_stop"
+    assert det_in3 is True and det_out3 is True
+    assert "Boxendurchfahrt" in detail_mid
+
+    # 4. Same mid-lap pit drive-through on LAP 1 with ref_df=None (first lap of a brand-new session!)
+    tag_lap1, detail_lap1, det_out4, det_in4 = detect_lap_incident(
+        eiger_pit,
+        lap_number=1,
+        lap_time_s=73.4,
+        is_outlap=False,
+        is_inlap=False,
+        ref_df=None,
+        session_median_lap_s=None,
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag_lap1 == "pit_stop"
+    assert det_in4 is True and det_out4 is True
+    assert "Boxendurchfahrt" in detail_lap1
