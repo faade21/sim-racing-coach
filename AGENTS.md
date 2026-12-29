@@ -48,3 +48,14 @@ Bei allen künftigen UI-Erweiterungen und Anpassungen im Dashboard gilt diese kl
 4. **Lila (`fuchsia`) exklusiv für Motorsport-Bestzeiten**
    - `fuchsia` wird ausschließlich für absolute Session-Best-Sektoren (**Purple Sectors**) und die theoretische Bestzeit verwendet – für nichts anderes.
 
+---
+
+# Release-Kanäle & Changelog (ab `v1.0.0-alpha`)
+
+1. **Zwei-Spur-Modell (`dev` / `:beta` vs. `main` / `:latest`):**
+   - Laufende Entwicklung & Tests erfolgen auf dem **`dev`-Branch** → GitHub Actions baut automatisch `ghcr.io/faade21/sim-racing-coach:beta` (ohne `:latest` anzufassen).
+   - **Pre-Release-Tags** (`v1.0.0-alpha.x`, `v1.0.0-beta.x`, `v1.0.0-rc.x`) bauen `:vX.Y.Z-alpha.x` + `:beta` und erstellen ein GitHub Pre-Release inkl. SimHub-Plugin-ZIP.
+   - **Stabile Releases** (`v1.0.0`, `v1.0.1`) werden erst nach Abnahme von `dev` nach **`main`** gemerged und getaggt → erst dann wird `:latest` für alle öffentlichen Nutzer aktualisiert.
+2. **Englisches Changelog ([CHANGELOG.md](CHANGELOG.md)):**
+   - Alle nutzerrelevanten Änderungen werden auf **Englisch** (Format *Keep a Changelog*) unter `## [Unreleased]` gepflegt und bei einem Release unter der jeweiligen Version festgeschrieben (die GitHub Action übernimmt diesen Abschnitt automatisch als Release-Notes).
+

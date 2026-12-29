@@ -9,7 +9,7 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
 
 ---
 
-## ✨ Features im Überblick (`v0.13.0`)
+## ✨ Features im Überblick (`v1.0.0-alpha`)
 
 ### 📡 1. Nativer GT7 Direkt-UDP-Empfang & Zero-Copy 1:1 Relay
 - **Direkte PlayStation-Verbindung:** Sendet den GT7-Heartbeat (`A` 296 B / `B` 316 B / `~` 344 B) an Port `33739` und entschlüsselt alle Pakete in reinem Python (**Salsa20**).
@@ -38,7 +38,7 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
 
 ### 🎧 4. Prioritäts-Boxenfunk, Browser-Audio & Windows-Plugin-Audio
 - **4-Stufen-Prioritäts-Funk-Queue (`PitRadioQueue`):** Kritische P1-Warnungen (Flaggen, *BOX NOW*) unterbrechen niedrigere Durchsagen; kein Verschlucken oder Überschneiden von Funksprüchen.
-- **Cloud-LLM & TTS frei konfigurierbar:** Standardmäßig **Google Gemini** (`gemini-3.5-flash-lite` + `gemini-2.5-flash-preview-tts`), alternativ beliebige **OpenAI-kompatible Endpunkte** inkl. automatischem lokalem Windows-SAPI-Fallback bei TTS-Quota-Limits.
+- **Cloud-LLM & TTS frei konfigurierbar:** Standardmäßig **Google Gemini** (`gemini-3.8-flash` + `gemini-2.5-flash-preview-tts`), alternativ beliebige **OpenAI-kompatible Endpunkte** inkl. automatischem lokalem Windows-SAPI-Fallback bei TTS-Quota-Limits.
 - **GT3-Boxenfunk-DSP:** Konstante Renningenieur-Stimme (`Charon` / `Kore` / frei wählbar) mit Bandpass-EQ, Kompression, Start-Chirp, Roger-Beep & Squelch.
 - **Flexibles Audio-Routing:** Abspielbar direkt im **Browser / PWA** (Tablet, Handy, PC) **oder** schaltbar direkt über das **SimHub-Plugin auf Windows** (ideal für Docker / VR ohne offenen Browser).
 
@@ -79,7 +79,11 @@ flowchart LR
 
 ### Variante A: Docker-Container auf Homeserver / NAS (empfohlen für 24/7 & GT7)
 
-Das Multi-Arch-Image (`linux/amd64` + `linux/arm64`) wird bei jedem Release-Tag automatisch über GitHub Actions nach **GitHub Container Registry (`ghcr.io`)** gebaut.
+Das `linux/amd64`-Image wird über GitHub Actions automatisch nach **GitHub Container Registry (`ghcr.io`)** gebaut. Alle Änderungen pro Version stehen in [CHANGELOG.md](CHANGELOG.md).
+
+**Release-Kanäle (Docker-Tags):**
+- **`:latest`** (Standard, empfohlen) – ausschließlich getestete, stabile Releases (`main`, Tags wie `v1.0.0`).
+- **`:beta`** – Test- & Vorab-Builds direkt vom `dev`-Branch bzw. Pre-Release-Tags (`v1.0.0-alpha.x`, `v1.0.0-beta.x`).
 
 1. **Einmalig bei `ghcr.io` anmelden** (bei privatem Repo mit GitHub Classic PAT mit Scope `read:packages`):
    ```bash

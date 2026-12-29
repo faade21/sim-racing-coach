@@ -1,0 +1,41 @@
+# Changelog
+
+All notable changes to **AI Racing Sim Driver Coach & Live Pitwall Strategist** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- Automated two-track release pipeline (`dev` → Docker `:beta`, stable `vX.Y.Z` on `main` → Docker `:latest` + GitHub Release with SimHub plugin ZIP).
+
+---
+
+## [1.0.0-alpha.1] - 2026-12-30
+
+First public alpha milestone consolidating the native Gran Turismo 7 UDP engine, Docker/SimHub bidirectional architecture, official FIA corner detection, and race strategy pitwall.
+
+### Added
+- **Native Gran Turismo 7 UDP Receiver & 1:1 Zero-Copy Relay:** Pure-Python Salsa20 decryption (`A` / `B` / `~` packets), authentic `Paused` / `CarOnTrack` / `Loading` flags, steering angle (`0x128`), wheel-slip-validated ABS detection (`0xA4`–`0xC0` + one-sided `0x13D`), and optional unmodified 1:1 UDP forwarding to SimHub.
+- **2-Stage Corner Detection Engine:**
+  - *Stage 1:* Official circuit turn numbers, corner names, named straights, and sector splits from [Lovely-Sim-Racing/lovely-track-data](https://github.com/Lovely-Sim-Racing/lovely-track-data) (CC BY-NC-SA 4.0) with local caching, telemetry-validated cross-sim candidate selection, and automatic start/finish offset calibration.
+  - *Stage 2:* Combined 2D horizontal track curvature + speed-minima detector with track-length-adaptive spacing for fantasy tracks (e.g., Eiger Nordwand).
+- **Bidirectional Docker & SimHub Architecture:** Host-networked `linux/amd64` GHCR container with remote SimHub C# plugin support, UDP `20777`/`20778` feedback, remote simulator switching (`switch_game`), and toggleable Windows pit-radio audio playback.
+- **Live Pitwall & AI Race Engineer:** 2-meter spatial lap comparison, virtual FIA sectors & purple sectors, track-agnostic pit-limiter scanner (`BOX IN` / `BOX OUT`), multi-tier priority pit radio queue with GT3 DSP audio effects, and Gemini (`gemini-3.8-flash` default) / OpenAI-compatible AI coaching with formatted Markdown output.
+- **Multi-Driver & LAN Access Control:** Local PBKDF2-SHA256 user accounts (Driver/Admin & Read-Only Spectator), lossless username renaming with full session migration, 1-tap endurance driver switching, session picker overlay with date-range calendar, and installable responsive PWA.
+- **Open-Source Compliance:** Added `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md`, and dataset attribution notices.
+
+### Changed
+- Standardized corner labels to concise motorsport `T`-notation (`T1`, `T4`, `T1 La Source`).
+- Enforced SimHub active-game priority so background PlayStation GT7 packets are ignored while SimHub is running a non-GT7 simulator (ACC, iRacing, LMU).
+- Unified Dashboard UI color and button hierarchy across primary actions, secondary actions, read-only displays, traffic-light statuses, and `fuchsia` purple sectors.
+
+### Fixed
+- Eliminated mid-lap GT7 pause time-delta jumps and compressed sector times by using the pause-immune lap clock and physical travel-time bridging in lap resampling.
+- Prevented empty `GT7_NATIVE` (`0R`) ghost sessions via lazy session persistence on first completed lap plus automatic startup cleanup of orphaned 0-lap entries.
+- Blocked random AI showroom image generation and hid cached placeholders for unresolved numeric GT7 car IDs.
+- Removed the hardcoded `driver` username prefill in the login dialog in favor of remembering the last signed-in user.
+
+[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.1...dev
+[1.0.0-alpha.1]: https://github.com/faade21/sim-racing-coach/releases/tag/v1.0.0-alpha.1

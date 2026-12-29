@@ -234,7 +234,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.14.5", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "1.0.0-alpha.1", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}

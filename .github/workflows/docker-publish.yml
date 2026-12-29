@@ -1,26 +1,54 @@
-name: Build & Publish Docker Image (GHCR)
+name: Build & Publish Release (Docker GHCR + GitHub Release)
 
 on:
   push:
+    branches:
+      - dev
     tags:
       - "v*"
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional extra image tag (e.g. dev)"
+        description: "Optional extra Docker image tag (e.g. beta)"
         required: false
         default: ""
 
 permissions:
-  contents: read
+  contents: write
   packages: write
 
 jobs:
   docker:
     runs-on: ubuntu-latest
+    outputs:
+      is_tag: ${{ steps.channel.outputs.is_tag }}
+      is_prerelease: ${{ steps.channel.outputs.is_prerelease }}
+      tag_name: ${{ steps.channel.outputs.tag_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Determine release channel (beta vs. stable)
+        id: channel
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF_NAME}"
+            echo "is_tag=true" >> "$GITHUB_OUTPUT"
+            echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+            if [[ "${TAG_NAME}" == *-* ]]; then
+              echo "is_prerelease=true" >> "$GITHUB_OUTPUT"
+              echo "is_stable=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+              echo "is_stable=true" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "is_tag=false" >> "$GITHUB_OUTPUT"
+            echo "tag_name=" >> "$GITHUB_OUTPUT"
+            echo "is_prerelease=false" >> "$GITHUB_OUTPUT"
+            echo "is_stable=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -38,10 +66,16 @@ jobs:
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            # Pushes to `dev` branch publish to `:beta` (never touches `:latest`)
+            type=raw,value=beta,enable=${{ github.ref == 'refs/heads/dev' }}
+            # Pre-release tags (e.g. v1.0.0-alpha.1, v1.0.0-beta.1) publish exact tag + `:beta`
+            type=raw,value=${{ steps.channel.outputs.tag_name }},enable=${{ steps.channel.outputs.is_prerelease == 'true' }}
+            type=raw,value=beta,enable=${{ steps.channel.outputs.is_prerelease == 'true' }}
+            # Stable release tags (e.g. v1.0.0) publish semver tags + `:latest`
+            type=semver,pattern={{version}},enable=${{ steps.channel.outputs.is_stable == 'true' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ steps.channel.outputs.is_stable == 'true' }}
+            type=raw,value=latest,enable=${{ steps.channel.outputs.is_stable == 'true' }}
+            # Manual dispatch optional custom tag
             type=raw,value=${{ github.event.inputs.tag }},enable=${{ github.event.inputs.tag != '' }}
 
       - name: Build and push Docker image (linux/amd64)
@@ -55,3 +89,99 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  github-release:
+    needs: docker
+    if: needs.docker.outputs.is_tag == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Package SimHub plugin archive
+        shell: bash
+        env:
+          TAG_NAME: ${{ needs.docker.outputs.tag_name }}
+        run: |
+          mkdir -p dist-release/simhub-plugin
+          cp simhub-plugin/*.cs simhub-plugin/*.csproj simhub-plugin/*.ps1 dist-release/simhub-plugin/
+          cp install_simhub_plugin.bat dist-release/ 2>/dev/null || true
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES.md dist-release/ 2>/dev/null || true
+          (cd dist-release && zip -r "../simhub-plugin-${TAG_NAME}.zip" .)
+
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
+        shell: bash
+        env:
+          TAG_NAME: ${{ needs.docker.outputs.tag_name }}
+        run: |
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          ver = tag.lstrip("v")
+          changelog = Path("CHANGELOG.md")
+          section = ""
+          if changelog.exists():
+              text = changelog.read_text(encoding="utf-8")
+              pattern = rf"(?ms)^## \[{re.escape(ver)}\][^\n]*\n(.*?)(?=^## \[|\Z)"
+              m = re.search(pattern, text)
+              if m:
+                  section = m.group(1).strip()
+          out = Path("release_notes.md")
+          if section:
+              docker_tag = f"{tag}" if "-" in tag else ver
+              channel_hint = "beta" if "-" in tag else "latest"
+              footer = (
+                  f"\n\n---\n"
+                  f"**Docker Image:** `ghcr.io/{os.environ.get('GITHUB_REPOSITORY', '')}:{docker_tag}` "
+                  f"(channel tag: `:{channel_hint}`)\n"
+                  f"**SimHub Plugin:** Download `simhub-plugin-{tag}.zip` below and run `install_simhub_plugin.bat` as Administrator on Windows.\n"
+              )
+              out.write_text(section + footer, encoding="utf-8")
+              print("has_notes=true")
+          else:
+              out.write_text("", encoding="utf-8")
+              print("has_notes=false")
+          PY
+          if [ -s release_notes.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ needs.docker.outputs.tag_name }}
+          IS_PRERELEASE: ${{ needs.docker.outputs.is_prerelease }}
+          HAS_NOTES: ${{ steps.notes.outputs.has_notes }}
+        run: |
+          ASSET="simhub-plugin-${TAG_NAME}.zip"
+          EXTRA_FLAGS=()
+          if [ "${IS_PRERELEASE}" = "true" ]; then
+            EXTRA_FLAGS+=(--prerelease)
+          else
+            EXTRA_FLAGS+=(--latest)
+          fi
+
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            if [ "${HAS_NOTES}" = "true" ]; then
+              gh release edit "${TAG_NAME}" --notes-file release_notes.md
+            fi
+            gh release upload "${TAG_NAME}" "${ASSET}" --clobber
+          else
+            if [ "${HAS_NOTES}" = "true" ]; then
+              gh release create "${TAG_NAME}" "${ASSET}" \
+                --title "${TAG_NAME}" \
+                --notes-file release_notes.md \
+                "${EXTRA_FLAGS[@]}"
+            else
+              gh release create "${TAG_NAME}" "${ASSET}" \
+                --title "${TAG_NAME}" \
+                --generate-notes \
+                "${EXTRA_FLAGS[@]}"
+            fi
+          fi
