@@ -25,6 +25,146 @@ const QUICK_QUESTIONS = [
   'Wie entwickeln sich meine Reifentemperaturen?',
 ]
 
+function renderInlineMarkdown(text: string): React.ReactNode[] {
+  const nodes: React.ReactNode[] = []
+  const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*\n]+\*)/g
+  let lastIdx = 0
+  let match: RegExpExecArray | null
+  let key = 0
+
+  while ((match = pattern.exec(text)) !== null) {
+    if (match.index > lastIdx) {
+      nodes.push(text.slice(lastIdx, match.index))
+    }
+    const token = match[0]
+    if (token.startsWith('**') && token.endsWith('**')) {
+      nodes.push(
+        <strong key={key++} className="font-semibold text-slate-100">
+          {token.slice(2, -2)}
+        </strong>
+      )
+    } else if (token.startsWith('`') && token.endsWith('`')) {
+      nodes.push(
+        <code
+          key={key++}
+          className="px-1 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-cyan-300 font-mono text-[11px]"
+        >
+          {token.slice(1, -1)}
+        </code>
+      )
+    } else if (token.startsWith('*') && token.endsWith('*')) {
+      nodes.push(
+        <em key={key++} className="italic text-slate-200">
+          {token.slice(1, -1)}
+        </em>
+      )
+    }
+    lastIdx = match.index + token.length
+  }
+
+  if (lastIdx < text.length) {
+    nodes.push(text.slice(lastIdx))
+  }
+  return nodes
+}
+
+const MarkdownContent: React.FC<{ text: string }> = ({ text }) => {
+  const lines = (text || '').replace(/\r\n/g, '\n').split('\n')
+  const blocks: React.ReactNode[] = []
+  let i = 0
+  let key = 0
+
+  while (i < lines.length) {
+    const raw = lines[i]
+    const trimmed = raw.trim()
+
+    if (!trimmed) {
+      i++
+      continue
+    }
+
+    const headingMatch = trimmed.match(/^(#{1,4})\s+(.+)$/)
+    if (headingMatch) {
+      const level = headingMatch[1].length
+      blocks.push(
+        <h4
+          key={key++}
+          className={
+            level <= 3
+              ? 'text-xs font-semibold text-cyan-300 mt-2.5 first:mt-0 mb-1'
+              : 'text-[11px] font-semibold text-slate-100 mt-2 first:mt-0 mb-0.5'
+          }
+        >
+          {renderInlineMarkdown(headingMatch[2])}
+        </h4>
+      )
+      i++
+      continue
+    }
+
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const items: React.ReactNode[] = []
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        const itemText = lines[i].trim().replace(/^[-*•]\s+/, '')
+        items.push(
+          <li key={items.length} className="flex items-start gap-1.5">
+            <span className="text-cyan-400 mt-1 shrink-0 text-[8px]">●</span>
+            <span className="flex-1">{renderInlineMarkdown(itemText)}</span>
+          </li>
+        )
+        i++
+      }
+      blocks.push(
+        <ul key={key++} className="space-y-1 my-1">
+          {items}
+        </ul>
+      )
+      continue
+    }
+
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: React.ReactNode[] = []
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        const numMatch = lines[i].trim().match(/^(\d+)\.\s+(.+)$/)
+        if (numMatch) {
+          items.push(
+            <li key={items.length} className="flex items-start gap-1.5">
+              <span className="text-cyan-400 font-mono font-semibold shrink-0">{numMatch[1]}.</span>
+              <span className="flex-1">{renderInlineMarkdown(numMatch[2])}</span>
+            </li>
+          )
+        }
+        i++
+      }
+      blocks.push(
+        <ol key={key++} className="space-y-1 my-1">
+          {items}
+        </ol>
+      )
+      continue
+    }
+
+    const paraLines: string[] = []
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,4})\s+/.test(lines[i].trim()) &&
+      !/^[-*•]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim())
+    ) {
+      paraLines.push(lines[i].trim())
+      i++
+    }
+    blocks.push(
+      <p key={key++} className="my-1 leading-relaxed">
+        {renderInlineMarkdown(paraLines.join(' '))}
+      </p>
+    )
+  }
+
+  return <div className="text-xs text-slate-300 leading-relaxed">{blocks}</div>
+}
+
 export const CoachPanel: React.FC<Props> = ({
   comparison,
   debrief,
@@ -171,8 +311,14 @@ export const CoachPanel: React.FC<Props> = ({
               {debrief?.headline || 'Auswertung wird erstellt...'}
             </span>
           </div>
-          <div className="text-xs text-slate-300 whitespace-pre-wrap leading-relaxed space-y-1">
-            {loadingDebrief ? 'Analysiere Kurven-Deltas und Bremspunkte...' : debrief?.detailed_markdown}
+          <div className="space-y-1">
+            {loadingDebrief ? (
+              <p className="text-xs text-slate-400 animate-pulse">
+                Analysiere Kurven-Deltas und Bremspunkte...
+              </p>
+            ) : (
+              <MarkdownContent text={debrief?.detailed_markdown || ''} />
+            )}
           </div>
         </div>
 
@@ -227,13 +373,13 @@ export const CoachPanel: React.FC<Props> = ({
             {messages.map((m, i) => (
               <div
                 key={i}
-                className={`p-2.5 rounded-lg text-xs leading-relaxed whitespace-pre-wrap ${
+                className={`p-2.5 rounded-lg text-xs leading-relaxed ${
                   m.role === 'user'
-                    ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-100 ml-6'
+                    ? 'bg-cyan-500/15 border border-cyan-500/30 text-cyan-100 ml-6 whitespace-pre-wrap'
                     : 'bg-carbon-800 border border-carbon-700 text-slate-200 mr-4'
                 }`}
               >
-                {m.content}
+                {m.role === 'assistant' ? <MarkdownContent text={m.content} /> : m.content}
               </div>
             ))}
             {asking && (

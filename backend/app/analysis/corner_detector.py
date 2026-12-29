@@ -30,7 +30,7 @@ class CornerSegment:
 
 def _format_official_turn_name(number: int, raw_name: str) -> str:
     clean = (raw_name or "").strip()
-    if not clean:
+    if not clean or clean == str(number):
         return f"T{number}"
     low = clean.lower()
     if low == f"t{number}" or low.startswith((f"t{number} ", f"t{number}-")):

@@ -33,7 +33,7 @@ interface Props {
   onSaved: () => Promise<void>
 }
 
-const GEMINI_LLM_PRESETS = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite']
+const GEMINI_LLM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 const OPENAI_LLM_PRESETS = ['gpt-4o-mini', 'gpt-4.1-mini']
 const GEMINI_TTS_PRESETS = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts']
 const OPENAI_TTS_PRESETS = ['tts-1', 'gpt-4o-mini-tts']
@@ -359,7 +359,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                         setCfg({
                           ...cfg,
                           ai_provider: p.id,
-                          ai_model: p.id === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-4o-mini',
+                          ai_model: p.id === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini',
                           ai_base_url: p.id === 'gemini' ? '' : cfg.ai_base_url || 'https://api.openai.com/v1',
                         })
                       }

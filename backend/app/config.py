@@ -18,7 +18,7 @@ class AISettingsState(BaseModel):
     ai_api_key: str = ""
     ai_base_url: str = ""
     ai_api_version: Literal["v1beta", "v1"] = "v1beta"
-    ai_model: str = "gemini-3.5-flash-lite"
+    ai_model: str = "gemini-3.8-flash"
 
     tts_provider: Literal["gemini", "openai_compatible"] = "gemini"
     tts_api_key: str = ""  # optional override; defaults to ai_api_key when empty
@@ -142,7 +142,7 @@ class Settings(BaseSettings):
 
     # Cloud AI defaults from .env
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.5-flash-lite"
+    gemini_model: str = "gemini-3.8-flash"
     gemini_tts_model: str = "gemini-2.5-flash-preview-tts"
     gemini_tts_voice: str = "Charon"
 

@@ -569,11 +569,31 @@ class LapSlicer:
         track_len: float,
         lap_time_s: float,
     ) -> Optional[pd.DataFrame]:
-        # Build monotonic time axis from timestamps or current_lap_time_s
-        t0 = frames[0].ts_ms
-        t_raw = np.array([(f.ts_ms - t0) / 1000.0 for f in frames], dtype=np.float64)
-        if t_raw[-1] <= 0.1:
-            t_raw = np.array([f.current_lap_time_s for f in frames], dtype=np.float64)
+        # Build pause-immune monotonic time axis:
+        # 1. Prefer sim's pause-free `current_lap_time_s` when populated & advancing.
+        # 2. Fall back to wall-clock `ts_ms` deltas, replacing any pause/stall gap (>0.5s between frames)
+        #    with physical travel time (ds / v) so pausing GT7 mid-lap NEVER injects a +50s delta jump
+        #    or compresses sector times, while real spins/stops (where 20-60Hz frames keep arriving) stay 100% intact.
+        n_frames = len(frames)
+        t_sim = np.array([f.current_lap_time_s for f in frames], dtype=np.float64)
+        ts_s = np.array([f.ts_ms / 1000.0 for f in frames], dtype=np.float64)
+        speeds_mps = np.array([max(f.speed_kmh / 3.6, 0.0) for f in frames], dtype=np.float64)
+
+        sim_span = float(t_sim[-1] - t_sim[0]) if n_frames >= 2 else 0.0
+        use_sim_clock = sim_span > 2.0 and float(np.sum(np.diff(t_sim) >= -0.05)) >= max(1, int((n_frames - 1) * 0.9))
+        base_dt = np.diff(t_sim) if use_sim_clock else np.diff(ts_s)
+        ds = np.maximum(np.diff(raw_dist), 0.0)
+
+        clean_dt = np.empty(max(0, n_frames - 1), dtype=np.float64)
+        for i in range(n_frames - 1):
+            dt = float(base_dt[i])
+            if 0.0 <= dt <= 0.5:
+                clean_dt[i] = dt
+            else:
+                v_avg = max(0.5 * (float(speeds_mps[i]) + float(speeds_mps[i + 1])), 1.5)
+                clean_dt[i] = min(max(float(ds[i]) / v_avg, 0.0), 1.0)
+
+        t_raw = np.concatenate(([0.0], np.cumsum(clean_dt)))
         if t_raw[-1] > 1.0:
             t_raw = t_raw * (lap_time_s / t_raw[-1])
 

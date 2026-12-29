@@ -54,7 +54,7 @@ def _seed_local_lovely_cache(tmp_path: Path) -> None:
         "pitexit": 0.03,
         "turn": [
             {"number": 1, "name": "La Source", "start": 0.03, "marker": 0.045, "end": 0.06, "direction": 1},
-            {"number": 2, "name": "", "start": 0.08, "marker": 0.095, "end": 0.11, "direction": 1},
+            {"number": 2, "name": "2", "start": 0.08, "marker": 0.095, "end": 0.11, "direction": 1},
             {"number": 3, "name": "Eau Rouge", "start": 0.13, "marker": 0.14, "end": 0.15, "direction": 0},
             {"number": 4, "name": "Raidillon", "start": 0.155, "marker": 0.17, "end": 0.185, "direction": 1},
             {"number": 5, "name": "Les Combes", "start": 0.32, "marker": 0.34, "end": 0.36, "direction": 1},

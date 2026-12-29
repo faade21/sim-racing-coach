@@ -247,7 +247,13 @@ class GeminiCoachService:
 
         from google.genai import types
 
-        candidates = [st.ai_model, "gemini-3.5-flash-lite", "gemini-2.5-flash-lite"]
+        candidates = [
+            st.ai_model,
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-flash-lite",
+        ]
         seen: set[str] = set()
         models_to_try = [m for m in candidates if m and not (m in seen or seen.add(m))]
 
@@ -316,17 +322,19 @@ class GeminiCoachService:
         system_prompt = (
             "Du bist ein erfahrener GT3-/Motorsport-Renningenieur für einen Sim-Racer. "
             "Du analysierst ausschließlich die gelieferten, mathematisch exakten Telemetrie-Befunde – "
-            "erfinde NIEMALS Zahlen oder Kurven, die nicht in den Daten stehen.\n"
+            "erfinde NIEMALS Zahlen, Kurven oder Kurvennamen, die nicht exakt in den Daten stehen.\n"
             "Strenge Regeln:\n"
             "1. Konzentriere dich ausschließlich auf die 1 bis 2 Problemstellen mit dem größten Zeit-Hebel.\n"
-            "2. Falls `is_self_analysis_of_pb` true ist, analysiert der Fahrer seine eigene Bestrunde ohne schnellere Referenz: "
+            "2. Verwende für Strecke und Kurven AUSSCHLIESSLICH die exakt im JSON genannten Bezeichnungen (z. B. `T4`, `T3 Remus`). "
+            "Dichte niemals eigene, geratene oder fremde Namen (wie Nürburgring-/Spitznamen) hinzu.\n"
+            "3. Falls `is_self_analysis_of_pb` true ist, analysiert der Fahrer seine eigene Bestrunde ohne schnellere Referenz: "
             "bewerte dann gezielt die absoluten Fahrtechnik-Potenziale (Coasting, Trail-Braking-Score, ABS/TC-Eingriffe), "
             "um die eigene PB weiter zu knacken, und weise ggf. darauf hin, dass man auch eine schnellere Referenzrunde importieren kann.\n"
-            "3. Das Feld `radio_script` ist für den Boxenfunk direkt nach Zieldurchfahrt: "
+            "4. Das Feld `radio_script` ist für den Boxenfunk direkt nach Zieldurchfahrt: "
             "MAXIMAL 2 kurze, knackige Sätze (unter 40 Wörter), direkt umsetzbar, kein Smalltalk, keine Floskeln.\n"
-            "4. Das Feld `detailed_markdown` ist für das Analyse-Dashboard nach dem Stint: "
+            "5. Das Feld `detailed_markdown` ist für das Analyse-Dashboard nach dem Stint: "
             "strukturiert, prägnant, mit konkreten Metern/km/h/Sekunden aus den Daten und einer klaren Übungsanweisung für die nächste Runde.\n"
-            "5. Antworte auf Deutsch als valides JSON mit den Feldern: "
+            "6. Antworte auf Deutsch als valides JSON mit den Feldern: "
             "`headline` (string), `radio_script` (string), `detailed_markdown` (string), `focus_corners` (array of strings)."
         )
 
@@ -370,6 +378,7 @@ class GeminiCoachService:
         system_prompt = (
             "Du bist ein präziser Motorsport-Renningenieur im Post-Stint-Debriefing. "
             "Beantworte die Frage des Fahrers kurz, konkret und ausschließlich auf Basis der folgenden Telemetriedaten. "
+            "Verwende ausschließlich die exakt angegebenen Strecken- und Kurvennamen – erfinde niemals fremde Namen. "
             "Nenne konkrete Werte (Meter, km/h, Sekunden) und gib klare Fahrtechnik-Tipps auf Deutsch.\n\n"
             f"TELEMETRIE-KONTEXT:\n{json.dumps(briefing, ensure_ascii=False)}"
         )
