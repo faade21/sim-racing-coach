@@ -971,6 +971,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           ? 'GranTurismo7'
           : '')
   const activeSimHubGameLabel = formatSimHubGame(activeSimHubGameRaw)
+  const showingGt7Direct = Boolean(
+    gt7DirectLive && activeSimHubGameRaw.toLowerCase().includes('turismo')
+  )
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
@@ -1028,7 +1031,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             } ${!canEdit ? 'cursor-default' : ''}`}
             title={
               simhubReady
-                ? gt7DirectLive
+                ? showingGt7Direct
                   ? `GT7 Direkt-UDP Live (${live?.packets_per_sec ?? 0} Hz${live?.gt7_relay_active ? ' • Relay aktiv' : ''}) — Klicken zum Simulator wechseln`
                   : live?.simhub_connected
                     ? `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`
@@ -1040,7 +1043,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                live?.simhub_connected || gt7DirectLive
+                live?.simhub_connected || showingGt7Direct
                   ? 'bg-emerald-400 animate-pulse'
                   : simhubReady
                     ? 'bg-emerald-400'
@@ -1050,14 +1053,18 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             {simhubReady ? (
               <>
                 <span className="hidden lg:inline truncate max-w-[240px]">
-                  {gt7DirectLive
-                    ? `Gran Turismo 7 (Direkt) • Live`
+                  {showingGt7Direct
+                    ? `Gran Turismo 7 (Direkt)${live?.simhub_connected ? ' • Live' : ''}`
                     : gt7DirectReady && !live?.simhub_running && !live?.simhub_connected
                       ? 'GT7 Direkt (Bereit)'
                       : `${activeSimHubGameLabel.full || 'SimHub bereit'}${live?.simhub_connected ? ' • Live' : ''}`}
                 </span>
                 <span className="lg:hidden truncate max-w-[84px]">
-                  {gt7DirectLive ? 'GT7 Live' : activeSimHubGameLabel.short || 'Bereit'}
+                  {showingGt7Direct
+                    ? live?.simhub_connected
+                      ? 'GT7 Live'
+                      : 'GT7'
+                    : activeSimHubGameLabel.short || 'Bereit'}
                 </span>
               </>
             ) : (

@@ -355,6 +355,11 @@ class TelemetryUDPReceiver:
     def get_simhub_plugin_game(self) -> str:
         return self._simhub_heartbeat_game if self.is_simhub_plugin_online() else ""
 
+    def is_simhub_on_non_gt7_game(self) -> bool:
+        """True when SimHub is online and explicitly set to a non-GT7 simulator (e.g. ACC/iRacing/LMU)."""
+        game = self.get_simhub_plugin_game()
+        return bool(game) and not is_gt7_game(game)
+
     def is_plugin_handling_audio(self) -> bool:
         return self.is_simhub_plugin_online() and self._simhub_plugin_audio_enabled
 

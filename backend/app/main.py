@@ -297,7 +297,14 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         should_ignore_simhub_gt7=lambda: bool(gt7_udp_holder and gt7_udp_holder[0].is_enabled),
     )
     receiver_holder.append(receiver)
-    gt7_udp = GT7NativeUDPReceiver(on_frame=receiver.inject_external_frame)
+    def _on_gt7_native_frame(frame) -> None:
+        # Respect active SimHub simulator choice: if SimHub is online on ACC/iRacing/LMU,
+        # ignore background GT7 PS5 traffic so another person on PS5 never hijacks the PC session!
+        if receiver.is_simhub_on_non_gt7_game():
+            return
+        receiver.inject_external_frame(frame)
+
+    gt7_udp = GT7NativeUDPReceiver(on_frame=_on_gt7_native_frame)
     gt7_udp_holder.append(gt7_udp)
 
     @asynccontextmanager
@@ -359,7 +366,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.13.1",
+        version="0.13.2",
         lifespan=lifespan,
     )
     app.add_middleware(

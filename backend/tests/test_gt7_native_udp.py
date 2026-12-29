@@ -509,7 +509,9 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
     db = Database(db_path=tmp_path / "docker_live.db")
     slicer = LapSlicer(db=db)
     udp = TelemetryUDPReceiver(lap_slicer=slicer)
-    gt7 = GT7NativeUDPReceiver(on_frame=udp.inject_external_frame)
+    gt7 = GT7NativeUDPReceiver(
+        on_frame=lambda f: None if udp.is_simhub_on_non_gt7_game() else udp.inject_external_frame(f)
+    )
     gt7._cfg = settings.get_gt7_udp_settings()
 
     # Remote SimHub plugin on Gaming PC reports ACC active via simhub_status heartbeat
@@ -523,6 +525,16 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
     ).encode("utf-8")
     udp.handle_datagram(hb, ("10.10.10.50", 54321))
 
+    # Even if someone else turns on the PS5 and drives GT7 live on track, ACC must NOT be hijacked!
+    gt7.handle_raw_datagram(
+        encrypt_gt7_packet_for_test(
+            _build_synthetic_gt7_plain(size=344, packet_id=501, flags=(1 << 0), speed_mps=60.0),
+            packet_type="~",
+        ),
+        ("10.10.30.94", 33739),
+    )
+    assert udp._total_packets == 0  # GT7 packet ignored while SimHub is on ACC!
+
     app = FastAPI()
     app.include_router(build_api_router(db, udp, GeminiCoachService(), PitRadioService(), gt7_udp=gt7))
     client = TestClient(app)
@@ -533,4 +545,5 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
     assert data["simhub_running"] is True
     assert data["plugin_installed"] is True
     assert data["gt7_native_enabled"] is True
+    assert data["gt7_native_connected"] is False
     assert data["simhub_active_game"] == "AssettoCorsaCompetizione"

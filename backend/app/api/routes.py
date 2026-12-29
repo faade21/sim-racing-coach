@@ -232,7 +232,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.13.1", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.13.2", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -452,13 +452,16 @@ def build_api_router(
         gt7_connected = gt7_udp.is_connected if gt7_udp is not None else False
         gt7_relay_active = bool(gt7_enabled and gt7_cfg.forward_enabled and gt7_connected)
 
-        status.gt7_native_enabled = gt7_enabled
-        status.gt7_native_connected = gt7_connected
-        status.gt7_relay_active = gt7_relay_active
-
         plugin_online = receiver.is_simhub_plugin_online()
-        gt7_on_track = gt7_udp.is_car_on_track if gt7_udp is not None else False
-        running = True if (plugin_online or (status.simhub_connected and not gt7_connected)) else _is_simhub_process_running()
+        simhub_on_non_gt7 = receiver.is_simhub_on_non_gt7_game()
+        gt7_effective_connected = False if simhub_on_non_gt7 else gt7_connected
+        gt7_on_track = False if simhub_on_non_gt7 else (gt7_udp.is_car_on_track if gt7_udp is not None else False)
+
+        status.gt7_native_enabled = gt7_enabled
+        status.gt7_native_connected = gt7_effective_connected
+        status.gt7_relay_active = bool(gt7_enabled and gt7_cfg.forward_enabled and gt7_connected)
+
+        running = True if (plugin_online or (status.simhub_connected and not gt7_effective_connected)) else _is_simhub_process_running()
         status.simhub_running = running
         if plugin_online:
             status.plugin_installed = True
@@ -466,7 +469,13 @@ def build_api_router(
         switch_hint_active = (
             time.monotonic() - float(_simhub_switch_hint["ts"]) < 8.0 and bool(_simhub_switch_hint["game"])
         )
-        if gt7_connected and (gt7_on_track or not plugin_online):
+        if simhub_on_non_gt7:
+            status.simhub_active_game = (
+                str(_simhub_switch_hint["game"])
+                if switch_hint_active
+                else receiver.get_simhub_plugin_game()
+            )
+        elif gt7_effective_connected and (gt7_on_track or not plugin_online):
             status.simhub_active_game = "GranTurismo7"
         elif status.simhub_connected and status.game:
             status.simhub_active_game = status.game
