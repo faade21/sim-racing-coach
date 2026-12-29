@@ -387,6 +387,7 @@ class Database:
                 return min(vals) if vals else None
 
             best_sectors = (_min_sec(0), _min_sec(1), _min_sec(2))
+            session_has_fuel_burn = any(float(x.get("fuel_used") or 0.0) > 0.5 for x in rows)
 
             # Pass 2: Detect telemetry incidents (pit_in, pit_out, spin, off_track, sector_outlier)
             for r in rows:
@@ -404,6 +405,7 @@ class Database:
                     sector_times=(s1, s2, s3),
                     session_best_sectors=best_sectors,
                     fuel_used=float(r.get("fuel_used") or 0.0),
+                    session_has_fuel_burn=session_has_fuel_burn,
                 )
                 self.update_lap_analysis_fields(
                     lid,

@@ -187,6 +187,31 @@ def _nearest_curve_deviation(
     return out
 
 
+def _has_pit_limiter_plateau(seg_speed: np.ndarray, *, min_points: int = 35) -> tuple[bool, float]:
+    """
+    Distinguishes a genuine constant-speed pit-lane limiter plateau (~50-85 km/h sustained
+    over >= 70m with low speed variance) from a spin/recovery acceleration near Start/Finish
+    (e.g. accelerating 34 -> 55 -> 145 km/h after spinning across the line!).
+    """
+    if len(seg_speed) < min_points:
+        return (False, 0.0)
+    # Never classify a segment containing a near-stop / spin as a clean limiter plateau
+    if float(np.min(seg_speed)) < 26.0:
+        return (False, 0.0)
+    in_band = seg_speed[(seg_speed >= 42.0) & (seg_speed <= 88.0)]
+    if len(in_band) < min_points:
+        return (False, 0.0)
+    ratio = len(in_band) / float(len(seg_speed))
+    if ratio < 0.45:
+        return (False, 0.0)
+    q25, q50, q75 = np.percentile(in_band, [25.0, 50.0, 75.0])
+    iqr = float(q75 - q25)
+    # Real pit limiter holds a flat speed plateau (IQR <= 7 km/h), unlike rapid acceleration out of a spin
+    if iqr > 7.5:
+        return (False, 0.0)
+    return (True, float(q50))
+
+
 def detect_lap_incident(
     df: Optional[pd.DataFrame],
     *,
@@ -199,6 +224,8 @@ def detect_lap_incident(
     sector_times: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None,
     session_best_sectors: Optional[tuple[Optional[float], Optional[float], Optional[float]]] = None,
     fuel_used: Optional[float] = None,
+    session_has_fuel_burn: Optional[bool] = None,
+    refueled_in_lap: bool = False,
 ) -> tuple[str, str, bool, bool]:
     """
     Detects pit laps, spins/stops, off-track excursions, and single-sector outliers
@@ -210,44 +237,24 @@ def detect_lap_incident(
     if is_outlap:
         return ("pit_out", "Boxenausfahrt (Outlap)", True, False)
 
-    # Heuristic pit-in / pit-out detection (vital for GT7 where IsInPitLane is often omitted!)
+    # Heuristic pit-in / pit-out detection (vital for GT7 where IsInPitLane is not transmitted!)
     if df is not None and len(df) >= 50 and "speed_kmh" in df.columns and "dist_m" in df.columns:
         dist = df["dist_m"].to_numpy(dtype=np.float64)
         speed = df["speed_kmh"].to_numpy(dtype=np.float64)
         total_dist = float(dist[-1]) if len(dist) else 0.0
 
-        # Check end-of-lap pit lane entry (sustained speed <= 88 km/h near finish line + slow lap)
-        if total_dist > 1000.0 and session_median_lap_s is not None and lap_time_s >= session_median_lap_s + 4.5:
-            tail_mask = dist >= total_dist * 0.88
-            tail_speed = speed[tail_mask]
-            if len(tail_speed) >= 20:
-                slow_ratio = float(np.mean(tail_speed <= 90.0))
-                very_slow_end = float(np.median(tail_speed[-15:])) <= 85.0
-                if slow_ratio >= 0.45 and very_slow_end:
-                    return (
-                        "pit_in",
-                        f"Boxeneinfahrt erkannt (Endtempo ~{float(np.median(tail_speed[-15:])):.0f} km/h)",
-                        False,
-                        True,
-                    )
-
-            head_mask = dist <= total_dist * 0.12
-            head_speed = speed[head_mask]
-            if len(head_speed) >= 20 and lap_number >= 2:
-                slow_head_ratio = float(np.mean(head_speed <= 90.0))
-                slow_start = float(np.median(head_speed[:15])) <= 85.0
-                if slow_head_ratio >= 0.45 and slow_start:
-                    return (
-                        "pit_out",
-                        f"Boxenausfahrt erkannt (Starttempo ~{float(np.median(head_speed[:15])):.0f} km/h)",
-                        True,
-                        False,
-                    )
-
-        # GT7 refuel / pit-stop signature: fuel_used == 0 (tank refilled during stop!)
-        # Depending on track layout, pit box sits either in S3 (before S/F, e.g. Brands Hatch -> pit_in)
-        # or in S1 (after S/F, e.g. Monza -> pit_out)!
-        if lap_number >= 2 and fuel_used is not None and fuel_used <= 0.05:
+        # 1. Genuine GT7 refuel / pit-stop signature:
+        # ONLY trigger when fuel actually increased in the lap OR when the session genuinely burns fuel
+        # (prevents false pit-stops in Practice / Kart / Time Trial where fuel_used == 0.0 on EVERY lap!).
+        # Note: Default session_has_fuel_burn=None preserves explicit caller behavior when fuel_used==0.0 is passed
+        # directly in targeted unit tests, while db.py & lap_slicer.py always pass an explicit boolean!
+        fuel_refuel_confirmed = refueled_in_lap or (
+            lap_number >= 2
+            and fuel_used is not None
+            and fuel_used <= 0.05
+            and (session_has_fuel_burn is not False)
+        )
+        if fuel_refuel_confirmed:
             if (
                 sector_times is not None
                 and session_best_sectors is not None
@@ -282,9 +289,34 @@ def detect_lap_incident(
                     True,
                 )
 
-        # Mid-lap spin / near-stop detection (exclude first 8% on Lap 1 standing starts & final 4%)
-        lo_frac = 0.08 if lap_number <= 1 else 0.04
-        hi_frac = 0.96
+        # 2. Sustained constant pit-limiter plateau near Start/Finish (without a spin/stop!)
+        if total_dist > 1000.0 and session_median_lap_s is not None and lap_time_s >= session_median_lap_s + 4.5:
+            tail_mask = dist >= total_dist * 0.88
+            tail_speed = speed[tail_mask]
+            tail_ok, tail_med = _has_pit_limiter_plateau(tail_speed)
+            if tail_ok and float(np.median(tail_speed[-15:])) <= 86.0:
+                return (
+                    "pit_in",
+                    f"Boxeneinfahrt erkannt (Pit-Limiter ~{tail_med:.0f} km/h)",
+                    False,
+                    True,
+                )
+
+            head_mask = dist <= total_dist * 0.12
+            head_speed = speed[head_mask]
+            if lap_number >= 2:
+                head_ok, head_med = _has_pit_limiter_plateau(head_speed)
+                if head_ok and float(np.median(head_speed[:15])) <= 86.0:
+                    return (
+                        "pit_out",
+                        f"Boxenausfahrt erkannt (Pit-Limiter ~{head_med:.0f} km/h)",
+                        True,
+                        False,
+                    )
+
+        # 3. Mid-lap spin / near-stop detection (exclude first 8% on Lap 1 standing starts)
+        lo_frac = 0.08 if lap_number <= 1 else 0.02
+        hi_frac = 0.99
         mid_mask = (dist >= total_dist * lo_frac) & (dist <= total_dist * hi_frac)
         mid_speed = speed[mid_mask]
         mid_dist = dist[mid_mask]

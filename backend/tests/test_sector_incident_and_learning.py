@@ -824,3 +824,44 @@ def test_gt7_s3_pitstop_detected_as_pit_in_and_pb_lap_never_outlier():
     assert 26.5 < s1 < 28.8
     assert 30.5 < s2 < 32.8
     assert 28.5 < s3 < 31.0
+
+
+def test_gt7_practice_no_fuel_burn_and_start_finish_spin_never_false_pit():
+    # 1. Kart/Practice lap with fuel_used=0.0 (NO fuel burn in session!) and a spin in S1 (v_min=4 km/h)
+    # MUST be detected as 'spin' (DREHER), NEVER as 'pit_out' (BOX OUT)!
+    spin_df = _make_trace(track_len=2070.0, lap_time_s=81.0)
+    spin_df.loc[(spin_df["dist_m"] >= 350.0) & (spin_df["dist_m"] <= 450.0), "speed_kmh"] = 4.0
+    tag, _, det_out, det_in = detect_lap_incident(
+        spin_df,
+        lap_number=2,
+        lap_time_s=81.0,
+        is_outlap=False,
+        is_inlap=False,
+        session_median_lap_s=63.0,
+        sector_times=(34.0, 25.0, 22.0),
+        session_best_sectors=(22.3, 22.5, 17.6),
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag == "spin"
+    assert det_out is False and det_in is False
+
+    # 2. Next lap accelerating rapidly after a spin across Start/Finish (50 -> 145 km/h over first 12%)
+    # MUST NOT be misclassified as 'pit_out' (no constant pit-limiter plateau)!
+    accel_df = _make_trace(track_len=2070.0, lap_time_s=68.4)
+    head_mask = accel_df["dist_m"] <= 2070.0 * 0.12
+    accel_df.loc[head_mask, "speed_kmh"] = np.linspace(48.0, 145.0, int(head_mask.sum()))
+    tag2, _, det_out2, det_in2 = detect_lap_incident(
+        accel_df,
+        lap_number=3,
+        lap_time_s=68.4,
+        is_outlap=False,
+        is_inlap=False,
+        session_median_lap_s=63.0,
+        sector_times=(27.4, 23.0, 18.0),
+        session_best_sectors=(22.3, 22.5, 17.6),
+        fuel_used=0.0,
+        session_has_fuel_burn=False,
+    )
+    assert tag2 != "pit_out"
+    assert det_out2 is False and det_in2 is False

@@ -476,6 +476,13 @@ class LapSlicer:
                 end_fuel = f_tail.fuel
                 break
         fuel_used = max(0.0, self._buf.start_fuel - end_fuel) if (self._buf.start_fuel > 0.05 and end_fuel > 0.05) else 0.0
+        valid_fuels = [f.fuel for f in frames if f.fuel > 0.05 and f.speed_kmh >= 0.0]
+        min_fuel_in_lap = min(valid_fuels) if valid_fuels else 0.0
+        refueled_in_lap = bool(
+            (self._buf.start_fuel > 0.05 and end_fuel > self._buf.start_fuel + 1.5)
+            or (min_fuel_in_lap > 0.05 and end_fuel > min_fuel_in_lap + 2.5)
+        )
+        session_has_fuel_burn = any(l.fuel_used > 0.5 for l in existing_laps) or (fuel_used > 0.5)
 
         incident_tag, incident_detail, det_outlap, det_inlap = detect_lap_incident(
             df,
@@ -488,6 +495,8 @@ class LapSlicer:
             sector_times=(s1_s, s2_s, s3_s),
             session_best_sectors=best_sectors,
             fuel_used=fuel_used,
+            session_has_fuel_burn=session_has_fuel_burn,
+            refueled_in_lap=refueled_in_lap,
         )
         is_outlap = is_outlap or det_outlap
         is_inlap = is_inlap or det_inlap
