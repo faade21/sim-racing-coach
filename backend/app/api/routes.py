@@ -50,7 +50,7 @@ from app.models import (
     SessionSummary,
 )
 from app.storage.db import Database
-from app.storage.parquet_store import load_lap_trace, save_lap_trace
+from app.storage.parquet_store import load_lap_trace, resolve_lap_trace_path, save_lap_trace
 
 logger = logging.getLogger(__name__)
 
@@ -654,7 +654,7 @@ def build_api_router(
         parquet_paths = db.delete_session(session_id)
         for p_str in parquet_paths:
             try:
-                p = Path(p_str)
+                p = resolve_lap_trace_path(p_str)
                 if p.exists():
                     p.unlink()
             except OSError:
@@ -753,7 +753,7 @@ def build_api_router(
         parquet_paths = db.delete_session(session_id)
         for p_str in parquet_paths:
             try:
-                p = Path(p_str)
+                p = resolve_lap_trace_path(p_str)
                 if p.exists():
                     p.unlink()
             except OSError:

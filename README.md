@@ -1,58 +1,56 @@
-# 🏎️ AI Racing Sim Driver Coach (SimHub + Gemini)
+# 🏎️ AI Racing Sim Driver Coach & Live Pitwall Strategist
 
-Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwall-Stratege** für **Assetto Corsa Competizione (ACC)**, **iRacing**, **Le Mans Ultimate (LMU)** und **Gran Turismo 7 (GT7)** auf Basis von **SimHub**.
+Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwall-Stratege** für **Assetto Corsa Competizione (ACC)**, **iRacing**, **Le Mans Ultimate (LMU)** und **Gran Turismo 7 (GT7)** – wahlweise **lokal auf dem Gaming-PC** oder **24/7 als Docker-Container auf einem Homeserver / NAS** mit bidirektionaler **SimHub-Anbindung** und **nativem GT7 Direkt-UDP**.
 
 > **Kernprinzipien:**
 > - **Kein Zwischenreingequatsche im Training:** Im Coaching-Modus meldet sich der Boxenfunk ausschließlich **nach Zieldurchfahrt** mit maximal **1–2 Kurven mit dem größten Zeit-Hebel**.
-> - **Keine Fahrstil-Tipps im Rennen:** Im **Rennmodus (Pitwall)** fokussiert sich der Funk auf **Flaggen, Verkehr/Abstände, Sprit, Boxenfenster, Reifen** und einen **vollautomatischen KI-Taktikberater (Plan A / B / C)**.
-> - **Alles aus einem Guss:** Das native SimHub C#-Plugin steuert das Backend direkt aus SimHub heraus – ohne offene Konsolenfenster.
+> - **Keine Fahrstil-Tipps im Rennen:** Im **Rennmodus (Pitwall)** fokussiert sich der Funk streng auf **Flaggen, Verkehr/Abstände, Sprit-Korridor, Boxenfenster, Pflichtstopps, Reifen** und einen **vollautomatischen KI-Taktikberater (Plan A / B / C)**.
+> - **PlayStation als Single Source of Truth für GT7:** Nativer GT7 UDP-Empfänger (Salsa20) mit optionaler **Zero-Copy 1:1 UDP-Durchleitung** an SimHub (Bass-Shaker / Dashes) – läuft auch komplett ohne gestartetes SimHub.
 
 ---
 
-## ✨ Features im Überblick
+## ✨ Features im Überblick (`v0.13.0`)
 
-### 📊 1. Telemetrie- & Kurven-Analyse-Dashboard
-- **Deterministische 2-Meter-Distanzanalyse & Live-Follow:** Jede Runde wird auf ein exaktes 2-m-Distanzraster resampled (inkl. 3D-Koordinaten-Fallback für Gran Turismo 7) und lokal in **SQLite + Apache Parquet** gespeichert. Mit **Live-Follow** springt die Analyse nach jeder beendeten Runde automatisch während der Fahrt weiter.
-- **Gran Turismo 7 Auto- & Streckenerkennung:** Eingebundene GT7-Datenbank (**584 Fahrzeuge** + **87 Strecken-Koordinatensignaturen**, basierend auf *gt7-datalogger* / MIT) erkennt GT7-Fahrzeugnummern (z. B. `3600` → *Porsche 911 GT3 R (992) '22*) und GT7-Strecken (z. B. *Autodromo Nazionale Monza* inkl. Kurvennamen) automatisch aus der 3D-Telemetrie.
-- **Automatische Kurvenerkennung & Fehler-Engine:** Erkennt automatisch Anbremszone, Apex und Exit und berechnet Bremspunkt-Versatz (m), Coasting-Dauer (s), Trail-Braking-Score, Apex-/Exit-Speed, ABS-/TC-Eingriffe sowie Reifentemperatur-Trends.
-- **PB-Selbstcheck:** Auch deine schnellste Runde wird analysiert – auf absolute Technik-Hebel (Coasting, Trail-Braking, ABS/TC).
-- **Synchronisierte Telemetrie-Graphen:** 4 gekoppelte Kanäle (Zeit-Delta, Speed, Gas/Bremse + ABS/TC, Gang/Lenkwinkel) mit Zoom & Kurven-Fokus sowie interaktiver **2D-Streckenkarte**.
-- **Flexibles Layout & 6 Farbdesigns:** Einklappbare Einzel-Panels, seitliche Schiebe-Leisten, Runden-Stepper + Pfeiltasten-Navigation (`←` / `→`), **10-Hz Live-Board** und 6 wählbare Themes (inkl. *Pitwall Light*).
-- **Runden teilen (`.coachlap.json`):** Exportiere schnelle Runden und lade fremde Referenzrunden direkt zum Telemetrie-Vergleich.
-- **KI-Fahrzeug-Garage:** Generiert auf Wunsch pro Fahrzeugmodell genau **einmalig** ein Showroom-Bild und cached es lokal unter `data/car_images/`.
+### 📡 1. Nativer GT7 Direkt-UDP-Empfang & Zero-Copy 1:1 Relay
+- **Direkte PlayStation-Verbindung:** Sendet den GT7-Heartbeat (`A` 296 B / `B` 316 B / `~` 344 B) an Port `33739` und entschlüsselt alle Pakete in reinem Python (**Salsa20**).
+- **Echte GT7-Zusatzsignale:** Wertet echte `SimulatorFlags` (`Paused`, `CarOnTrack`, `Loading`, `TCSActive`), Lenkwinkel (`0x128` in Paket `B`/`~`) sowie **echtes ABS-Regeln (`0x13D`) & präzises TCS (`0x13C`)** aus Paket `~` (344 B) aus – Pausen im Rennen verfälschen weder Rundenzeit noch Spritverbrauch.
+- **Zero-Copy 1:1 UDP-Relay:** Leitet auf Wunsch jedes verschlüsselte Rohpaket unverändert an SimHub weiter (`127.0.0.1:33741` oder Gaming-PC-IP bei Docker-Betrieb) – alternativ auch passiver Empfang per SimHub-GT7-Forwarding (PlayStation-IP leer lassen).
+- **Alles im Dashboard konfigurierbar (ohne Neustart):** Unter *Menü → SimHub & GT7* sind PlayStation-IP, Ports, Pakettyp, Relay JA/NEIN und Live-Diagnose (`Hz`, Paketgröße, Status) jederzeit änderbar.
+- **Automatische GT7-Datenbank:** 584 Fahrzeuge + 87 Strecken-Koordinatensignaturen (*gt7-datalogger*, MIT) inkl. automatischer wöchentlicher Aktualisierung und 1-Klick-Refresh.
 
-### 🏁 2. Live-Rennmodus (Pitwall & Hands-Free KI-Taktikberater)
-- **Live-Sprit- & Boxenfenster-Rechner:** Verbrauch pro Runde, verbleibende Runden/Zeit (automatisch aus SimHub oder manuell überschreibbar), exakte Nachtankmenge inkl. Reserve und Boxenfenster-Status (`OK`, `PIT WINDOW`, `BOX NOW`).
-- **Reifen- & Druck-Monitor:** Live-Temperaturen, Ziel-PSI-Abweichung und Verschleiß-Empfehlung für den Boxenstopp.
-- **Flaggen & Traffic-Radar:** Echtzeit-Anzeige für Gelbe/Blaue Flagge, Full Course Yellow (FCY), Vordermann-/Hintermann-Abstände inkl. Aufholrate (`s/Runde`) und **0-ms-Sofortwarnungen** bei akuten Flaggen (lokal vorgecached).
-- **Vollautomatischer KI-Taktikberater (Plan A / B / C):** Aktualisiert 3 konkrete Rennstrategien (z. B. *Standard / Undercut / Overcut / FCY-Stopp*) komplett **ohne Klicks am Monitor**:
-  - automatisch nach **Runde 2** (Basis-Strategie),
-  - bei **Boxenfenster ≤ 4 Runden**,
-  - sofort bei **Full Course Yellow / Safety Car**,
-  - alle **5 Runden** zur Neubewertung,
-  - oder jederzeit per **Lenkrad-Taste (`RequestStrategyUpdate`)**.
+### 📊 2. Telemetrie-, Sektoren-, Kurven- & Geraden-Analyse
+- **Deterministische 2-Meter-Distanzanalyse & Live-Follow:** Jede Runde wird auf ein exaktes 2-m-Distanzraster resampled (inkl. 3D-Koordinaten-Fallback & Rolling-Start-Trimming für GT7) und lokal in **SQLite + Apache Parquet** gespeichert.
+- **Virtuelle 2-m-Sektoren & Purple Sectors:** Exakte S1/S2/S3-Splits (über räumliche FIA-Zeitmesslinien), **Purple Sectors** (`fuchsia` exklusiv für Session-Best-Sektoren) und **theoretische Bestzeit**.
+- **Ortsunabhängige Boxen- & Vorfall-Erkennung:** Erkennt Dreher (`DREHER`), Abflüge (`ABFLUG`), Einzel-Sektor-Ausreißer (`AUSREISSER`) sowie Boxenfahrten (`BOX IN`, `BOX OUT`, `BOX IN/OUT` auch bei mittigen Boxengassen wie *Eiger Nordwand*, bereits auf Runde 1 ohne Referenzrunde, und inkl. GT7-Renn-Cutscene-Schutz).
+- **Kurven-, Geraden-, Gang- & Schaltdrehzahl-Analyse:** Bremspunkt-Versatz (m), Coasting-Dauer (s), Trail-Braking-Score, Apex-/Exit-Speed, Apex-Gang, Min-RPM, Geraden-Topspeed, Vollgasanteil und Schaltdrehzahl-Verluste + **PB-Selbstcheck**.
+- **5 gekoppelte Telemetrie-Kanäle & 2D-Streckenkarte:** Zeit-Delta, Speed, Gas/Bremse + ABS/TC, Gang/Drehzahl und Lenkwinkel mit Synchron-Zoom & Kurven-Fokus.
+- **Session-Picker-Overlay & Referenz-Bibliothek:** Schnelle Filter nach Spiel, Fahrer, Strecke, Fahrzeug und Zeitraum (inkl. Kalender); eigene PBs oder importierte `.coachlap.json`-Runden lassen sich mit Setup-/Reifen-Notizen in der **Referenz-Bibliothek** verwalten.
+- **KI-Fahrzeug-Garage:** Generiert auf Wunsch pro Fahrzeug genau **einmalig** ein Showroom-Bild (`data/car_images/`).
 
-### 🎧 3. Authentischer Boxenfunk & Konfigurierbare KI
-- **Cloud-LLM & TTS frei konfigurierbar:** Standardmäßig **Google Gemini** (`gemini-3.5-flash-lite` + `gemini-2.5-flash-preview-tts`), alternativ beliebige **OpenAI-kompatible Endpunkte** (Token, URL, Modell).
-- **Konstante Renningenieur-Stimme:** Wahl zwischen weiblicher und männlicher Stimme (z. B. `Kore` / `Charon`) mit **GT3-Boxenfunk-DSP** (Bandpass-EQ, sanfte Kompression, Start-Chirp, Roger-Beep & Squelch).
+### 🏁 3. Live-Rennmodus (Pitwall & Hands-Free KI-Taktikberater)
+- **Live-Sprit- & Strategie-Rechner:** Verbrauch pro Runde, selbstlernender Sprit-vs.-Pace-Faktor, Spritsparen vs. Zusatzstopp ab Runde 2 (inkl. konfigurierbarem Boxenstopp-Zeitverlust), dynamischer Sprit-Korridor, Pflichtstopp-Zähler und pace-basierte Reifenverschleiß-Schätzung für GT7.
+- **Boxen-Erinnerungen:** Keine sinnlosen Boxenrufe in der letzten Runde; rechtzeitige Erinnerung im letzten Streckendrittel inkl. Pit-Limiter- & Boxenlinien-Hinweis.
+- **Flaggen & Traffic-Radar:** Gelbe/Blaue Flagge, Full Course Yellow (FCY), Abstände inkl. Aufholrate (`s/Runde`) und **0-ms-Sofortwarnungen** (lokal vorgecached).
+- **Vollautomatischer KI-Taktikberater (Plan A / B / C):** Aktualisiert 3 Rennstrategien freihändig nach Runde 2, im Boxenfenster, bei FCY, alle 5 Runden oder per **Lenkrad-Taste (`RequestStrategyUpdate`)**.
 
-### 👥 4. LAN-Zugriff & Beobachter- / Login-Modus
-- **Schaltbarer LAN-Zugriff im SimHub-Plugin:** Dashboard per Smartphone, Tablet oder Zweit-PC im lokalen Netzwerk öffnen (`http://<PC-IP>:8000`).
-- **Beobachter- & Fahrer-Login (`Zugang & Beobachter`):**
-  - **Standard (aus):** Direkt ohne Login loslegen.
-  - **Aktiviert + Öffentlicher Beobachter:** Freunde/Spotter im LAN sehen Live-Telemetrie, Pitwall und Analysen im **Nur-Lesen-Modus** (keine Einstellungsänderungen, kein Löschen, keine kostenpflichtigen KI-Aufrufe).
-  - **Aktiviert + Geschlossen:** Login für alle erforderlich – inkl. anlegbarer **Fahrer-** und **Beobachter-Konten** (gesalzene PBKDF2-SHA256-Hashes in `data/auth.json`).
+### 🎧 4. Prioritäts-Boxenfunk, Browser-Audio & Windows-Plugin-Audio
+- **4-Stufen-Prioritäts-Funk-Queue (`PitRadioQueue`):** Kritische P1-Warnungen (Flaggen, *BOX NOW*) unterbrechen niedrigere Durchsagen; kein Verschlucken oder Überschneiden von Funksprüchen.
+- **Cloud-LLM & TTS frei konfigurierbar:** Standardmäßig **Google Gemini** (`gemini-3.5-flash-lite` + `gemini-2.5-flash-preview-tts`), alternativ beliebige **OpenAI-kompatible Endpunkte** inkl. automatischem lokalem Windows-SAPI-Fallback bei TTS-Quota-Limits.
+- **GT3-Boxenfunk-DSP:** Konstante Renningenieur-Stimme (`Charon` / `Kore` / frei wählbar) mit Bandpass-EQ, Kompression, Start-Chirp, Roger-Beep & Squelch.
+- **Flexibles Audio-Routing:** Abspielbar direkt im **Browser / PWA** (Tablet, Handy, PC) **oder** schaltbar direkt über das **SimHub-Plugin auf Windows** (ideal für Docker / VR ohne offenen Browser).
 
-### 🔌 5. Natives SimHub C#-Plugin (`simhub-plugin/`)
-- Läuft direkt als SimHub-Plugin (**„AI Racing Coach Bridge“**) mit eigener **WPF-Steuerungsoberfläche** in SimHub:
-  - Backend starten / stoppen / neu starten (unsichtbar über `pythonw.exe` ohne offene Konsole und ohne Handle-Vererbung auf Spiel-UDP-Ports).
-  - LAN-Zugriff umschalten + Klick-Link direkt ins Dashboard.
-  - 30-Hz UDP-Telemetrie-Bridge (`127.0.0.1:20777`) & Rückkanal (`20778`) für SimHub-Overlay-Properties (`AICoach.LastLapTip`, `AICoach.LastLapDelta`, `AICoach.PitAdvice`, …).
-  - **Auf das Lenkrad mappbare SimHub-Actions** (*Steuerungen → Neues Mapping → Ziel: `CoachBridgePlugin.*`*):
-    - `ToggleRadioMute` – Boxenfunk stumm-/einschalten (inkl. Sofort-Push im Standby/Menü)
-    - `RequestStrategyUpdate` – Sofortiges KI-Strategie-Update (Plan A/B/C) anfordern
-    - `ConfirmPitStop` – **Pit Confirm („Box diese Runde“)** mit gesprochener Boxenstopp-Checkliste, Pitwall-Banner, Zweitdruck = *Stay Out* & Auto-Reset nach Boxenausfahrt
-  - **SimHub-Ereignis** (*Ereignisse*, z. B. für Lenkrad-LEDs / ShakeIt): `PitRadioReceived` (Status-Properties für Dash/LEDs: `PitConfirmed`, `RadioMuted`)
+### 📱 5. Responsive PWA, Multi-Fahrer-Endurance & Zugangsschutz
+- **Installierbare PWA (Smartphone, Tablet & Desktop):** Eigenes Tacho-Icon, Network-First Service Worker, 4-Tab-Mobile-Navigation, Tablet-Drawer, **Bildschirm-wach-halten (Wake Lock)** und 6 Farbthemes (*Carbon Cyan*, *Scuderia Rosso*, *Papaya McLaren*, *British Racing Green*, *Midnight Telemetry*, *Pitwall Light*).
+- **1-Tap Langstrecken-Fahrerwechsel:** Schneller Stint-Wechsel am Lenkrad für mehrere Teamfahrer in einem Browser, ohne dass sich Fahrer gegenseitig Sessions überschreiben.
+- **Simulator-Wechsler:** Schaltet das aktive Spiel in SimHub direkt aus dem Dashboard um – lokal über `SimHubWPF.exe` oder im Docker-Betrieb bidirektional per UDP über das SimHub-Plugin.
+- **Beobachter- & Login-Modus:** Optionaler LAN-Schutz mit Fahrer-/Admin- und Beobachter-Konten (PBKDF2-SHA256-Hashes & persistente Bearer-Tokens).
+
+### 🔌 6. Natives SimHub C#-Plugin (`simhub-plugin/`)
+- **Zwei Modi direkt in SimHub umschaltbar:**
+  - **Lokal:** Startet/stoppt das Python-Backend unsichtbar im Hintergrund (`pythonw.exe`, ohne offenes Konsolenfenster).
+  - **Remote / Docker-Server:** Verbindet sich mit einem Homeserver/Docker-Container (kein lokales Python nötig!).
+- **Bidirektional über UDP (`20777` ↔ `20778`):** Sendet Telemetrie, Lenkrad-Tasten & Live-Status (`simhub_status`) an den Server; empfängt Overlay-Properties (`LastLapTip`, `LastLapDelta`, `PitConfirmed`, `RadioMuted`), `switch_game`-Befehle und schaltbares **Windows-Boxenfunk-Audio**.
+- **Lenkrad-Actions (`CoachBridgePlugin.*`):** `ToggleRadioMute`, `RequestStrategyUpdate`, `ConfirmPitStop` + SimHub-Event `PitRadioReceived`.
 
 ---
 
@@ -60,27 +58,66 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
 
 ```mermaid
 flowchart LR
-    SIM["Simulatoren<br/>(ACC / iRacing / LMU / GT7)"] --> SH["SimHub<br/>+ C# Bridge Plugin"]
-    SH -- "UDP 30 Hz (Port 20777)" --> BE["FastAPI Backend<br/>(Port 8000)"]
-    BE -- "UDP Feedback (Port 20778)" --> SH
-    BE --> STORE["SQLite + Parquet<br/>(2m Distanzraster)"]
-    BE --> ANALYSE["Kurven- & Delta-Engine<br/>+ Race Strategy Engine"]
+    PS5["PlayStation 5<br/>(GT7 UDP 33739/33740)"] -- "Salsa20 60 Hz" --> BE
+    BE -- "1:1 UDP Relay (33741, optional)" --> SH
+    SIM["PC-Simulatoren<br/>(ACC / iRacing / LMU)"] --> SH["SimHub (Gaming-PC)<br/>+ C# Bridge Plugin"]
+    SH -- "UDP 20777<br/>Telemetrie, Tasten, Status" --> BE["FastAPI Backend<br/>(Lokal oder Docker :8000)"]
+    BE -- "UDP 20778<br/>Tipps, switch_game, Audio-URL" --> SH
+    BE --> STORE["SQLite + Parquet<br/>(2m Raster in /data)"]
+    BE --> ANALYSE["Sektor-, Kurven-, Geraden-<br/>& Race Strategy Engine"]
     ANALYSE --> AI["Gemini / OpenAI API<br/>(LLM + TTS + Car Garage)"]
-    AI --> RADIO["GT3 Boxenfunk DSP<br/>& Audio-Ausgabe"]
-    BE -- "REST + WebSockets + SPA" --> UI["React Dashboard<br/>(Analyse & Pitwall)"]
+    AI --> RADIO["Prioritäts-Queue &<br/>GT3 Boxenfunk DSP"]
+    BE -- "REST + WebSockets + PWA" --> UI["React Dashboard<br/>(PC / Tablet / Smartphone)"]
 ```
 
 ---
 
-## 🚀 Installation & Schnellstart
+## 🚀 Installation & Betrieb
 
-### Voraussetzungen (Windows)
-- **SimHub** (Standardpfad `C:\Program Files (x86)\SimHub\`, .NET Framework 4.8)
-- **Python 3.12+**
-- **Node.js 20+** (zum Bauen des React-Dashboards)
-- **Google Gemini API-Key** (aus [Google AI Studio](https://aistudio.google.com/)) – oder ein OpenAI-kompatibler API-Key
+### Variante A: Docker-Container auf Homeserver / NAS (empfohlen für 24/7 & GT7)
 
-### 1. Repository klonen & Abhängigkeiten installieren
+Das Multi-Arch-Image (`linux/amd64` + `linux/arm64`) wird bei jedem Release-Tag automatisch über GitHub Actions nach **GitHub Container Registry (`ghcr.io`)** gebaut.
+
+1. **Einmalig bei `ghcr.io` anmelden** (bei privatem Repo mit GitHub Classic PAT mit Scope `read:packages`):
+   ```bash
+   echo "<DEIN_GITHUB_PAT>" | docker login ghcr.io -u faade21 --password-stdin
+   ```
+2. **`docker-compose.yml` anlegen** (siehe [docker-compose.yml](docker-compose.yml)):
+   ```yaml
+   services:
+     sim-racing-coach:
+       image: ghcr.io/faade21/sim-racing-coach:latest
+       container_name: sim-racing-coach
+       restart: unless-stopped
+       network_mode: host
+       environment:
+         - TELEMETRY_UDP_HOST=0.0.0.0
+         - TELEMETRY_UDP_PORT=20777
+         - SIMHUB_FEEDBACK_PORT=20778
+         - LOCAL_SERVER_AUDIO=false
+         - TZ=Europe/Berlin
+       volumes:
+         - ./data:/app/data
+   ```
+3. **Starten:**
+   ```bash
+   docker compose pull && docker compose up -d
+   ```
+4. **Dashboard öffnen:** `http://<Homeserver-IP>:8000` (oder über deinen SSL Reverse Proxy mit **Websockets Support EIN** als installierbare PWA).
+5. **Optional – SimHub auf dem Gaming-PC anbinden:**
+   - `install_simhub_plugin.bat` als Administrator ausführen (installiert die Plugin-DLL & öffnet UDP-Port `20778` in der Windows-Firewall).
+   - In SimHub → **AI Racing Coach**: **„Remote / Docker-Server verwenden“** anhaken, Homeserver-IP eintragen und bei Bedarf **„Boxenfunk-Audio direkt über Windows abspielen“** aktivieren.
+
+---
+
+### Variante B: Lokale Windows-Installation (Gaming-PC)
+
+#### Voraussetzungen
+- **SimHub** (`C:\Program Files (x86)\SimHub\`, .NET Framework 4.8)
+- **Python 3.12+** & **Node.js 20+**
+- **Google Gemini API-Key** ([Google AI Studio](https://aistudio.google.com/)) oder ein OpenAI-kompatibler API-Key
+
+#### Einrichtung
 ```powershell
 git clone https://github.com/faade21/sim-racing-coach.git
 cd sim-racing-coach
@@ -89,27 +126,14 @@ cd sim-racing-coach
 python -m venv backend\.venv
 .\backend\.venv\Scripts\pip install -r backend\requirements.txt
 
-# Frontend bauen (wird anschließend direkt vom Backend auf Port 8000 ausgeliefert)
+# Frontend bauen (wird anschließend direkt von FastAPI auf Port 8000 ausgeliefert)
 npm install --prefix frontend
 npm run build --prefix frontend
 ```
 
-### 2. Optional: `.env` vorbereiten
-```powershell
-Copy-Item .env.example .env
-```
-Du kannst deinen Gemini API-Key entweder in `.env` eintragen oder später komfortabel direkt im Dashboard unter **„KI & Funk einrichten“** speichern.
+Optional `.env` aus `.env.example` kopieren (API-Key kann alternativ auch direkt im Dashboard unter *KI & Funk* gespeichert werden), danach **`install_simhub_plugin.bat`** als **Administrator** ausführen, SimHub neu starten und **„AI Racing Coach Bridge“** aktivieren.
 
-### 3. SimHub C#-Plugin kompilieren & installieren
-Führe **`install_simhub_plugin.bat`** als **Administrator** aus (oder via PowerShell):
-```powershell
-powershell -ExecutionPolicy Bypass -File .\simhub-plugin\build_and_install.ps1 -Install
-```
-Danach:
-1. **SimHub neu starten** und unter **Settings → Plugins** das Plugin **„AI Racing Coach Bridge“** aktivieren.
-2. Im Plugin-Tab auf **„Backend starten“** und **„Dashboard öffnen“** klicken → öffnet `http://127.0.0.1:8000` (inkl. Demo-Session zum sofortigen Testen).
-
-> **Alternative ohne SimHub-Autostart:** Du kannst Backend & Dashboard auch direkt per PowerShell starten:
+> **Manueller Schnellstart ohne SimHub-Autostart:**
 > ```powershell
 > powershell -ExecutionPolicy Bypass -File .\start_coach.ps1
 > ```
@@ -119,10 +143,8 @@ Danach:
 ## 🛠️ Entwicklung & Tests
 
 ```powershell
-# Backend-Tests ausführen (8 End-to-End & Unit-Tests)
-Push-Location backend
-.\.venv\Scripts\pytest.exe -v
-Pop-Location
+# Backend-Testsuite ausführen (44 End-to-End- & Unit-Tests)
+.\backend\.venv\Scripts\python.exe -m pytest backend/tests -v
 
 # Frontend Dev-Server (Hot Reload auf Port 5173 mit Proxy zu Port 8000)
 npm run dev --prefix frontend
@@ -139,27 +161,33 @@ powershell -ExecutionPolicy Bypass -File .\simhub-plugin\build_and_install.ps1
 ## 📁 Projektstruktur
 
 ```text
+├── .github/workflows/        # Multi-Arch Docker Build & Push (GHCR)
 ├── backend/                  # FastAPI Backend, Telemetrie-Ingest, Analyse, KI & Auth
 │   ├── app/
-│   │   ├── analysis/         # 2m-Resampling, Kurvenerkennung, Delta- & Fehler-Engine
-│   │   ├── api/              # REST- & WebSocket-Endpunkte + SPA-Hosting
-│   │   ├── coach/            # Gemini/OpenAI Debrief, GT3 Boxenfunk-TTS, Car Garage
-│   │   ├── ingest/           # UDP-Receiver, Lap-Slicer (inkl. GT7-Fallback), Demo-Generator
-│   │   ├── race/             # Live-Rennstrategie (Sprit/Reifen/Flaggen) & Plan A/B/C Berater
+│   │   ├── analysis/         # 2m-Resampling, Kurven/Geraden/Sektoren, Pit-Limiter & GT7-Katalog
+│   │   ├── api/              # REST-, WebSocket-Endpunkte & PWA/SPA-Hosting
+│   │   ├── coach/            # Gemini/OpenAI Debrief, GT3 Boxenfunk-TTS, Priority Queue, Car Garage
+│   │   ├── ingest/           # SimHub UDP, Nativer GT7 Salsa20 UDP + 1:1 Relay, Lap-Slicer
+│   │   ├── race/             # Live-Rennstrategie (Sprit/Reifen/Pflichtstopps/Flaggen) & Plan A/B/C
 │   │   ├── storage/          # SQLite-Metadaten & Parquet-Traces
-│   │   └── auth.py           # Fahrer-/Admin-Login & Read-Only Beobachter-Modus
-│   ├── tests/                # Pytest-Suite
+│   │   └── auth.py           # Fahrer-/Admin-Login, Beobachter-Modus & Multi-Driver-Stints
+│   ├── tests/                # Pytest-Suite (44 Tests)
 │   └── run_silent.py         # Konsolenfreier Starter für das SimHub-Plugin
-├── frontend/                 # React + TypeScript + Tailwind + ECharts Dashboard
-│   └── src/components/       # LiveBoard, TelemetryCharts, TrackMap2D, RaceModeView, SettingsModal, LoginModal
-├── simhub-plugin/            # Natives SimHub C#-Plugin inkl. WPF-Steuerung & Build-Skript
-├── install_simhub_plugin.bat # 1-Klick-Installer (als Admin) für das SimHub-Plugin
-├── start_coach.ps1           # Manueller Schnellstart
-└── .env.example              # Konfigurationsvorlage
+├── frontend/                 # React + TypeScript + Tailwind + ECharts PWA Dashboard
+│   ├── public/               # PWA Manifest, Service Worker & Tacho-Icons
+│   └── src/components/       # LiveBoard, TelemetryCharts, TrackMap2D, RaceModeView, SettingsModal, ...
+├── simhub-plugin/            # Natives SimHub C#-Plugin (Lokal/Remote, Windows-Audio, WPF-UI)
+├── Dockerfile                # Multi-Stage Docker-Image (Node 22 -> Python 3.12-slim)
+├── docker-compose.yml        # Fertiges Homeserver-/NAS-Compose-Setup
+├── .dockerignore             # Striktes Ausschließen von Secrets & Laufzeitdaten aus Images
+├── install_simhub_plugin.bat # 1-Klick-Installer (als Admin) für SimHub-Plugin & Firewall
+└── start_coach.ps1           # Manueller Entwicklungs-Starter
 ```
 
 ---
 
-## 🔒 Datenschutz & Sicherheit
-- Lokale Geheimnisse & Nutzerdaten (`.env`, `data/auth.json`, `data/ai_settings.json`, `data/coach.db`, Telemetrie-Parquets, Audio- & Fahrzeugbild-Cache) sind vollständig über `.gitignore` ausgeschlossen und werden niemals ins Repository committed.
+## 🔒 Datenschutz, Sicherheit & Hinweise
+- Lokale Geheimnisse & Nutzerdaten (`.env`, `data/auth.json`, `data/ai_settings.json`, `data/gt7_udp_settings.json`, `data/coach.db`, Telemetrie-Parquets, Audio- & Fahrzeugbild-Cache) sind über `.gitignore` und `.dockerignore` strikt ausgeschlossen.
 - Im LAN-Betrieb schützt der optionale **Beobachter- & Login-Modus** alle Einstellungen und kostenpflichtigen KI-Endpunkte über gehashte Passwörter (PBKDF2-SHA256) und Bearer-Tokens.
+- GT7 Fahrzeug- und Streckensignaturen basieren auf dem Open-Source-Projekt *gt7-datalogger* (MIT-Lizenz).
+- *Inoffizielles Community-Projekt – nicht verbunden mit Sony Interactive Entertainment / Polyphony Digital, Kunos Simulazioni, iRacing, Studio 397 oder SimHub.*

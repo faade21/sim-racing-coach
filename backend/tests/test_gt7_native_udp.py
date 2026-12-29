@@ -469,3 +469,22 @@ def test_bidirectional_remote_simhub_heartbeat_audio_and_switch_game(tmp_path: P
         assert "switch_game=IRacing" in pkt3.decode("utf-8")
     finally:
         fb_sink.close()
+
+
+def test_portable_parquet_path_fallback_between_windows_and_linux(tmp_path: Path, monkeypatch) -> None:
+    import pandas as pd
+    from app.storage.parquet_store import load_lap_trace, save_lap_trace
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    df = pd.DataFrame({"dist_m": [0.0, 2.0, 4.0], "speed_kmh": [100.0, 105.0, 110.0]})
+    saved = save_lap_trace(99, 3, df)
+    assert saved.exists()
+
+    # Simulate loading a Windows-recorded DB path inside Linux/Docker and vice versa
+    win_foreign_path = r"C:\Users\other_pc\coach\data\laps\\" + saved.name
+    posix_foreign_path = "/opt/old_server/data/laps/" + saved.name
+
+    loaded_from_win = load_lap_trace(win_foreign_path)
+    loaded_from_posix = load_lap_trace(posix_foreign_path)
+    assert list(loaded_from_win["speed_kmh"]) == [100.0, 105.0, 110.0]
+    assert list(loaded_from_posix["speed_kmh"]) == [100.0, 105.0, 110.0]
