@@ -144,7 +144,7 @@ def test_stage1_official_lovely_track_data_cross_sim_gt7_and_variant_guards(tmp_
     )
     assert [c.corner_index for c in corners] == [1, 2, 3, 4, 5, 18]
     assert corners[0].name == "T1 La Source"
-    assert corners[1].name == "Kurve 2"
+    assert corners[1].name == "T2"
     assert corners[2].name == "T3 Eau Rouge"
     # Braking zone before La Source (~160m) must be captured inside T1!
     assert corners[0].start_m <= 180.0
@@ -152,6 +152,172 @@ def test_stage1_official_lovely_track_data_cross_sim_gt7_and_variant_guards(tmp_
     st = get_lovely_track_data_status()
     assert st["manifest_tracks_count"] == 3
     assert st["cached_tracks_count"] == 1
+
+
+def test_telemetry_candidate_selection_prefers_aligned_fia_over_shifted_sim(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    clear_lovely_track_cache()
+
+    tdir = tmp_path / "track_data"
+    (tdir / "lmu").mkdir(parents=True, exist_ok=True)
+    (tdir / "assettocorsa").mkdir(parents=True, exist_ok=True)
+
+    manifest = {
+        "tracks": {
+            "lmu": [
+                {
+                    "trackName": "Circuit de Spa-Francorchamps",
+                    "trackId": "circuit de spa-francorchamps",
+                    "path": "lmu/spa.json",
+                }
+            ],
+            "assettocorsa": [
+                {
+                    "trackName": "Circuit de Spa-Francorchamps",
+                    "trackId": "spa",
+                    "path": "assettocorsa/spa.json",
+                }
+            ],
+        }
+    }
+    (tdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    # Shifted LMU file (~1.8% early, like real LMU Spa vs GT7 Spa)
+    lmu_spa = {
+        "name": "Circuit de Spa-Francorchamps",
+        "length": 6981,
+        "turn": [
+            {"number": 1, "name": "La Source", "start": 0.030, "marker": 0.040, "end": 0.050},
+            {"number": 7, "name": "Les Combes", "start": 0.320, "marker": 0.330, "end": 0.340},
+            {"number": 10, "name": "Bruxelles", "start": 0.405, "marker": 0.420, "end": 0.435},
+            {"number": 12, "name": "Pouhon", "start": 0.515, "marker": 0.530, "end": 0.545},
+            {"number": 19, "name": "Chicane", "start": 0.935, "marker": 0.948, "end": 0.958},
+        ],
+    }
+    # Accurate FIA AC file (includes an unnumbered Kemmel kink that must be skipped!)
+    ac_spa = {
+        "name": "Circuit de Spa-Francorchamps",
+        "length": 6942,
+        "turn": [
+            {"number": 1, "name": "La Source", "start": 0.049, "marker": 0.057, "end": 0.067},
+            {"name": "Kemmel", "start": 0.222, "marker": 0.231, "end": 0.235},  # unnumbered kink
+            {"number": 5, "name": "Les Combes", "start": 0.339, "marker": 0.349, "end": 0.358},
+            {"number": 8, "name": "Bruxelles", "start": 0.423, "marker": 0.438, "end": 0.455},
+            {"number": 10, "name": "Pouhon", "start": 0.536, "marker": 0.553, "end": 0.568},
+            {"number": 18, "name": "Chicane", "start": 0.955, "marker": 0.966, "end": 0.975},
+        ],
+    }
+    (tdir / "lmu" / "spa.json").write_text(json.dumps(lmu_spa), encoding="utf-8")
+    (tdir / "assettocorsa" / "spa.json").write_text(json.dumps(ac_spa), encoding="utf-8")
+
+    # Build a synthetic GT7 Spa lap whose speed minima match the FIA AC coordinates
+    dist = np.arange(0.0, 6940.0, 2.0, dtype=np.float64)
+    n = len(dist)
+    speed = np.full(n, 240.0, dtype=np.float64)
+    brake = np.zeros(n, dtype=np.float64)
+    throttle = np.full(n, 100.0, dtype=np.float64)
+    for pct, vmin in [(0.056, 70.0), (0.348, 105.0), (0.439, 90.0), (0.552, 145.0), (0.966, 65.0)]:
+        center = pct * 6940.0
+        mask = np.abs(dist - center) <= 45.0
+        speed[mask] = vmin + (240.0 - vmin) * (np.abs(dist[mask] - center) / 45.0) ** 2
+        bmask = (dist >= center - 120.0) & (dist <= center - 10.0)
+        brake[bmask] = 90.0
+
+    ref_df = pd.DataFrame(
+        {
+            "dist_m": dist,
+            "speed_kmh": speed,
+            "brake": brake,
+            "throttle": throttle,
+            "pos_x": np.zeros(n),
+            "pos_y": np.zeros(n),
+            "pos_z": np.zeros(n),
+        }
+    )
+
+    corners = detect_corners(
+        ref_df,
+        track_id="gt7_circuit_de_spa_francorchamps",
+        track_name="Circuit de Spa-Francorchamps",
+        game="GranTurismo7",
+        allow_network=False,
+    )
+    # Must pick the aligned FIA AC file (numbers 1, 5, 8, 10, 18) and skip unnumbered Kemmel!
+    assert [c.corner_index for c in corners] == [1, 5, 8, 10, 18]
+    assert abs(corners[0].apex_m - 0.056 * 6940.0) < 20.0
+    assert abs(corners[-1].apex_m - 0.966 * 6940.0) < 20.0
+
+
+def test_start_finish_offset_calibration_aligns_shifted_single_source(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    clear_lovely_track_cache()
+
+    tdir = tmp_path / "track_data"
+    (tdir / "assettocorsa").mkdir(parents=True, exist_ok=True)
+    manifest = {
+        "tracks": {
+            "assettocorsa": [
+                {
+                    "trackName": "Autodromo Nazionale Monza",
+                    "trackId": "monza",
+                    "path": "assettocorsa/monza.json",
+                }
+            ]
+        }
+    }
+    (tdir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    # Official Monza markers shifted by -0.026 relative to GT7 telemetry
+    monza_json = {
+        "name": "Autodromo Nazionale Monza",
+        "length": 5793,
+        "turn": [
+            {"number": 1, "name": "Rettifilo", "start": 0.090, "marker": 0.098, "end": 0.108},
+            {"number": 4, "name": "Roggia", "start": 0.365, "marker": 0.374, "end": 0.384},
+            {"number": 6, "name": "Lesmo 1", "start": 0.514, "marker": 0.522, "end": 0.532},
+            {"number": 7, "name": "Lesmo 2", "start": 0.602, "marker": 0.612, "end": 0.622},
+            {"number": 8, "name": "Ascari", "start": 0.735, "marker": 0.744, "end": 0.754},
+            {"number": 11, "name": "Parabolica", "start": 0.896, "marker": 0.905, "end": 0.916},
+        ],
+    }
+    (tdir / "assettocorsa" / "monza.json").write_text(json.dumps(monza_json), encoding="utf-8")
+
+    dist = np.arange(0.0, 5754.0, 2.0, dtype=np.float64)
+    n = len(dist)
+    speed = np.full(n, 270.0, dtype=np.float64)
+    brake = np.zeros(n, dtype=np.float64)
+    throttle = np.full(n, 100.0, dtype=np.float64)
+    # Telemetry has every real corner shifted by +0.026 (+150m)
+    for base_pct, vmin in [(0.098, 55.0), (0.374, 70.0), (0.522, 95.0), (0.612, 100.0), (0.744, 130.0), (0.905, 135.0)]:
+        center = (base_pct + 0.026) * 5754.0
+        mask = np.abs(dist - center) <= 40.0
+        speed[mask] = vmin + (270.0 - vmin) * (np.abs(dist[mask] - center) / 40.0) ** 2
+        bmask = (dist >= center - 110.0) & (dist <= center - 10.0)
+        brake[bmask] = 95.0
+
+    ref_df = pd.DataFrame(
+        {
+            "dist_m": dist,
+            "speed_kmh": speed,
+            "brake": brake,
+            "throttle": throttle,
+            "pos_x": np.zeros(n),
+            "pos_y": np.zeros(n),
+            "pos_z": np.zeros(n),
+        }
+    )
+
+    corners = detect_corners(
+        ref_df,
+        track_id="gt7_autodromo_nazionale_monza",
+        track_name="Autodromo Nazionale Monza",
+        game="GranTurismo7",
+        allow_network=False,
+    )
+    assert [c.corner_index for c in corners] == [1, 4, 6, 7, 8, 11]
+    # After automatic +2.6% shift calibration, T1 Rettifilo & T11 Parabolica must land within 20m of true apex!
+    assert abs(corners[0].apex_m - (0.098 + 0.026) * 5754.0) < 20.0
+    assert abs(corners[-1].apex_m - (0.905 + 0.026) * 5754.0) < 20.0
 
 
 def test_stage2_2d_curvature_detects_full_throttle_and_tight_fantasy_corners(tmp_path: Path, monkeypatch) -> None:

@@ -6,6 +6,7 @@ import pandas as pd
 from app.analysis.sector_incident_analyzer import (
     build_sector_summary,
     detect_lap_incident,
+    lookup_sector_splits,
     resolve_lap_sectors,
 )
 from app.models import LapSummary, TelemetryFrame
@@ -62,10 +63,11 @@ def test_resolve_lap_sectors_uses_trace_fallback_for_gt7_bogus_s1():
     assert src == "trace"
     assert s1 is not None and s2 is not None and s3 is not None
     assert abs((s1 + s2 + s3) - 110.0) < 0.02
-    # Monza sector splits: ~34.5% / ~33.5% / ~32.0%
-    assert 35.0 < s1 < 40.0
-    assert 34.0 < s2 < 39.0
-    assert 33.0 < s3 < 38.0
+    # Monza sector splits follow either cached official lovely-track-data or built-in catalog
+    s1_end, s2_end = lookup_sector_splits("monza", "Autodromo Nazionale Monza")
+    assert abs(s1 - 110.0 * s1_end) < 0.5
+    assert abs(s2 - 110.0 * (s2_end - s1_end)) < 0.5
+    assert abs(s3 - 110.0 * (1.0 - s2_end)) < 0.5
 
 
 def test_resolve_lap_sectors_prefers_valid_sim_sectors():

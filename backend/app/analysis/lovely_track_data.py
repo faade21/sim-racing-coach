@@ -123,6 +123,7 @@ class LovelyTrackData:
     sector_splits: Optional[tuple[float, float]] = None
     pit_entry_pct: Optional[float] = None
     pit_exit_pct: Optional[float] = None
+    has_explicit_numbers: bool = False
 
 
 def _cache_dir() -> Path:
@@ -186,19 +187,20 @@ def _normalize_tokens(text: str) -> list[str]:
 def _sim_search_order(game: str) -> list[str]:
     g = re.sub(r"[^a-z0-9]", "", (game or "").lower())
     if "competizione" in g or g == "acc":
-        return ["assettocorsacompetizione", "lmu", "iracing", "assettocorsa", "automobilista2"]
+        return ["assettocorsacompetizione", "assettocorsa", "f12025", "iracing", "lmu", "automobilista2"]
     if "iracing" in g:
-        return ["iracing", "lmu", "assettocorsacompetizione", "assettocorsa", "automobilista2"]
+        return ["iracing", "assettocorsa", "f12025", "assettocorsacompetizione", "lmu", "automobilista2"]
     if "lemans" in g or g == "lmu":
-        return ["lmu", "iracing", "assettocorsacompetizione", "assettocorsa", "automobilista2"]
-    # GT7 & others: prefer LMU & iRacing first because they carry official FIA turn numbers (1..N)
+        return ["lmu", "assettocorsa", "f12025", "iracing", "assettocorsacompetizione", "automobilista2"]
+    # GT7 & others: prefer Assetto Corsa & F1 2025 first (official FIA turn numbers & standard F1/GP start-finish lines),
+    # followed by ACC, iRacing, LMU, AMS2, RRRE. Telemetry-fit scoring in corner_detector selects the exact best match.
     return [
-        "lmu",
-        "iracing",
-        "assettocorsacompetizione",
         "assettocorsa",
-        "automobilista2",
         "f12025",
+        "assettocorsacompetizione",
+        "iracing",
+        "lmu",
+        "automobilista2",
         "rrre",
     ]
 
@@ -263,10 +265,36 @@ def _parse_track_json(raw: dict, sim: str, rel_path: str) -> Optional[LovelyTrac
     if not isinstance(raw_turns, list) or len(raw_turns) == 0:
         return None
 
+    # Check whether this file uses explicit official FIA turn numbers (e.g. assettocorsa/spa.json has 1..19 plus
+    # an unnumbered "Kemmel" kink with number=None which must NOT create a duplicate turn number).
+    explicit_count = 0
+    for t in raw_turns:
+        if isinstance(t, dict) and t.get("number") is not None:
+            try:
+                if int(t["number"]) > 0:
+                    explicit_count += 1
+            except (TypeError, ValueError):
+                pass
+    has_explicit_numbers = explicit_count >= max(3, int(len(raw_turns) * 0.6))
+
     turns: list[LovelyTurn] = []
-    for idx, t in enumerate(raw_turns, start=1):
+    seq_idx = 0
+    for t in raw_turns:
         if not isinstance(t, dict):
             continue
+        raw_num = t.get("number")
+        parsed_num: Optional[int] = None
+        if raw_num is not None:
+            try:
+                v = int(raw_num)
+                if v > 0:
+                    parsed_num = v
+            except (TypeError, ValueError):
+                parsed_num = None
+        if has_explicit_numbers and parsed_num is None:
+            # Skip unnumbered minor kinks/labels when the file carries official sequential turn numbers
+            continue
+
         s = _parse_pct(t.get("start"))
         e = _parse_pct(t.get("end"))
         m = _parse_pct(t.get("marker"))
@@ -280,10 +308,9 @@ def _parse_track_json(raw: dict, sim: str, rel_path: str) -> Optional[LovelyTrac
             continue
         if m is None:
             m = 0.5 * (s + e) if e >= s else s
-        try:
-            num = int(t["number"]) if t.get("number") is not None else idx
-        except (TypeError, ValueError):
-            num = idx
+
+        seq_idx += 1
+        num = parsed_num if parsed_num is not None else seq_idx
         name = str(t.get("name") or "").strip()
         direction = int(t["direction"]) if isinstance(t.get("direction"), (int, float)) else None
         scale = int(t["scale"]) if isinstance(t.get("scale"), (int, float)) else None
@@ -342,6 +369,7 @@ def _parse_track_json(raw: dict, sim: str, rel_path: str) -> Optional[LovelyTrac
         sector_splits=sector_splits,
         pit_entry_pct=_parse_pct(raw.get("pitentry")),
         pit_exit_pct=_parse_pct(raw.get("pitexit")),
+        has_explicit_numbers=has_explicit_numbers,
     )
 
 
@@ -457,27 +485,30 @@ def _score_manifest_match(
     return score
 
 
-def lookup_lovely_track_data(
+def lookup_lovely_track_candidates(
     *,
     game: str = "",
     track_id: str = "",
     track_name: str = "",
     track_length_m: float = 0.0,
     allow_network: bool = True,
-) -> Optional[LovelyTrackData]:
+    max_candidates: int = 5,
+) -> list[LovelyTrackData]:
     """
-    Looks up official track corners, straights, and sector markers from Lovely-Sim-Racing/lovely-track-data.
-    Uses local disk cache under data/track_data/ and validates track length (within +-12%) when available.
+    Returns up to `max_candidates` length-validated official track candidates from
+    Lovely-Sim-Racing/lovely-track-data across sims, ordered by manifest match score.
+    Allows corner_detector to validate cross-sim start/finish alignment directly against
+    the reference lap telemetry.
     """
     if not (track_id or "").strip() and not (track_name or "").strip():
-        return None
+        return []
     manifest = _load_manifest(allow_network=allow_network)
     if not manifest:
-        return None
+        return []
 
     tracks_by_sim = manifest.get("tracks") or {}
     sim_order = _sim_search_order(game)
-    candidates: list[tuple[float, str, str]] = []
+    candidates: list[tuple[float, int, str, str]] = []
 
     for rank, sim in enumerate(sim_order):
         entries = tracks_by_sim.get(sim)
@@ -497,16 +528,20 @@ def lookup_lovely_track_data(
                 rank,
             )
             if score >= 55.0:
-                candidates.append((score, sim, rel_path))
+                candidates.append((score, rank, sim, rel_path))
 
     if not candidates:
-        return None
+        return []
 
-    candidates.sort(key=lambda x: x[0], reverse=True)
+    candidates.sort(key=lambda x: (x[0], -x[1]), reverse=True)
 
-    # Try top 3 candidates, preferring one whose length matches track_length_m (within +-12%) and has explicit turn numbers
-    fallback_match: Optional[LovelyTrackData] = None
-    for _score, sim, rel_path in candidates[:4]:
+    results: list[LovelyTrackData] = []
+    seen_paths: set[str] = set()
+    # Check up to 10 manifest entries to collect up to `max_candidates` length-valid files
+    for _score, _rank, sim, rel_path in candidates[: max(8, max_candidates * 2)]:
+        if rel_path in seen_paths:
+            continue
+        seen_paths.add(rel_path)
         td = _fetch_track_file(sim, rel_path, allow_network=allow_network)
         if td is None or not td.turns:
             continue
@@ -514,13 +549,43 @@ def lookup_lovely_track_data(
             rel_diff = abs(td.length_m - track_length_m) / max(track_length_m, td.length_m)
             if rel_diff > 0.12:
                 continue
-        # Prefer track files with genuine sequential turn numbers (e.g. LMU/iRacing) over sparse named-only files
-        if fallback_match is None:
-            fallback_match = td
+        results.append(td)
+        if len(results) >= max_candidates:
+            break
+
+    return results
+
+
+def lookup_lovely_track_data(
+    *,
+    game: str = "",
+    track_id: str = "",
+    track_name: str = "",
+    track_length_m: float = 0.0,
+    allow_network: bool = True,
+) -> Optional[LovelyTrackData]:
+    """
+    Looks up official track corners, straights, and sector markers from Lovely-Sim-Racing/lovely-track-data.
+    Uses local disk cache under data/track_data/ and validates track length (within +-12%) when available.
+    """
+    cands = lookup_lovely_track_candidates(
+        game=game,
+        track_id=track_id,
+        track_name=track_name,
+        track_length_m=track_length_m,
+        allow_network=allow_network,
+        max_candidates=4,
+    )
+    if not cands:
+        return None
+    # Prefer candidates with explicit official FIA turn numbers and >= 4 turns
+    for td in cands:
+        if td.has_explicit_numbers and len(td.turns) >= 4:
+            return td
+    for td in cands:
         if len(td.turns) >= 4:
             return td
-
-    return fallback_match
+    return cands[0]
 
 
 def get_lovely_track_data_status() -> dict:

@@ -132,4 +132,4 @@ def lookup_corner_name(
                     used_names.add(best_name)
                 return best_name
             break
-    return f"Kurve {index_1based}"
+    return f"T{index_1based}"
