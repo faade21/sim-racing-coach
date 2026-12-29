@@ -61,9 +61,10 @@ export const CornerTable: React.FC<Props> = ({
             <Gauge className="w-3 h-3" />
             Geraden ({straights.length})
             {straightIssuesCount > 0 && (
-              <span className="px-1 rounded text-[9px] bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                {straightIssuesCount}
-              </span>
+              <span
+                className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
+                title={`${straightIssuesCount} Gerade(n) mit Auffälligkeiten`}
+              />
             )}
           </button>
         </div>

@@ -8,8 +8,10 @@ import {
   ChevronLeft,
   ChevronRight,
   ChevronUp,
+  Download,
   Eye,
   Flag,
+  Gamepad2,
   LayoutDashboard,
   List,
   LogIn,
@@ -38,6 +40,7 @@ import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
 import { useScreenWakeLock } from './hooks/useScreenWakeLock'
 import { CoachPanel } from './components/CoachPanel'
 import { CornerTable } from './components/CornerTable'
+import { GameSwitcherModal } from './components/GameSwitcherModal'
 import { LiveBoard } from './components/LiveBoard'
 import { LoginModal } from './components/LoginModal'
 import { RaceModeView } from './components/RaceModeView'
@@ -58,6 +61,11 @@ import type {
   SessionSummary,
   StraightAnalysis,
 } from './types'
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>
+}
 
 interface PanelState {
   leftOpen: boolean
@@ -202,8 +210,7 @@ export default function App() {
   const [importedReferences, setImportedReferences] = useState<ImportedReferenceLap[]>([])
   const [showRefLibrary, setShowRefLibrary] = useState(false)
   const [promoteLapTarget, setPromoteLapTarget] = useState<{ lap: LapSummary; session: SessionSummary } | null>(null)
-  const [simHubSwitchPrompt, setSimHubSwitchPrompt] = useState<{ gameId: string; label: string } | null>(null)
-  const [switchingSimHub, setSwitchingSimHub] = useState(false)
+  const [showGameSwitcher, setShowGameSwitcher] = useState(false)
   const [gameFilter, setGameFilter] = useState(initialUi.gameFilter)
   const [driverFilter, setDriverFilter] = useState(initialUi.driverFilter)
   const [trackFilter, setTrackFilter] = useState(initialUi.trackFilter)
@@ -237,6 +244,53 @@ export default function App() {
   })
   const [mobileAnalysisTab, setMobileAnalysisTab] = useState<'sessions' | 'overview' | 'telemetry' | 'coach'>('overview')
   const [tabletDrawer, setTabletDrawer] = useState<'left' | 'right' | null>(null)
+  const [pwaPrompt, setPwaPrompt] = useState<BeforeInstallPromptEvent | null>(null)
+  const [pwaStandalone, setPwaStandalone] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false
+    return (
+      window.matchMedia('(display-mode: standalone)').matches ||
+      Boolean((window.navigator as Navigator & { standalone?: boolean }).standalone)
+    )
+  })
+  const [pwaSwReady, setPwaSwReady] = useState<boolean>(false)
+
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault()
+      setPwaPrompt(e as BeforeInstallPromptEvent)
+    }
+    const onAppInstalled = () => {
+      setPwaPrompt(null)
+      setPwaStandalone(true)
+    }
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('appinstalled', onAppInstalled)
+
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.ready
+        .then(() => setPwaSwReady(true))
+        .catch(() => setPwaSwReady(false))
+    }
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('appinstalled', onAppInstalled)
+    }
+  }, [])
+
+  const handleInstallPwa = async () => {
+    if (!pwaPrompt) return
+    try {
+      await pwaPrompt.prompt()
+      const choice = await pwaPrompt.userChoice
+      if (choice.outcome === 'accepted') {
+        setPwaPrompt(null)
+        setShowQuickMenu(false)
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   useEffect(() => {
     const updateTier = () => {
@@ -533,7 +587,7 @@ export default function App() {
     } else if (list.length === 0) {
       setSelectedSessionId(null)
     }
-  }, [gameFilter, driverFilter, dateFrom, dateTo, selectedSessionId, isLocked, canEdit])
+  }, [gameFilter, driverFilter, trackFilter, carFilter, dateFrom, dateTo, selectedSessionId, isLocked, canEdit])
 
   useEffect(() => {
     loadSessionsAndRefs()
@@ -816,6 +870,16 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [stepLap])
 
+function formatSimHubGame(raw: string): { full: string; short: string } {
+  const k = (raw || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+  if (!k) return { full: '', short: '' }
+  if (k === 'acc' || k.includes('competizione')) return { full: 'ACC', short: 'ACC' }
+  if (k === 'iracing') return { full: 'iRacing', short: 'iRacing' }
+  if (k === 'lmu' || k.includes('lemans')) return { full: 'Le Mans Ultimate', short: 'LMU' }
+  if (k === 'gt7' || k.includes('granturismo7')) return { full: 'Gran Turismo 7', short: 'GT7' }
+  return { full: raw, short: raw.slice(0, 10) }
+}
+
   const isMobile = viewportTier === 'mobile'
   const isTablet = viewportTier === 'tablet'
   const isDesktop = viewportTier === 'desktop'
@@ -843,26 +907,10 @@ export default function App() {
       availableCars={availableCars}
       activeDriverUsername={activeDriverUsername}
       onGameFilterChange={(nextGame) => {
+        // Pure session-history filter (never switches SimHub automatically!)
         setGameFilter(nextGame)
         setTrackFilter('')
         setCarFilter('')
-        if (nextGame && canEdit && (live?.plugin_installed || live?.simhub_connected)) {
-          const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
-          const curNorm = norm(live?.game || '')
-          const nextNorm = norm(nextGame)
-          if (curNorm !== nextNorm) {
-            const labels: Record<string, string> = {
-              AssettoCorsaCompetizione: 'Assetto Corsa Competizione (ACC)',
-              IRacing: 'iRacing',
-              LMU: 'Le Mans Ultimate (LMU)',
-              GranTurismo7: 'Gran Turismo 7 (GT7)',
-            }
-            setSimHubSwitchPrompt({
-              gameId: nextGame,
-              label: labels[nextGame] || nextGame,
-            })
-          }
-        }
       }}
       onDriverFilterChange={setDriverFilter}
       onTrackFilterChange={setTrackFilter}
@@ -904,6 +952,13 @@ export default function App() {
     />
   )
 
+  const simhubReady = Boolean(
+    live && (live.simhub_connected || (live.plugin_installed && live.simhub_running))
+  )
+  const activeSimHubGameRaw =
+    live?.simhub_connected && live?.game ? live.game : live?.simhub_active_game || ''
+  const activeSimHubGameLabel = formatSimHubGame(activeSimHubGameRaw)
+
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
       {/* Top Bar — Clean, collision-free across Smartphone, Tablet & Desktop */}
@@ -911,7 +966,7 @@ export default function App() {
         {/* Left: Brand + Primary Mode Switcher + Compact Live Indicator */}
         <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <img src="/favicon.svg" alt="AI Racing Coach Logo" className="w-6 h-6 sm:w-7 sm:h-7 rounded" />
+            <img src="/icons/icon-192.png" alt="AI Racing Coach Logo" className="w-7 h-7 sm:w-8 sm:h-8 rounded-md" />
             <h1 className="hidden xl:block text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
               AI Racing Sim Coach
             </h1>
@@ -939,7 +994,7 @@ export default function App() {
               onClick={() => switchAppView('race')}
               className={`inline-flex items-center gap-1.5 h-full px-2.5 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'race'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
@@ -948,36 +1003,49 @@ export default function App() {
             </button>
           </div>
 
-          {/* Compact SimHub Status Indicator (dot on mobile, pill on lg+) */}
+          {/* SimHub Ready/Game Pill: GREEN with active game when ready, RED "SimHub nicht bereit" when offline */}
           <button
             type="button"
-            onClick={() => canEdit && setSettingsTab('simhub')}
+            onClick={() => canEdit && setShowGameSwitcher(true)}
             disabled={!canEdit}
-            className={`inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-full text-[11px] font-medium border transition min-w-0 ${
-              live?.simhub_connected
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
-                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+            className={`inline-flex items-center gap-1.5 h-10 px-2.5 lg:px-3 rounded-lg text-xs font-semibold border transition min-w-0 ${
+              simhubReady
+                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45 hover:bg-emerald-500/25'
+                : 'bg-rose-500/15 text-rose-300 border-rose-500/45 hover:bg-rose-500/25'
             } ${!canEdit ? 'cursor-default' : ''}`}
             title={
-              live?.simhub_connected
-                ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game} • ${live.speed_kmh} km/h`
-                : live?.plugin_installed
-                  ? 'SimHub Plugin bereit (warte auf Fahrt)'
-                  : 'SimHub Plugin nicht installiert'
+              simhubReady
+                ? live?.simhub_connected
+                  ? `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`
+                  : `SimHub bereit • ${activeSimHubGameLabel.full || 'Kein Spiel gewählt'} — Klicken zum Simulator wechseln`
+                : 'SimHub nicht bereit (nicht gestartet oder Plugin nicht aktiv)'
             }
           >
             <span
               className={`w-2 h-2 rounded-full shrink-0 ${
-                live?.simhub_connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                live?.simhub_connected
+                  ? 'bg-emerald-400 animate-pulse'
+                  : simhubReady
+                    ? 'bg-emerald-400'
+                    : 'bg-rose-500'
               }`}
             />
-            <span className="hidden lg:inline truncate max-w-[220px] xl:max-w-[300px]">
-              {live?.simhub_connected
-                ? `Live (${live.packets_per_sec} Hz) • ${live.game}`
-                : live?.plugin_installed
-                  ? 'SimHub bereit'
-                  : 'Kein Plugin'}
-            </span>
+            {simhubReady ? (
+              <>
+                <span className="hidden lg:inline truncate max-w-[220px]">
+                  {activeSimHubGameLabel.full || 'SimHub bereit'}
+                  {live?.simhub_connected ? ` • Live` : ''}
+                </span>
+                <span className="lg:hidden truncate max-w-[78px]">
+                  {activeSimHubGameLabel.short || 'Bereit'}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="hidden sm:inline whitespace-nowrap">SimHub nicht bereit</span>
+                <span className="sm:hidden whitespace-nowrap">Offline</span>
+              </>
+            )}
           </button>
         </div>
 
@@ -997,20 +1065,20 @@ export default function App() {
                 ? 'Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)'
                 : 'Aktueller Fahrer am Lenkrad'
             }
-            className={`inline-flex items-center gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-bold border transition shadow-sm ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition shadow-sm ${
               activeRigDriver
-                ? 'bg-cyan-500/20 text-cyan-100 border-cyan-400/60 hover:bg-cyan-500/30'
+                ? 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/70'
                 : 'bg-amber-500/15 text-amber-200 border-amber-400/50 hover:bg-amber-500/25'
             } ${!canEdit ? 'cursor-default' : ''}`}
           >
             {activeRigDriver ? (
-              <User className="w-4 h-4 text-cyan-300 shrink-0" />
+              <User className="w-4 h-4 text-cyan-400 shrink-0" />
             ) : (
               <UserX className="w-4 h-4 text-amber-300 shrink-0" />
             )}
             <span className="max-w-[90px] sm:max-w-[160px] truncate">
-              <span className="hidden md:inline text-cyan-300/80 font-semibold mr-1">Fahrer:</span>
-              {activeRigDriver || 'Keiner'}
+              <span className="hidden md:inline text-slate-400 font-medium mr-1">Fahrer:</span>
+              <strong className="font-bold">{activeRigDriver || 'Keiner'}</strong>
             </span>
             {canEdit && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
           </button>
@@ -1169,7 +1237,7 @@ export default function App() {
           >
             <div className="flex items-center justify-between pb-2 border-b border-carbon-700">
               <div className="flex items-center gap-2">
-                <img src="/favicon.svg" alt="" className="w-5 h-5 rounded" />
+                <img src="/icons/icon-192.png" alt="" className="w-5 h-5 rounded" />
                 <span className="text-xs font-bold text-slate-100">Steuerung &amp; Einstellungen</span>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
                   v{pkg.version}
@@ -1184,7 +1252,34 @@ export default function App() {
               </button>
             </div>
 
-            {/* Quick Toggles */}
+            {/* Prominent Simulator Switcher Entry (Unified Secondary Button + Ampel Badge) */}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickMenu(false)
+                  setShowGameSwitcher(true)
+                }}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
+              >
+                <span className="flex items-center gap-2 min-w-0">
+                  <Gamepad2 className="w-4 h-4 text-slate-400 shrink-0" />
+                  <span className="truncate">Simulator wechseln</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                    simhubReady
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+                  }`}
+                >
+                  {simhubReady ? activeSimHubGameLabel.short || 'Bereit' : 'Offline'}
+                  <ChevronRight className="w-3 h-3 opacity-80" />
+                </span>
+              </button>
+            )}
+
+            {/* Quick Toggles (Unified Secondary Button surface + consistent Emerald=EIN / Neutral=AUS badge) */}
             <div className="space-y-1.5">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
                 Live &amp; Audio
@@ -1193,17 +1288,19 @@ export default function App() {
               <button
                 type="button"
                 onClick={wakeLock.toggle}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
-                  wakeLock.enabled
-                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
-                    : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
-                }`}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/60 transition"
               >
                 <span className="flex items-center gap-2">
-                  <Sun className="w-4 h-4 shrink-0" />
+                  <Sun className="w-4 h-4 text-slate-400 shrink-0" />
                   Bildschirm wach halten
                 </span>
-                <span className="font-mono text-[11px] font-bold">
+                <span
+                  className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                    wakeLock.enabled
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-carbon-950 text-slate-400 border-carbon-700'
+                  }`}
+                >
                   {wakeLock.enabled ? 'EIN' : 'AUS'}
                 </span>
               </button>
@@ -1211,17 +1308,23 @@ export default function App() {
               <button
                 type="button"
                 onClick={toggleBrowserAudio}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
-                  browserAudioEnabled
-                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40'
-                    : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
-                }`}
+                className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/60 transition"
               >
                 <span className="flex items-center gap-2">
-                  {browserAudioEnabled ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+                  {browserAudioEnabled ? (
+                    <Volume2 className="w-4 h-4 text-slate-400 shrink-0" />
+                  ) : (
+                    <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
+                  )}
                   Browser-Ton (Live-Funk)
                 </span>
-                <span className="font-mono text-[11px] font-bold">
+                <span
+                  className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                    browserAudioEnabled
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                      : 'bg-carbon-950 text-slate-400 border-carbon-700'
+                  }`}
+                >
                   {browserAudioEnabled ? 'EIN' : 'AUS'}
                 </span>
               </button>
@@ -1230,28 +1333,32 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleToggleRadio}
-                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
-                    live?.radio_enabled && !live?.radio_muted_by_wheel
-                      ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
-                      : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
-                  }`}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/60 transition"
                 >
                   <span className="flex items-center gap-2">
                     {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
-                      <Radio className="w-4 h-4 shrink-0" />
+                      <Radio className="w-4 h-4 text-slate-400 shrink-0" />
                     ) : (
-                      <VolumeX className="w-4 h-4 shrink-0" />
+                      <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
                     Boxenfunk nach Runde
                   </span>
-                  <span className="font-mono text-[11px] font-bold">
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
+                      live?.radio_muted_by_wheel
+                        ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                        : live?.radio_enabled
+                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                          : 'bg-carbon-950 text-slate-400 border-carbon-700'
+                    }`}
+                  >
                     {live?.radio_muted_by_wheel ? 'MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
                   </span>
                 </button>
               )}
             </div>
 
-            {/* Settings & SimHub Diagnosis */}
+            {/* Settings & SimHub Diagnosis (Unified Secondary Buttons + Ampel Status) */}
             {canEdit && (
               <div className="space-y-1.5 pt-2 border-t border-carbon-800">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
@@ -1265,17 +1372,24 @@ export default function App() {
                   }}
                   className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
                     live?.gemini_configured
-                      ? 'bg-violet-500/15 text-violet-200 border-violet-500/40 hover:bg-violet-500/25'
-                      : 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
+                      ? 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/60'
+                      : 'bg-rose-500/15 text-rose-200 border-rose-500/45 hover:bg-rose-500/25'
                   }`}
                 >
                   <span className="flex items-center gap-2">
-                    <Settings className="w-4 h-4 shrink-0" />
+                    <Settings className={`w-4 h-4 shrink-0 ${live?.gemini_configured ? 'text-slate-400' : 'text-rose-400'}`} />
                     {live?.gemini_configured
                       ? `KI & Funk (${live.active_voice || 'OK'})`
                       : 'KI & Funk einrichten'}
                   </span>
-                  <ChevronRight className="w-4 h-4 opacity-70" />
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${
+                      live?.gemini_configured ? 'text-emerald-400' : 'text-rose-300'
+                    }`}
+                  >
+                    {live?.gemini_configured ? 'OK' : 'Key fehlt'}
+                    <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                  </span>
                 </button>
 
                 <button
@@ -1284,26 +1398,60 @@ export default function App() {
                     setShowQuickMenu(false)
                     setSettingsTab('simhub')
                   }}
-                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium bg-carbon-950 text-slate-200 border border-carbon-800 hover:border-carbon-600 transition"
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/60 transition"
                 >
                   <span className="flex items-center gap-2 min-w-0">
-                    <Activity
-                      className={`w-4 h-4 shrink-0 ${
-                        live?.simhub_connected ? 'text-emerald-400' : 'text-slate-400'
-                      }`}
-                    />
+                    <Activity className="w-4 h-4 text-slate-400 shrink-0" />
                     <span className="truncate">
                       {live?.simhub_connected
-                        ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game}`
-                        : live?.plugin_installed
-                          ? 'SimHub Plugin bereit'
-                          : 'SimHub Diagnose'}
+                        ? `SimHub Live (${live.packets_per_sec} Hz)`
+                        : 'SimHub Plugin & Diagnose'}
                     </span>
                   </span>
-                  <ChevronRight className="w-4 h-4 opacity-70 shrink-0" />
+                  <span
+                    className={`inline-flex items-center gap-0.5 text-[10px] font-bold shrink-0 ${
+                      simhubReady ? 'text-emerald-400' : 'text-rose-400'
+                    }`}
+                  >
+                    {simhubReady ? 'Bereit' : 'Offline'}
+                    <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+                  </span>
                 </button>
               </div>
             )}
+
+            {/* PWA App Install Button / Status */}
+            <div className="space-y-1.5 pt-2 border-t border-carbon-800">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
+                App (PWA)
+              </div>
+              {pwaStandalone ? (
+                <div className="px-1 py-0.5 text-[11px] font-medium text-emerald-400 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                  Läuft im App-Vollbildmodus (PWA aktiv)
+                </div>
+              ) : pwaPrompt ? (
+                <button
+                  type="button"
+                  onClick={handleInstallPwa}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/60 hover:bg-cyan-500/30 transition"
+                >
+                  <span className="flex items-center gap-2">
+                    <Download className="w-4 h-4 shrink-0" />
+                    Als App installieren
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-300">PWA</span>
+                </button>
+              ) : (
+                <div className="px-3 py-2 rounded-xl bg-carbon-950 border border-carbon-800 text-[11px] text-slate-400 leading-snug">
+                  {!window.isSecureContext
+                    ? 'Für App-Installation bitte über deine HTTPS-URL (LAN-Proxy) öffnen.'
+                    : pwaSwReady
+                      ? 'PWA bereit (HTTPS & SW aktiv) — im Browser-Menü (⋮) „Zum Startbildschirm hinzufügen“ wählen.'
+                      : 'PWA-Status: HTTPS aktiv, Service Worker lädt (ggf. einmal neu laden).'}
+                </div>
+              )}
+            </div>
 
             {/* Theme Picker */}
             <div className="space-y-1.5 pt-2 border-t border-carbon-800">
@@ -1338,11 +1486,11 @@ export default function App() {
               <div className="pt-2 border-t border-carbon-800">
                 {auth.authenticated ? (
                   <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-carbon-950 border border-carbon-800">
-                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 truncate">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 truncate">
                       {auth.role === 'driver' ? (
-                        <Shield className="w-3.5 h-3.5 shrink-0" />
+                        <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       ) : (
-                        <Eye className="w-3.5 h-3.5 shrink-0" />
+                        <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       )}
                       {auth.role === 'driver' ? `Fahrer: ${auth.username}` : `Beobachter: ${auth.username}`}
                     </span>
@@ -1394,8 +1542,62 @@ export default function App() {
           />
         </div>
       ) : isMobile ? (
-        /* SMARTPHONE VIEW (<768px): Single-column stacked flow + 4-Tab Bottom Navigation */
+        /* SMARTPHONE VIEW (<768px): Persistent Lap Stepper + Single-column stacked flow + 4-Tab Bottom Navigation */
         <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          {/* Persistent Mobile Lap Selector Bar (visible in Überblick, Telemetrie & KI-Coach!) */}
+          {mobileAnalysisTab !== 'sessions' && laps.length > 0 && (
+            <div className="shrink-0 bg-carbon-900 border-b border-carbon-700 px-2.5 py-2 flex items-center gap-2 z-20">
+              <div className="flex-1 flex items-center gap-1 bg-carbon-950 border border-carbon-700 rounded-lg px-1 py-0.5 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => stepLap(-1)}
+                  disabled={!canPrevLap}
+                  title="Vorherige Runde"
+                  className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <select
+                  value={selectedLapId ?? ''}
+                  onChange={(e) => setSelectedLapId(Number(e.target.value))}
+                  aria-label="Runde wählen"
+                  className="flex-1 min-w-0 bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none truncate"
+                >
+                  {laps.map((l) => {
+                    const isPb =
+                      l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
+                    return (
+                      <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
+                        R#{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
+                        {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
+                      </option>
+                    )
+                  })}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => stepLap(1)}
+                  disabled={!canNextLap}
+                  title="Nächste Runde"
+                  className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAutoFollowLive((v) => !v)}
+                className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border shrink-0 ${
+                  autoFollowLive
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                    : 'bg-carbon-800 text-slate-400 border-carbon-700'
+                }`}
+              >
+                Live {autoFollowLive ? 'AN' : 'AUS'}
+              </button>
+            </div>
+          )}
+
           <div className="flex-1 min-h-0 overflow-y-auto pb-20">
             {mobileAnalysisTab === 'sessions' && (
               <div className="h-full">
@@ -1426,57 +1628,8 @@ export default function App() {
                   </div>
                 ) : (
                   <>
-                    {/* Mobile Lap Stepper + Summary */}
+                    {/* Mobile Summary Card */}
                     <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-3 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
-                        {laps.length > 0 && (
-                          <div className="flex-1 flex items-center gap-1 bg-carbon-950 border border-carbon-700 rounded-lg px-1 py-1 min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => stepLap(-1)}
-                              disabled={!canPrevLap}
-                              className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
-                            >
-                              <ChevronLeft className="w-4 h-4" />
-                            </button>
-                            <select
-                              value={selectedLapId ?? ''}
-                              onChange={(e) => setSelectedLapId(Number(e.target.value))}
-                              className="flex-1 min-w-0 bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none truncate"
-                            >
-                              {laps.map((l) => {
-                                const isPb =
-                                  l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
-                                return (
-                                  <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
-                                    R#{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
-                                    {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
-                                  </option>
-                                )
-                              })}
-                            </select>
-                            <button
-                              type="button"
-                              onClick={() => stepLap(1)}
-                              disabled={!canNextLap}
-                              className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
-                            >
-                              <ChevronRight className="w-4 h-4" />
-                            </button>
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => setAutoFollowLive((v) => !v)}
-                          className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border shrink-0 ${
-                            autoFollowLive
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                              : 'bg-carbon-800 text-slate-400 border-carbon-700'
-                          }`}
-                        >
-                          Live {autoFollowLive ? 'AN' : 'AUS'}
-                        </button>
-                      </div>
 
                       {/* Stacked Car Card + Times */}
                       <div className="relative bg-carbon-950 border border-carbon-800 rounded-xl overflow-hidden min-h-[92px] flex flex-col justify-end">
@@ -1828,18 +1981,18 @@ export default function App() {
               <button
                 type="button"
                 onClick={() => setTabletDrawer('left')}
-                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/25 transition"
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
               >
-                <PanelLeftOpen className="w-4 h-4" />
+                <PanelLeftOpen className="w-4 h-4 text-cyan-400" />
                 Sessions &amp; Runden ({sessions.length})
               </button>
               {comparison && (
                 <button
                   type="button"
                   onClick={() => setTabletDrawer('right')}
-                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold bg-violet-500/15 text-violet-200 border border-violet-500/40 hover:bg-violet-500/25 transition"
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
                 >
-                  <Bot className="w-4 h-4" />
+                  <Bot className="w-4 h-4 text-cyan-400" />
                   KI-Coach &amp; Boxenfunk
                 </button>
               )}
@@ -1924,13 +2077,13 @@ export default function App() {
                     </span>
 
                     {comparison.session.driver_label ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-cyan-500/10 text-cyan-300 border border-cyan-500/30">
-                        <User className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 text-xs text-slate-400">
+                        <User className="w-3 h-3 shrink-0" />
                         {comparison.session.driver_label}
                       </span>
                     ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                        <UserX className="w-3 h-3" />
+                      <span className="inline-flex items-center gap-1 text-xs text-amber-300">
+                        <UserX className="w-3 h-3 shrink-0" />
                         Nicht angemeldet
                       </span>
                     )}
@@ -1941,14 +2094,19 @@ export default function App() {
                       type="button"
                       onClick={() => setAutoFollowLive((v) => !v)}
                       title="Springt nach jeder abgeschlossenen Live-Runde automatisch auf die neue Runde"
-                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold border transition ${
-                        autoFollowLive
-                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
-                          : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                      }`}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-200 border border-carbon-600 hover:border-cyan-400/70 transition"
                     >
-                      <Activity className="w-3 h-3" />
-                      Live-Follow: {autoFollowLive ? 'AN' : 'AUS'}
+                      <Activity className="w-3 h-3 text-slate-400" />
+                      <span>Live-Follow</span>
+                      <span
+                        className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-bold ${
+                          autoFollowLive
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-carbon-950 text-slate-400'
+                        }`}
+                      >
+                        {autoFollowLive ? 'AN' : 'AUS'}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -2096,8 +2254,8 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="bg-carbon-950/70 border border-rose-500/30 rounded-lg p-2.5">
-                      <div className="text-[10px] uppercase tracking-wider text-rose-300">
+                    <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400">
                         {isSelfCheck ? 'Technik-Potenzial' : 'Top Hebel (Klick zum Zoomen)'}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -2109,14 +2267,19 @@ export default function App() {
                                 selectedCorner?.corner_index === c.corner_index ? null : c
                               )
                             }
-                            className={`px-2 py-0.5 rounded text-xs font-medium border transition ${
+                            className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition ${
                               selectedCorner?.corner_index === c.corner_index
-                                ? 'bg-cyan-500/25 text-cyan-200 border-cyan-400'
-                                : 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
+                                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400'
+                                : 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/70'
                             }`}
                           >
                             {c.name}{' '}
-                            {!isSelfCheck && `(${c.time_loss_s > 0 ? '+' : ''}${c.time_loss_s.toFixed(2)}s)`}
+                            {!isSelfCheck && (
+                              <span className="font-mono text-rose-400">
+                                ({c.time_loss_s > 0 ? '+' : ''}
+                                {c.time_loss_s.toFixed(2)}s)
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
@@ -2201,7 +2364,8 @@ export default function App() {
                     )}
 
                     {comparison.lap.incident_tag && (
-                      <div className="px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40">
+                      <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-300">
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
                         {comparison.lap.incident_detail || `Vorfall erkannt: ${comparison.lap.incident_tag}`}
                       </div>
                     )}
@@ -2239,15 +2403,20 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => togglePanel('showTrackMap')}
-                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border transition ${
-                          panels.showTrackMap
-                            ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40 hover:bg-cyan-500/25'
-                            : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                        }`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-200 border border-carbon-600 hover:border-cyan-400/70 transition"
                         title="2D-Streckenkarte separat ein- oder ausblenden"
                       >
-                        <Map className="w-3 h-3" />
-                        {panels.showTrackMap ? 'Karte: AN' : 'Karte: AUS'}
+                        <Map className="w-3 h-3 text-slate-400" />
+                        <span>Karte</span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-bold ${
+                            panels.showTrackMap
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : 'bg-carbon-950 text-slate-400'
+                          }`}
+                        >
+                          {panels.showTrackMap ? 'AN' : 'AUS'}
+                        </span>
                       </button>
                     )}
                     <button
@@ -2339,7 +2508,7 @@ export default function App() {
               <button
                 onClick={() => togglePanel('rightOpen')}
                 title="KI-Renningenieur ausschieben"
-                className="w-8 h-full border-l border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-violet-300 transition"
+                className="w-8 h-full border-l border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
               >
                 <PanelRightOpen className="w-4 h-4 shrink-0" />
                 <span
@@ -2395,83 +2564,23 @@ export default function App() {
         />
       )}
 
-      {/* Confirmation Modal: Also switch active game in SimHub? */}
-      {simHubSwitchPrompt && canEdit && (
-        <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-carbon-900 border border-carbon-700 rounded-xl w-full max-w-md p-4 shadow-2xl space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-slate-100">
-                <Radio className="w-4 h-4 text-cyan-400" />
-                Spiel auch in SimHub wechseln?
-              </div>
-              <button
-                type="button"
-                onClick={() => setSimHubSwitchPrompt(null)}
-                className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <p className="text-xs text-slate-300 leading-relaxed">
-              Du hast den Filter auf <strong className="text-cyan-300">{simHubSwitchPrompt.label}</strong> umgestellt
-              {live?.game ? (
-                <>
-                  {' '}
-                  (in SimHub ist aktuell <strong className="text-slate-100">{live.game}</strong> aktiv).
-                </>
-              ) : (
-                '.'
-              )}{' '}
-              Möchtest du das Spiel auch in <strong>SimHub</strong> umschalten?
-            </p>
-
-            {(live?.speed_kmh ?? 0) > 5 && (
-              <div className="px-3 py-2 rounded-lg bg-amber-500/15 border border-amber-500/40 text-[11px] text-amber-200">
-                Achtung: Dein Fahrzeug bewegt sich gerade ({(live?.speed_kmh ?? 0).toFixed(0)} km/h). Ein Wechsel trennt die laufende Telemetrie!
-              </div>
-            )}
-
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                type="button"
-                disabled={switchingSimHub}
-                onClick={() => setSimHubSwitchPrompt(null)}
-                className="px-3 py-1.5 rounded-lg text-xs font-medium bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-slate-100 transition"
-              >
-                Nein, nur Filter
-              </button>
-              <button
-                type="button"
-                disabled={switchingSimHub}
-                onClick={async () => {
-                  setSwitchingSimHub(true)
-                  try {
-                    const res = await api.switchSimHubGame(
-                      simHubSwitchPrompt.gameId,
-                      (live?.speed_kmh ?? 0) > 5
-                    )
-                    setSimHubSwitchPrompt(null)
-                    setWheelToast({ kind: 'simhub_switch', message: res.message })
-                    window.setTimeout(() => setWheelToast(null), 4000)
-                  } catch (err) {
-                    setSimHubSwitchPrompt(null)
-                    setWheelToast({
-                      kind: 'simhub_switch_err',
-                      message: `SimHub-Wechsel fehlgeschlagen: ${err instanceof Error ? err.message : String(err)}`,
-                    })
-                    window.setTimeout(() => setWheelToast(null), 5000)
-                  } finally {
-                    setSwitchingSimHub(false)
-                  }
-                }}
-                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 text-black hover:bg-cyan-400 disabled:opacity-50 transition"
-              >
-                {switchingSimHub ? 'Wechsle...' : 'Ja, in SimHub wechseln'}
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Large 2x2 Simulator Switcher Overlay (switches SimHub + pre-selects Session Picker filter) */}
+      {showGameSwitcher && canEdit && (
+        <GameSwitcherModal
+          live={live}
+          currentFilterGame={gameFilter}
+          onClose={() => setShowGameSwitcher(false)}
+          onSwitched={(gameId, message, ok) => {
+            setGameFilter(gameId)
+            setTrackFilter('')
+            setCarFilter('')
+            if (ok) {
+              setLive((prev) => (prev ? { ...prev, simhub_active_game: gameId, simhub_running: true } : prev))
+            }
+            setWheelToast({ kind: ok ? 'simhub_switch' : 'simhub_switch_err', message })
+            window.setTimeout(() => setWheelToast(null), 4000)
+          }}
+        />
       )}
 
       {/* Instant Steering-Wheel Command Toast Feedback */}

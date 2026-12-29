@@ -102,6 +102,14 @@
 [data-theme='pitwall-light'] .text-rose-300 {
   color: #be123c !important;
 }
+[data-theme='pitwall-light'] .text-emerald-200,
+[data-theme='pitwall-light'] .text-emerald-300 {
+  color: #047857 !important;
+}
+[data-theme='pitwall-light'] .text-fuchsia-200,
+[data-theme='pitwall-light'] .text-fuchsia-300 {
+  color: #a21caf !important;
+}
 
 @layer base {
   body {

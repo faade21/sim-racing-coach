@@ -490,6 +490,16 @@ def test_simhub_switch_game_endpoint_whitelist_and_popen(tmp_path, monkeypatch):
         assert ok.json()["game_code"] == "GranTurismo7"
         assert launched == [[str(fake_exe), "-switchgame", "GranTurismo7"]]
 
+        # Whitelisted local SimHub game-logo endpoint serves banner if present, rejects unknown keys
+        logos_dir = fake_simhub_dir / "Logos"
+        logos_dir.mkdir(parents=True, exist_ok=True)
+        (logos_dir / "805550.jpg").write_bytes(b"\xff\xd8\xff\xe0testjpg")
+        logo_ok = client.get("/api/simhub/game-logo/AssettoCorsaCompetizione")
+        assert logo_ok.status_code == 200
+        assert logo_ok.headers["content-type"] == "image/jpeg"
+        logo_bad = client.get("/api/simhub/game-logo/..%2F..%2Fsecret")
+        assert logo_bad.status_code == 404
+
 
 def test_last_lap_never_calls_box_fuel_corridor_and_pit_entry_exit_reminders(tmp_path, monkeypatch):
     from app.config import settings

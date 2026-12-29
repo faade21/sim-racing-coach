@@ -337,6 +337,8 @@ class RadioBroadcastItem(BaseModel):
 
 class LiveStatus(BaseModel):
     simhub_connected: bool
+    simhub_running: bool = False
+    simhub_active_game: str = ""
     packets_per_sec: float
     total_packets_received: int = 0
     plugin_installed: bool = False

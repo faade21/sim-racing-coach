@@ -229,7 +229,67 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.10.2", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.11.0", "gemini_configured": settings.has_valid_ai_key()}
+
+    _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
+    _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
+    _simhub_switch_hint: dict[str, object] = {"ts": 0.0, "game": ""}
+
+    def _is_simhub_process_running() -> bool:
+        now = time.monotonic()
+        if now - float(_simhub_proc_cache["ts"]) < 4.0:
+            return bool(_simhub_proc_cache["running"])
+        running = False
+        try:
+            import subprocess
+            import sys as _sys
+
+            if _sys.platform == "win32":
+                creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                out = subprocess.run(
+                    ["tasklist", "/FI", "IMAGENAME eq SimHubWPF.exe", "/NH"],
+                    capture_output=True,
+                    text=True,
+                    timeout=1.5,
+                    creationflags=creationflags,
+                )
+                running = "simhubwpf.exe" in (out.stdout or "").lower()
+        except Exception:
+            running = False
+        _simhub_proc_cache["ts"] = now
+        _simhub_proc_cache["running"] = running
+        return running
+
+    def _read_simhub_active_game_from_log() -> str:
+        # Short optimistic hint right after user clicks a tile in GameSwitcherModal
+        if time.monotonic() - float(_simhub_switch_hint["ts"]) < 8.0 and _simhub_switch_hint["game"]:
+            return str(_simhub_switch_hint["game"])
+        exe = _find_simhub_exe()
+        if exe is None:
+            return ""
+        log_path = exe.parent / "Logs" / "SimHub.txt"
+        try:
+            st = log_path.stat()
+            if st.st_mtime == _simhub_log_cache["mtime"] and st.st_size == _simhub_log_cache["size"]:
+                return str(_simhub_log_cache["game"])
+            with log_path.open("rb") as f:
+                if st.st_size > 131072:
+                    f.seek(-131072, 2)
+                tail = f.read().decode("utf-8", errors="ignore")
+            matches = re.findall(
+                r"(?:\(Re\)Starting\s+([A-Za-z0-9_]+)\s+Game Manager|([A-Za-z0-9_]+)\s+game manager created)",
+                tail,
+            )
+            game_name = ""
+            if matches:
+                last_m = matches[-1]
+                game_name = (last_m[0] or last_m[1] or "").strip()
+            _simhub_log_cache["mtime"] = st.st_mtime
+            _simhub_log_cache["size"] = st.st_size
+            _simhub_log_cache["game"] = game_name
+            return game_name
+        except Exception:
+            return ""
 
     @router.post("/simhub/switch-game")
     def switch_simhub_game(req: SimHubSwitchGameRequest, request: Request) -> dict:
@@ -266,6 +326,8 @@ def build_api_router(
                 cwd=str(exe.parent),
                 shell=False,
             )
+            _simhub_switch_hint["ts"] = time.monotonic()
+            _simhub_switch_hint["game"] = game_code
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"SimHub-Wechsel fehlgeschlagen: {exc}") from exc
 
@@ -275,6 +337,39 @@ def build_api_router(
             "display_name": display_name,
             "message": f"SimHub wechselt auf {display_name}...",
         }
+
+    @router.get("/simhub/game-logo/{game}")
+    def get_simhub_game_logo(game: str) -> FileResponse:
+        """Serves locally installed SimHub game banners via strict 4-game whitelist (no logos committed to Git)."""
+        key = re.sub(r"[^a-z0-9]", "", (game or "").lower())
+        logo_candidates: dict[str, tuple[str, ...]] = {
+            "assettocorsacompetizione": ("805550.jpg", "AssettoCorsaCompetizione.jpg", "AssettoCorsaCompetizione.png"),
+            "acc": ("805550.jpg", "AssettoCorsaCompetizione.jpg", "AssettoCorsaCompetizione.png"),
+            "iracing": ("iRacing.jpg", "IRacing.png"),
+            "lmu": ("2399420.jpg", "LMU.jpg", "LeMansUltimate.jpg"),
+            "lemansultimate": ("2399420.jpg", "LMU.jpg", "LeMansUltimate.jpg"),
+            "granturismo7": ("GranTurismo7.jpg", "GranTurismo7.png"),
+            "gt7": ("GranTurismo7.jpg", "GranTurismo7.png"),
+        }
+        candidates = logo_candidates.get(key)
+        if not candidates:
+            raise HTTPException(status_code=404, detail="Unbekannter Simulator.")
+
+        exe = _find_simhub_exe()
+        if exe is None:
+            raise HTTPException(status_code=404, detail="SimHub nicht lokal installiert.")
+
+        logos_dir = exe.parent / "Logos"
+        for fname in candidates:
+            target = logos_dir / fname
+            if target.exists() and target.is_file():
+                media = "image/png" if target.suffix.lower() == ".png" else "image/jpeg"
+                return FileResponse(
+                    str(target),
+                    media_type=media,
+                    headers={"Cache-Control": "public, max-age=86400"},
+                )
+        raise HTTPException(status_code=404, detail="Lokales SimHub-Logo nicht gefunden.")
 
     @router.get("/gt7/catalog")
     def gt7_catalog_status(request: Request) -> dict:
@@ -332,7 +427,16 @@ def build_api_router(
     @router.get("/live", response_model=LiveStatus)
     def live_status(request: Request) -> LiveStatus:
         auth.require_read_access(request)
-        return receiver.get_live_status()
+        status = receiver.get_live_status()
+        running = True if status.simhub_connected else _is_simhub_process_running()
+        status.simhub_running = running
+        if status.simhub_connected and status.game:
+            status.simhub_active_game = status.game
+        elif running and status.plugin_installed:
+            status.simhub_active_game = _read_simhub_active_game_from_log()
+        else:
+            status.simhub_active_game = ""
+        return status
 
     @router.post("/live/radio")
     def toggle_radio(req: RadioToggleRequest, request: Request) -> dict:

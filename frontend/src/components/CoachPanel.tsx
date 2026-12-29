@@ -90,8 +90,8 @@ export const CoachPanel: React.FC<Props> = ({
       {/* Header */}
       <div className="p-3 border-b border-carbon-700 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-md bg-violet-500/20 border border-violet-500/40 flex items-center justify-center">
-            <Bot className="w-4 h-4 text-violet-300" />
+          <div className="w-7 h-7 rounded-md bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center">
+            <Bot className="w-4 h-4 text-cyan-300" />
           </div>
           <div>
             <h2 className="text-xs font-bold text-slate-100">KI-Renningenieur</h2>
@@ -127,11 +127,11 @@ export const CoachPanel: React.FC<Props> = ({
 
       {/* Scrollable Debrief Content */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3">
-        {/* Post-Lap Pit Radio Preview Box */}
-        <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+        {/* Post-Lap Pit Radio Preview Box (Display Well + Clear Secondary Action Button) */}
+        <div className="rounded-lg border border-carbon-800 bg-carbon-950 p-3">
           <div className="flex items-center justify-between mb-1.5">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-              <Radio className="w-3.5 h-3.5" />
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
+              <Radio className="w-3.5 h-3.5 text-cyan-400" />
               Boxenfunk nach Zieldurchfahrt
             </span>
             {canEdit && (
@@ -143,9 +143,9 @@ export const CoachPanel: React.FC<Props> = ({
                     ? 'Boxenfunk über Gemini Cloud-TTS anhören'
                     : 'Gemini API-Key oben eintragen für Sprachausgabe'
                 }
-                className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-amber-500/20 text-amber-200 border border-amber-500/40 hover:bg-amber-500/30 disabled:opacity-40 transition"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 disabled:opacity-40 transition"
               >
-                <Volume2 className="w-3 h-3" />
+                <Volume2 className="w-3 h-3 text-cyan-400" />
                 {synthAudio ? 'Lädt...' : 'Anhören'}
               </button>
             )}
@@ -164,7 +164,7 @@ export const CoachPanel: React.FC<Props> = ({
         </div>
 
         {/* Detailed Debrief */}
-        <div className="rounded-lg border border-carbon-700 bg-carbon-800/60 p-3">
+        <div className="rounded-lg border border-carbon-800 bg-carbon-950 p-3">
           <div className="flex items-center gap-1.5 mb-2">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
             <span className="text-xs font-semibold text-slate-100">
@@ -177,7 +177,7 @@ export const CoachPanel: React.FC<Props> = ({
         </div>
 
         {/* Tyre Status Card */}
-        <div className="rounded-lg border border-carbon-700 bg-carbon-800/40 p-3">
+        <div className="rounded-lg border border-carbon-800 bg-carbon-950 p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
             Reifentemperaturen (Ø Runde)
           </div>

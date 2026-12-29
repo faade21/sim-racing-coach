@@ -338,7 +338,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.10.2",
+        version="0.11.0",
         lifespan=lifespan,
     )
     app.add_middleware(
@@ -350,21 +350,46 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
     )
     app.include_router(build_api_router(db, receiver, coach, radio, race_engine, auth))
 
-    # Serve built React dashboard directly from FastAPI so only 1 background process is needed
+    # Serve built React dashboard & PWA assets directly from FastAPI so only 1 background process is needed
     dist_dir = PROJECT_ROOT / "frontend" / "dist"
     assets_dir = dist_dir / "assets"
     if assets_dir.exists():
         app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="assets")
+
+    icons_dir = dist_dir / "icons"
+    if icons_dir.exists():
+        app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="icons")
 
     if (dist_dir / "favicon.svg").exists():
         @app.get("/favicon.svg", include_in_schema=False)
         def serve_favicon():
             return FileResponse(str(dist_dir / "favicon.svg"), media_type="image/svg+xml")
 
+    if (dist_dir / "manifest.webmanifest").exists():
+        @app.get("/manifest.webmanifest", include_in_schema=False)
+        def serve_manifest():
+            return FileResponse(
+                str(dist_dir / "manifest.webmanifest"),
+                media_type="application/manifest+json",
+                headers={"Cache-Control": "no-cache"},
+            )
+
+    if (dist_dir / "sw.js").exists():
+        @app.get("/sw.js", include_in_schema=False)
+        def serve_service_worker():
+            return FileResponse(
+                str(dist_dir / "sw.js"),
+                media_type="application/javascript",
+                headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+            )
+
     if (dist_dir / "index.html").exists():
         @app.get("/", include_in_schema=False)
         def serve_dashboard_root():
-            return FileResponse(str(dist_dir / "index.html"))
+            return FileResponse(
+                str(dist_dir / "index.html"),
+                headers={"Cache-Control": "no-cache, no-store, must-revalidate"},
+            )
 
     return app
 

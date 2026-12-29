@@ -252,6 +252,8 @@ export interface RadioBroadcastItem {
 
 export interface LiveStatus {
   simhub_connected: boolean
+  simhub_running?: boolean
+  simhub_active_game?: string
   packets_per_sec: number
   total_packets_received: number
   plugin_installed: boolean

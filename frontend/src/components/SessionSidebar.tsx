@@ -1,8 +1,8 @@
-import React, { useRef, useState } from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import {
   Bookmark,
-  Calendar,
   Car,
+  ChevronDown,
   Clock,
   Download,
   Flag,
@@ -10,6 +10,8 @@ import {
   MapPin,
   PanelLeftClose,
   PlusCircle,
+  RotateCcw,
+  SlidersHorizontal,
   Star,
   Trash2,
   Trophy,
@@ -17,9 +19,11 @@ import {
   User,
   UserCheck,
   UserX,
+  X,
 } from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug, shortGameBadge } from '../api'
 import type { ImportedReferenceLap, LapSummary, SessionSummary } from '../types'
+import { DateRangeCalendar } from './DateRangeCalendar'
 
 interface Props {
   sessions: SessionSummary[]
@@ -83,20 +87,18 @@ function formatSessionTimestamp(iso: string): { short: string; full: string } {
   }
 }
 
-function localDateStr(offsetDays = 0): string {
-  const d = new Date()
-  d.setDate(d.getDate() + offsetDays)
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${day}`
+function toLocalYmd(iso: string): string | null {
+  if (!iso) return null
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return null
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
 const INCIDENT_BADGES: Record<string, { label: string; cls: string }> = {
-  pit_in: { label: 'BOX IN', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
-  pit_out: { label: 'BOX OUT', cls: 'bg-sky-500/20 text-sky-300 border-sky-500/40' },
-  spin: { label: 'DREHER', cls: 'bg-rose-500/25 text-rose-300 border-rose-500/50' },
-  off_track: { label: 'ABFLUG', cls: 'bg-orange-500/25 text-orange-300 border-orange-500/50' },
+  pit_in: { label: 'BOX IN', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+  pit_out: { label: 'BOX OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+  spin: { label: 'DREHER', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
+  off_track: { label: 'ABFLUG', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
   sector_outlier: { label: 'AUSREISSER', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
 }
 
@@ -146,6 +148,37 @@ export const SessionSidebar: React.FC<Props> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importStatus, setImportStatus] = useState<string | null>(null)
+  const [pickerOpen, setPickerOpen] = useState(false)
+
+  const selectedSession = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
+    [sessions, selectedSessionId]
+  )
+
+  const sessionHighlightDates = useMemo(() => {
+    const set = new Set<string>()
+    for (const s of sessions) {
+      const ymd = toLocalYmd(s.started_at)
+      if (ymd) set.add(ymd)
+    }
+    return set
+  }, [sessions])
+
+  const activeFilterSummary = useMemo(() => {
+    const parts: string[] = []
+    if (gameFilter) parts.push(shortGameBadge(gameFilter))
+    if (driverFilter === '__unassigned__') parts.push('Ohne Fahrer')
+    else if (driverFilter) parts.push(driverFilter)
+    if (trackFilter) {
+      const t = availableTracks.find((x) => x.track_id === trackFilter)
+      parts.push(t?.track_name || trackFilter)
+    }
+    if (carFilter) {
+      const c = availableCars.find((x) => x.car_id === carFilter)
+      parts.push(c?.car_model || carFilter)
+    }
+    return parts
+  }, [gameFilter, driverFilter, trackFilter, carFilter, availableTracks, availableCars])
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -164,289 +197,378 @@ export const SessionSidebar: React.FC<Props> = ({
     }
   }
 
+  const activeCarThumb = selectedSession
+    ? carGarage[makeCarSlug(selectedSession.car_model, selectedSession.car_id)]
+    : undefined
+
   return (
     <aside
       className={`${
         fullWidth ? 'w-full' : 'w-80 shrink-0 border-r border-carbon-700'
       } bg-carbon-900 flex flex-col h-full overflow-hidden`}
     >
-      {/* Simulator Filter Pills */}
-      <div className="p-3 border-b border-carbon-700">
-        <div className="flex items-center justify-between mb-2">
+      {/* Compact Active Session Picker Trigger (frees ~400px for Laps & Reference!) */}
+      <div className="p-3 border-b border-carbon-700 space-y-2">
+        <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Sessions ({sessions.length})
+            Aktive Session ({sessions.length})
           </span>
           <div className="flex items-center gap-1.5">
-            {canEdit && (
-              <button
-                onClick={onCreateDemo}
-                className="inline-flex items-center gap-1 text-[11px] text-cyan-400 hover:text-cyan-300 transition"
-                title="Neue Demo-Session (ACC Spa) anlegen"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Demo
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setPickerOpen(true)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
+              title="Alle Sessions durchsuchen & nach Spiel, Fahrer, Strecke, Auto oder Kalender filtern"
+            >
+              <SlidersHorizontal className="w-3 h-3 text-slate-400" />
+              Wechseln
+            </button>
             {onCollapse && (
               <button
                 onClick={onCollapse}
                 title="Sessions-Spalte schließen"
-                className="p-1.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+                className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
               >
                 <PanelLeftClose className="w-4 h-4" />
               </button>
             )}
           </div>
         </div>
-        <div className="flex flex-wrap gap-1">
-          {SIM_FILTERS.map((f) => (
-            <button
-              key={f.label}
-              onClick={() => onGameFilterChange(f.id)}
-              className={`px-2 py-0.5 rounded text-xs font-medium transition ${
-                gameFilter === f.id
-                  ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                  : 'bg-carbon-800 text-slate-400 border border-carbon-700 hover:text-slate-200'
-              }`}
-            >
-              {f.label}
-            </button>
-          ))}
-        </div>
 
-        {/* Driver, Track & Car Filters */}
-        <div className="mt-2 space-y-1.5">
-          <div className="flex items-center gap-1.5">
-            <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-            <select
-              value={driverFilter}
-              onChange={(e) => onDriverFilterChange(e.target.value)}
-              title="Sessions nach Fahrer filtern"
-              className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-2 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
-            >
-              <option value="">Alle Fahrer</option>
-              {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
-                <option value="__unassigned__">Nicht angemeldet</option>
-              )}
-              {availableDrivers.map((drv) => (
-                <option key={drv} value={drv}>
-                  Fahrer: {drv}
-                </option>
-              ))}
-            </select>
+        <button
+          type="button"
+          onClick={() => setPickerOpen(true)}
+          className="w-full text-left p-2.5 rounded-xl bg-carbon-950 border border-carbon-700 hover:border-cyan-400/60 transition flex items-center gap-2.5 group"
+        >
+          <div className="w-12 h-8 rounded-md overflow-hidden bg-carbon-900 border border-carbon-700 shrink-0 flex items-center justify-center">
+            {activeCarThumb ? (
+              <img
+                src={activeCarThumb}
+                alt={selectedSession?.car_model || ''}
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <Car className="w-4 h-4 text-slate-500" />
+            )}
           </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            <div className="flex items-center gap-1 min-w-0">
-              <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-              <select
-                value={trackFilter}
-                onChange={(e) => onTrackFilterChange(e.target.value)}
-                title="Sessions nach Strecke filtern"
-                className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
-              >
-                <option value="">Alle Strecken</option>
-                {availableTracks.map((t) => (
-                  <option key={t.track_id} value={t.track_id}>
-                    {t.track_name} ({t.count})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center gap-1 min-w-0">
-              <Car className="w-3 h-3 text-slate-400 shrink-0" />
-              <select
-                value={carFilter}
-                onChange={(e) => onCarFilterChange(e.target.value)}
-                title="Sessions nach Auto filtern"
-                className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[11px] text-slate-200 focus:outline-none focus:border-cyan-400"
-              >
-                <option value="">Alle Autos</option>
-                {availableCars.map((c) => (
-                  <option key={c.car_id} value={c.car_id}>
-                    {c.car_model} ({c.count})
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        {/* Date Range Filter (Default: Last 14 Days) */}
-        <div className="mt-2 space-y-1.5">
-          <div className="flex items-center justify-between gap-1">
-            <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
-              <Calendar className="w-3 h-3" />
-              Zeitraum
-            </span>
-            <div className="flex items-center gap-1">
-              {[
-                { label: 'Heute', from: localDateStr(0), to: localDateStr(0) },
-                { label: '7T', from: localDateStr(-6), to: localDateStr(0) },
-                { label: '14T', from: localDateStr(-13), to: localDateStr(0) },
-                { label: 'Alle', from: '', to: '' },
-              ].map((p) => {
-                const active = dateFrom === p.from && dateTo === p.to
-                return (
-                  <button
-                    key={p.label}
-                    type="button"
-                    onClick={() => onDateRangeChange(p.from, p.to)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-medium border transition ${
-                      active
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-1.5">
-            <input
-              type="date"
-              value={dateFrom}
-              onChange={(e) => onDateRangeChange(e.target.value, dateTo)}
-              title="Von Datum"
-              className="w-full bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
-            />
-            <input
-              type="date"
-              value={dateTo}
-              onChange={(e) => onDateRangeChange(dateFrom, e.target.value)}
-              title="Bis Datum"
-              className="w-full bg-carbon-950 border border-carbon-700 rounded px-1.5 py-1 text-[10px] font-mono text-slate-200 focus:outline-none focus:border-cyan-400"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Session List with Delete Action */}
-      <div className="max-h-56 overflow-y-auto border-b border-carbon-700 divide-y divide-carbon-800">
-        {sessions.length === 0 ? (
-          <div className="p-4 text-xs text-slate-500 text-center">
-            Keine Sessions gefunden. Starte SimHub oder lade die Demo-Session.
-          </div>
-        ) : (
-          sessions.map((s) => {
-            const active = s.id === selectedSessionId
-            const carThumb = carGarage[makeCarSlug(s.car_model, s.car_id)]
-            return (
-              <div
-                key={s.id}
-                onClick={() => onSelectSession(s.id)}
-                className={`group px-3 py-2 cursor-pointer transition flex items-center gap-2.5 ${
-                  active
-                    ? 'bg-carbon-800 border-l-2 border-l-cyan-400'
-                    : 'hover:bg-carbon-800/60 border-l-2 border-l-transparent'
-                }`}
-              >
-                {/* Compact 16:9 Car Thumbnail */}
-                <div className="w-12 h-8 rounded overflow-hidden bg-carbon-950 border border-carbon-700 shrink-0 flex items-center justify-center">
-                  {carThumb ? (
-                    <img
-                      src={carThumb}
-                      alt={s.car_model}
-                      className="w-full h-full object-cover"
-                      loading="lazy"
-                    />
-                  ) : (
-                    <Car className="w-4 h-4 text-slate-600" />
-                  )}
+          <div className="flex-1 min-w-0">
+            {selectedSession ? (
+              <>
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="text-xs font-bold text-slate-100 truncate">
+                    {selectedSession.track_name || selectedSession.track_id}
+                  </span>
+                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-carbon-800 text-cyan-300 shrink-0">
+                    {shortGameBadge(selectedSession.game)}
+                  </span>
                 </div>
-
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-xs font-semibold text-slate-100 truncate">
-                      {s.track_name || s.track_id}
-                    </span>
-                    <div className="flex items-center gap-1 shrink-0">
-                      {s.is_imported && (
-                        <span className="px-1 py-0.5 rounded text-[9px] font-bold bg-violet-500/20 text-violet-300 border border-violet-500/40">
-                          REF
-                        </span>
-                      )}
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-carbon-700 text-cyan-300">
-                        {shortGameBadge(s.game)}
-                      </span>
-                      {canEdit && (
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            if (window.confirm(`Session „${s.track_name || s.track_id}“ (${s.lap_count} Runden) wirklich löschen?`)) {
-                              onDeleteSession(s.id)
-                            }
-                          }}
-                          title="Session dauerhaft löschen"
-                          className="p-0.5 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 opacity-70 group-hover:opacity-100 transition"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[11px] text-slate-400">
-                    <span className="truncate">{s.car_model}</span>
-                    <span className="tabular-nums font-mono text-amber-400 shrink-0 ml-2">
-                      {formatLapTime(s.best_lap_time_s)}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex items-center justify-between text-[10px] text-slate-500">
-                    <span
-                      className="inline-flex items-center gap-1 tabular-nums"
-                      title={`Gestartet: ${formatSessionTimestamp(s.started_at).full}`}
-                    >
-                      <Clock className="w-2.5 h-2.5 shrink-0" />
-                      {formatSessionTimestamp(s.started_at).short || '—'}
-                    </span>
-                    <span className="shrink-0">
-                      {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between gap-1 text-[10px]">
-                    <div className="flex items-center gap-1 min-w-0">
-                      {s.driver_label ? (
-                        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[140px]">
-                          <User className="w-2.5 h-2.5 shrink-0" />
-                          <span className="truncate">{s.driver_label}</span>
-                        </span>
-                      ) : (
-                        <>
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300/90 border border-amber-500/30 shrink-0"
-                            title="Diese Session wurde ohne angemeldeten Fahrer aufgezeichnet"
-                          >
-                            <UserX className="w-2.5 h-2.5 shrink-0" />
-                            Nicht angemeldet
-                          </span>
-                          {canEdit && activeDriverUsername && (
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                onAssignSessionDriver(s.id, activeDriverUsername)
-                              }}
-                              title={`Session „${activeDriverUsername}“ zuweisen`}
-                              className="inline-flex items-center gap-0.5 px-1 py-0.5 rounded bg-carbon-700 text-cyan-300 hover:bg-cyan-500/20 opacity-0 group-hover:opacity-100 transition shrink-0"
-                            >
-                              <UserCheck className="w-2.5 h-2.5" />
-                            </button>
-                          )}
-                        </>
-                      )}
-                    </div>
-                    {s.is_demo && <span className="text-[9px] text-slate-500">Demo</span>}
-                  </div>
+                <div className="flex items-center justify-between gap-1.5 text-[11px] text-slate-400 mt-0.5">
+                  <span className="truncate">{selectedSession.car_model}</span>
+                  <span className="font-mono tabular-nums text-amber-300 shrink-0">
+                    {formatLapTime(selectedSession.best_lap_time_s)}
+                  </span>
                 </div>
+                <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-500 mt-0.5">
+                  <span className="truncate">
+                    {formatSessionTimestamp(selectedSession.started_at).short} • {selectedSession.lap_count}R
+                    {selectedSession.driver_label ? ` • ${selectedSession.driver_label}` : ''}
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-300 shrink-0" />
+                </div>
+              </>
+            ) : (
+              <div className="flex items-center justify-between gap-2 py-1">
+                <span className="text-xs text-slate-400">
+                  {sessions.length === 0 ? 'Keine Sessions im Filter' : 'Session auswählen...'}
+                </span>
+                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </div>
-            )
-          })
+            )}
+          </div>
+        </button>
+
+        {activeFilterSummary.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 text-[10px] text-slate-400">
+            <span className="text-slate-500">Filter:</span>
+            <span className="truncate">{activeFilterSummary.join(' • ')}</span>
+          </div>
         )}
       </div>
+
+      {/* Full Session Picker & Filter Overlay (Spacious on Smartphone, Tablet & Desktop) */}
+      {pickerOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setPickerOpen(false)}
+        >
+          <div
+            className="w-full sm:max-w-xl bg-carbon-900 border border-carbon-600 rounded-t-2xl sm:rounded-2xl shadow-2xl flex flex-col max-h-[90dvh] overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Overlay Header */}
+            <div className="px-4 py-3 border-b border-carbon-700 bg-carbon-950/70 flex items-center justify-between gap-2 shrink-0">
+              <div className="flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
+                <span className="text-sm font-bold text-slate-100">
+                  Session wählen ({sessions.length})
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onCreateDemo()
+                      setPickerOpen(false)
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/25 transition"
+                    title="Neue Demo-Session (ACC Spa) anlegen"
+                  >
+                    <PlusCircle className="w-3.5 h-3.5" />
+                    Demo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(false)}
+                  className="p-1.5 rounded-lg bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Filter Area (Simulator, Driver, Track, Car & Visual Month Calendar) */}
+            <div className="p-3.5 border-b border-carbon-700 space-y-2.5 bg-carbon-900 shrink-0 overflow-y-auto max-h-[52dvh]">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap gap-1.5">
+                  {SIM_FILTERS.map((f) => (
+                    <button
+                      key={f.label}
+                      type="button"
+                      onClick={() => onGameFilterChange(f.id)}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
+                        gameFilter === f.id
+                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50'
+                          : 'bg-carbon-800 text-slate-400 border border-carbon-700 hover:text-slate-200'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+                {(gameFilter || driverFilter || trackFilter || carFilter || dateFrom || dateTo) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onGameFilterChange('')
+                      onDriverFilterChange('')
+                      onTrackFilterChange('')
+                      onCarFilterChange('')
+                      onDateRangeChange('', '')
+                    }}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-300 border border-carbon-600 hover:border-cyan-400/70 hover:text-slate-100 transition"
+                    title="Alle Filter & Zeitraum zurücksetzen"
+                  >
+                    <RotateCcw className="w-3 h-3 text-slate-400" />
+                    Zurücksetzen
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="flex items-center gap-1.5 bg-carbon-950 border border-carbon-700 rounded-lg px-2 py-1.5">
+                  <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <select
+                    value={driverFilter}
+                    onChange={(e) => onDriverFilterChange(e.target.value)}
+                    title="Sessions nach Fahrer filtern"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
+                  >
+                    <option value="" className="bg-carbon-900">Alle Fahrer</option>
+                    {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
+                      <option value="__unassigned__" className="bg-carbon-900">Nicht angemeldet</option>
+                    )}
+                    {availableDrivers.map((drv) => (
+                      <option key={drv} value={drv} className="bg-carbon-900">
+                        Fahrer: {drv}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-carbon-950 border border-carbon-700 rounded-lg px-2 py-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <select
+                    value={trackFilter}
+                    onChange={(e) => onTrackFilterChange(e.target.value)}
+                    title="Sessions nach Strecke filtern"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
+                  >
+                    <option value="" className="bg-carbon-900">Alle Strecken</option>
+                    {availableTracks.map((t) => (
+                      <option key={t.track_id} value={t.track_id} className="bg-carbon-900">
+                        {t.track_name} ({t.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5 bg-carbon-950 border border-carbon-700 rounded-lg px-2 py-1.5">
+                  <Car className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <select
+                    value={carFilter}
+                    onChange={(e) => onCarFilterChange(e.target.value)}
+                    title="Sessions nach Auto filtern"
+                    className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
+                  >
+                    <option value="" className="bg-carbon-900">Alle Autos</option>
+                    {availableCars.map((c) => (
+                      <option key={c.car_id} value={c.car_id} className="bg-carbon-900">
+                        {c.car_model} ({c.count})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Visual Month Calendar Date Range Picker */}
+              <DateRangeCalendar
+                dateFrom={dateFrom}
+                dateTo={dateTo}
+                onChange={onDateRangeChange}
+                highlightDates={sessionHighlightDates}
+              />
+            </div>
+
+            {/* Spacious Scrollable Session List */}
+            <div className="flex-1 overflow-y-auto divide-y divide-carbon-800">
+              {sessions.length === 0 ? (
+                <div className="p-8 text-xs text-slate-500 text-center">
+                  Keine Sessions für diesen Filter / Zeitraum gefunden.
+                </div>
+              ) : (
+                sessions.map((s) => {
+                  const active = s.id === selectedSessionId
+                  const carThumb = carGarage[makeCarSlug(s.car_model, s.car_id)]
+                  return (
+                    <div
+                      key={s.id}
+                      onClick={() => {
+                        onSelectSession(s.id)
+                        setPickerOpen(false)
+                      }}
+                      className={`group px-4 py-3 cursor-pointer transition flex items-center gap-3 ${
+                        active
+                          ? 'bg-cyan-500/10 border-l-4 border-l-cyan-400'
+                          : 'hover:bg-carbon-800/70 border-l-4 border-l-transparent'
+                      }`}
+                    >
+                      <div className="w-14 h-9 rounded-md overflow-hidden bg-carbon-950 border border-carbon-700 shrink-0 flex items-center justify-center">
+                        {carThumb ? (
+                          <img
+                            src={carThumb}
+                            alt={s.car_model}
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <Car className="w-4 h-4 text-slate-600" />
+                        )}
+                      </div>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate">
+                            {s.track_name || s.track_id}
+                          </span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {s.is_imported && (
+                              <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/40">
+                                REF
+                              </span>
+                            )}
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-carbon-700 text-cyan-300">
+                              {shortGameBadge(s.game)}
+                            </span>
+                            {canEdit && (
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  if (
+                                    window.confirm(
+                                      `Session „${s.track_name || s.track_id}“ (${s.lap_count} Runden) wirklich löschen?`
+                                    )
+                                  ) {
+                                    onDeleteSession(s.id)
+                                  }
+                                }}
+                                title="Session dauerhaft löschen"
+                                className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="mt-0.5 flex items-center justify-between text-xs text-slate-400">
+                          <span className="truncate">{s.car_model}</span>
+                          <span className="tabular-nums font-mono text-amber-400 shrink-0 ml-2 font-semibold">
+                            {formatLapTime(s.best_lap_time_s)}
+                          </span>
+                        </div>
+
+                        <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span
+                              className="inline-flex items-center gap-1 tabular-nums shrink-0"
+                              title={`Gestartet: ${formatSessionTimestamp(s.started_at).full}`}
+                            >
+                              <Clock className="w-3 h-3 shrink-0" />
+                              {formatSessionTimestamp(s.started_at).short || '—'}
+                            </span>
+                            {s.driver_label ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[140px]">
+                                <User className="w-2.5 h-2.5 shrink-0" />
+                                <span className="truncate">{s.driver_label}</span>
+                              </span>
+                            ) : (
+                              <>
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300/90 border border-amber-500/30 shrink-0">
+                                  <UserX className="w-2.5 h-2.5 shrink-0" />
+                                  Ohne Fahrer
+                                </span>
+                                {canEdit && activeDriverUsername && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation()
+                                      onAssignSessionDriver(s.id, activeDriverUsername)
+                                    }}
+                                    title={`Session „${activeDriverUsername}“ zuweisen`}
+                                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-carbon-700 text-cyan-300 hover:bg-cyan-500/20 transition shrink-0"
+                                  >
+                                    <UserCheck className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                          <span className="shrink-0">
+                            {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
+                            {s.is_demo ? ' • Demo' : ''}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Reference Selector + Library Manager + Import Button */}
       <div className="p-3 border-b border-carbon-700 bg-carbon-900/80">
@@ -459,17 +581,17 @@ export const SessionSidebar: React.FC<Props> = ({
             <button
               type="button"
               onClick={onOpenReferenceLibrary}
-              className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200 transition"
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-carbon-800 border border-carbon-600 text-[11px] font-semibold text-slate-200 hover:border-cyan-400/70 transition"
               title="Referenz-Bibliothek verwalten (Reifen, LW, Tuning-Notizen)"
             >
-              <Bookmark className="w-3 h-3" />
+              <Bookmark className="w-3 h-3 text-amber-400" />
               Bibliothek ({importedReferences.length})
             </button>
             {canEdit && (
               <>
                 <button
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 text-[11px] text-violet-300 hover:text-violet-200 transition"
+                  className="inline-flex items-center gap-1 p-1 rounded bg-carbon-800 border border-carbon-600 text-slate-300 hover:border-cyan-400/70 hover:text-cyan-300 transition"
                   title="Geteilte Runde (.coachlap.json) direkt als Referenz importieren"
                 >
                   <Upload className="w-3 h-3" />
@@ -492,9 +614,9 @@ export const SessionSidebar: React.FC<Props> = ({
               onSelectReferenceLap(null)
               onReferenceModeChange('session_best')
             }}
-            className={`py-1 rounded text-[11px] font-medium border transition ${
+            className={`py-1 rounded text-[11px] font-semibold border transition ${
               referenceLapId === null && referenceMode === 'session_best'
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
                 : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
             }`}
           >
@@ -505,9 +627,9 @@ export const SessionSidebar: React.FC<Props> = ({
               onSelectReferenceLap(null)
               onReferenceModeChange('all_time_best')
             }}
-            className={`py-1 rounded text-[11px] font-medium border transition ${
+            className={`py-1 rounded text-[11px] font-semibold border transition ${
               referenceLapId === null && referenceMode === 'all_time_best'
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50'
                 : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
             }`}
           >

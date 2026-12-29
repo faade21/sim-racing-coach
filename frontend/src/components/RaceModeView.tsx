@@ -272,45 +272,45 @@ export const RaceModeView: React.FC<Props> = ({
               disabled={!canEdit || !onOpenDriverSwitcher}
               onClick={() => onOpenDriverSwitcher?.()}
               title={canEdit ? 'Tippen für schnellen Fahrerwechsel' : 'Aktueller Stint-Fahrer'}
-              className={`px-2.5 py-1.5 rounded-lg bg-carbon-950 border text-center transition ${
+              className={`px-2.5 py-1.5 rounded-lg border text-center transition ${
                 canEdit && onOpenDriverSwitcher
-                  ? 'border-cyan-500/40 hover:border-cyan-400 hover:bg-cyan-500/10 cursor-pointer'
-                  : 'border-carbon-700 cursor-default'
+                  ? 'bg-carbon-800 border-carbon-600 hover:border-cyan-400 cursor-pointer shadow-sm'
+                  : 'bg-carbon-950 border-carbon-800 cursor-default'
               }`}
             >
               <div className="text-[9px] uppercase text-slate-400">Stint-Fahrer {canEdit ? '▾' : ''}</div>
               <div
                 className={`text-sm font-bold font-sans truncate ${
-                  activeRigDriver ? 'text-cyan-300' : 'text-amber-300'
+                  activeRigDriver ? 'text-slate-100' : 'text-amber-300'
                 }`}
               >
                 {activeRigDriver || 'Keiner'}
               </div>
             </button>
 
-            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-800 text-center">
               <div className="text-[9px] uppercase text-slate-500">Position</div>
-              <div className="text-sm font-bold text-cyan-300">
+              <div className="text-sm font-bold text-slate-100">
                 {state.position > 0 ? `P${state.position}` : '—'}
                 {state.opponents_count > 0 && <span className="text-slate-500 text-xs">/{state.opponents_count}</span>}
               </div>
             </div>
 
-            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-800 text-center">
               <div className="text-[9px] uppercase text-slate-500 flex items-center gap-1 justify-center">
                 <Timer className="w-3 h-3" /> Rest
               </div>
               <div className="text-sm font-bold text-slate-100">
                 {state.session_time_left_s > 0 ? formatClock(state.session_time_left_s) : '—'}
                 {state.laps_remaining_in_race !== null && (
-                  <span className="text-amber-300 ml-1 text-xs">~{Math.round(state.laps_remaining_in_race)}R</span>
+                  <span className="text-slate-400 ml-1 text-xs">~{Math.round(state.laps_remaining_in_race)}R</span>
                 )}
               </div>
             </div>
 
-            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-800 text-center">
               <div className="text-[9px] uppercase text-slate-500">Pit-Limit</div>
-              <div className="text-sm font-bold text-amber-300">
+              <div className="text-sm font-bold text-slate-100">
                 {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '60 / 80'}
               </div>
             </div>
@@ -706,11 +706,11 @@ export const RaceModeView: React.FC<Props> = ({
       </div>
 
       {/* AI Chief Strategist Panel: Hands-Free Auto Plan A / B / C */}
-      <div className="bg-carbon-900 border border-violet-500/30 rounded-xl p-4 space-y-3">
+      <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-violet-500/20 border border-violet-500/40 flex items-center justify-center">
-              <Bot className="w-4 h-4 text-violet-300" />
+            <div className="w-7 h-7 rounded-lg bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center">
+              <Bot className="w-4 h-4 text-cyan-300" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
@@ -741,7 +741,7 @@ export const RaceModeView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => setShowManualTactics((v) => !v)}
-                className="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-slate-100 transition"
+                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-carbon-800 border border-carbon-600 text-slate-200 hover:border-cyan-400/70 transition"
               >
                 {showManualTactics ? 'Co-Pilot ausblenden' : 'Co-Pilot / Manuell'}
               </button>
@@ -749,7 +749,7 @@ export const RaceModeView: React.FC<Props> = ({
                 type="button"
                 disabled={loadingTactics}
                 onClick={() => runTacticalAdvisor(tacticNote, false)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-500 text-white hover:bg-violet-400 disabled:opacity-40 transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {loadingTactics ? 'Berechne...' : 'Jetzt aktualisieren'}
