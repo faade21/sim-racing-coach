@@ -156,23 +156,23 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   if (!cfg) return null
 
   return (
-    <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-4">
-      <div className="bg-carbon-900 border border-carbon-600 rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+    <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
+      <div className="bg-carbon-900 border border-carbon-600 rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-carbon-700 flex items-center justify-between bg-carbon-950/60">
+        <div className="px-3.5 sm:px-5 py-3 border-b border-carbon-700 flex items-center justify-between bg-carbon-950/60">
           <div>
-            <h3 className="text-sm font-bold text-slate-100">KI-API, Boxenfunk & SimHub</h3>
+            <h3 className="text-sm font-bold text-slate-100">KI-API, Boxenfunk &amp; SimHub</h3>
             <p className="text-[11px] text-slate-400">
               Änderungen werden lokal gespeichert und sind sofort ohne Neustart aktiv.
             </p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1">
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1.5">
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="px-5 pt-2.5 border-b border-carbon-700 flex flex-wrap gap-2 bg-carbon-900">
+        {/* Tabs (horizontally scrollable on narrow smartphones) */}
+        <div className="px-3 sm:px-5 pt-2 border-b border-carbon-700 flex items-center gap-1 sm:gap-2 bg-carbon-900 overflow-x-auto">
           {[
             { id: 'llm' as const, label: 'KI-API & Modell', icon: Cpu },
             { id: 'radio' as const, label: 'Stimme & Boxenfunk', icon: Radio },
@@ -185,13 +185,13 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border-b-2 transition ${
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold border-b-2 whitespace-nowrap shrink-0 transition ${
                   active
                     ? 'border-cyan-400 text-cyan-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
                 }`}
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 {t.label}
               </button>
             )
@@ -199,12 +199,12 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
         </div>
 
         {/* Body */}
-        <div className="p-5 overflow-y-auto space-y-4 text-xs flex-1">
+        <div className="p-3.5 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
           {tab === 'llm' && (
             <>
               <div>
                 <label className="block text-slate-400 font-semibold mb-1.5">Anbieter / Protokoll</label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     { id: 'gemini' as const, title: 'Google Gemini API', sub: 'Standard (empfohlen)' },
                     {

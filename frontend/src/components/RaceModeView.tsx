@@ -24,6 +24,7 @@ interface Props {
   geminiConfigured: boolean
   canEdit: boolean
   activeRigDriver: string
+  onOpenDriverSwitcher?: () => void
 }
 
 function formatClock(sec: number): string {
@@ -53,7 +54,12 @@ const TACTICAL_PRESETS = [
   { label: 'Fuel-Save ohne Stopp?', note: 'Kann ich mit Lift & Coast einen Boxenstopp sparen und lohnt sich das zeitlich?' },
 ]
 
-export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activeRigDriver }) => {
+export const RaceModeView: React.FC<Props> = ({
+  geminiConfigured,
+  canEdit,
+  activeRigDriver,
+  onOpenDriverSwitcher,
+}) => {
   const [state, setState] = useState<RaceStrategyState | null>(null)
   const [simulating, setSimulating] = useState<string | null>(null)
   const [togglingPitConfirm, setTogglingPitConfirm] = useState(false)
@@ -196,7 +202,7 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             : 'bg-carbon-800 border-carbon-700 text-slate-300'
 
   return (
-    <div className="p-4 space-y-4 max-w-[1600px] mx-auto">
+    <div className="p-2.5 sm:p-4 space-y-3 sm:space-y-4 max-w-[1600px] mx-auto pb-8">
       {/* Loud Guardrail Banner if Backend is still in Practice/Coaching Mode (zero silent surprises!) */}
       {state.active_mode !== 'race' && (
         <div className="bg-rose-500/20 border-2 border-rose-500 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -225,11 +231,11 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
         </div>
       )}
 
-      {/* Top Race Banner: Flag + Position + Remaining Distance + Pit Limit */}
-      <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
+      {/* Top Race Banner: Flag + Position + Remaining Distance + Pit Limit + Prominent Pit Confirm */}
+      <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-3 sm:p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
           <div className={`px-3 py-1.5 rounded-lg text-xs font-extrabold tracking-wide flex items-center gap-1.5 ${flagInfo.cls}`}>
-            <Flag className="w-4 h-4" />
+            <Flag className="w-4 h-4 shrink-0" />
             {flagInfo.label}
           </div>
 
@@ -243,8 +249,8 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             {state.active_mode === 'race' ? 'RENN-FUNK AKTIV' : 'TRAININGS-MODUS'}
           </span>
 
-          <div className="text-xs">
-            <div className="font-bold text-slate-100">
+          <div className="text-xs min-w-0">
+            <div className="font-bold text-slate-100 truncate">
               {state.track_name || 'Rennmodus Standby'} {state.car_model ? `• ${state.car_model}` : ''}
             </div>
             <div className="text-[11px] text-slate-400">
@@ -259,42 +265,54 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
-          <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
-            <div className="text-[9px] uppercase text-slate-500">Stint-Fahrer</div>
-            <div
-              className={`text-sm font-bold font-sans truncate max-w-[130px] ${
-                activeRigDriver ? 'text-cyan-300' : 'text-amber-300'
+        <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5 font-mono tabular-nums">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1 sm:flex-initial">
+            <button
+              type="button"
+              disabled={!canEdit || !onOpenDriverSwitcher}
+              onClick={() => onOpenDriverSwitcher?.()}
+              title={canEdit ? 'Tippen für schnellen Fahrerwechsel' : 'Aktueller Stint-Fahrer'}
+              className={`px-2.5 py-1.5 rounded-lg bg-carbon-950 border text-center transition ${
+                canEdit && onOpenDriverSwitcher
+                  ? 'border-cyan-500/40 hover:border-cyan-400 hover:bg-cyan-500/10 cursor-pointer'
+                  : 'border-carbon-700 cursor-default'
               }`}
             >
-              {activeRigDriver || 'Nicht angemeldet'}
-            </div>
-          </div>
+              <div className="text-[9px] uppercase text-slate-400">Stint-Fahrer {canEdit ? '▾' : ''}</div>
+              <div
+                className={`text-sm font-bold font-sans truncate ${
+                  activeRigDriver ? 'text-cyan-300' : 'text-amber-300'
+                }`}
+              >
+                {activeRigDriver || 'Keiner'}
+              </div>
+            </button>
 
-          <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
-            <div className="text-[9px] uppercase text-slate-500">Position</div>
-            <div className="text-sm font-bold text-cyan-300">
-              {state.position > 0 ? `P${state.position}` : '—'}
-              {state.opponents_count > 0 && <span className="text-slate-500 text-xs">/{state.opponents_count}</span>}
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+              <div className="text-[9px] uppercase text-slate-500">Position</div>
+              <div className="text-sm font-bold text-cyan-300">
+                {state.position > 0 ? `P${state.position}` : '—'}
+                {state.opponents_count > 0 && <span className="text-slate-500 text-xs">/{state.opponents_count}</span>}
+              </div>
             </div>
-          </div>
 
-          <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
-            <div className="text-[9px] uppercase text-slate-500 flex items-center gap-1 justify-center">
-              <Timer className="w-3 h-3" /> Restzeit / Runden
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+              <div className="text-[9px] uppercase text-slate-500 flex items-center gap-1 justify-center">
+                <Timer className="w-3 h-3" /> Rest
+              </div>
+              <div className="text-sm font-bold text-slate-100">
+                {state.session_time_left_s > 0 ? formatClock(state.session_time_left_s) : '—'}
+                {state.laps_remaining_in_race !== null && (
+                  <span className="text-amber-300 ml-1 text-xs">~{Math.round(state.laps_remaining_in_race)}R</span>
+                )}
+              </div>
             </div>
-            <div className="text-sm font-bold text-slate-100">
-              {state.session_time_left_s > 0 ? formatClock(state.session_time_left_s) : '—'}
-              {state.laps_remaining_in_race !== null && (
-                <span className="text-amber-300 ml-1.5 text-xs">~{Math.round(state.laps_remaining_in_race)} R</span>
-              )}
-            </div>
-          </div>
 
-          <div className="px-3 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
-            <div className="text-[9px] uppercase text-slate-500">Pit-Limit</div>
-            <div className="text-sm font-bold text-amber-300">
-              {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '60 / 80'}
+            <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-700 text-center">
+              <div className="text-[9px] uppercase text-slate-500">Pit-Limit</div>
+              <div className="text-sm font-bold text-amber-300">
+                {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '60 / 80'}
+              </div>
             </div>
           </div>
 
@@ -304,13 +322,13 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
               disabled={togglingPitConfirm}
               onClick={handleTogglePitConfirm}
               title="Boxenstopp für diese Runde bestätigen (oder per Lenkrad-Action CoachBridgePlugin.ConfirmPitStop)"
-              className={`px-3 py-2 rounded-lg text-xs font-extrabold tracking-wide border transition flex items-center gap-1.5 disabled:opacity-50 ${
+              className={`w-full sm:w-auto px-4 py-3 sm:py-2.5 rounded-xl sm:rounded-lg text-sm sm:text-xs font-extrabold tracking-wide border transition flex items-center justify-center gap-2 disabled:opacity-50 ${
                 state.pit_confirmed
                   ? 'bg-emerald-500 text-black border-emerald-400 hover:bg-emerald-400 shadow-lg shadow-emerald-500/20'
-                  : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-emerald-400 hover:text-emerald-300'
+                  : 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-emerald-400 hover:text-emerald-300'
               }`}
             >
-              <CheckCircle2 className="w-4 h-4" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
               {state.pit_confirmed ? 'BOX BESTÄTIGT (Stay Out)' : 'Pit Confirm'}
             </button>
           )}
@@ -810,7 +828,7 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
                   </span>
                 </span>
                 {activeTacticalPlan.audio_url && (
-                  <audio ref={tacticAudioRef} controls src={activeTacticalPlan.audio_url} className="h-7 w-64" />
+                  <audio ref={tacticAudioRef} controls src={activeTacticalPlan.audio_url} className="h-7 w-full sm:w-64" />
                 )}
               </div>
             )}
@@ -940,7 +958,7 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">
                 Pflicht-Boxenstopps (z. B. GT7 Daily C)
@@ -1008,7 +1026,7 @@ export const RaceModeView: React.FC<Props> = ({ geminiConfigured, canEdit, activ
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 pt-1">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">Sprit-Reserve (Runden)</label>
               <div className="flex gap-1">

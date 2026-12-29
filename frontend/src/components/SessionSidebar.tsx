@@ -56,8 +56,9 @@ interface Props {
   onPromoteLapToReference: (lap: LapSummary) => void
   onCreateDemo: () => void
   onImportedLap: (lapId: number) => Promise<void>
-  onCollapse: () => void
+  onCollapse?: () => void
   canEdit: boolean
+  fullWidth?: boolean
 }
 
 const SIM_FILTERS = [
@@ -141,6 +142,7 @@ export const SessionSidebar: React.FC<Props> = ({
   onImportedLap,
   onCollapse,
   canEdit,
+  fullWidth = false,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importStatus, setImportStatus] = useState<string | null>(null)
@@ -163,7 +165,11 @@ export const SessionSidebar: React.FC<Props> = ({
   }
 
   return (
-    <aside className="w-80 shrink-0 border-r border-carbon-700 bg-carbon-900 flex flex-col h-full overflow-hidden">
+    <aside
+      className={`${
+        fullWidth ? 'w-full' : 'w-80 shrink-0 border-r border-carbon-700'
+      } bg-carbon-900 flex flex-col h-full overflow-hidden`}
+    >
       {/* Simulator Filter Pills */}
       <div className="p-3 border-b border-carbon-700">
         <div className="flex items-center justify-between mb-2">
@@ -181,13 +187,15 @@ export const SessionSidebar: React.FC<Props> = ({
                 Demo
               </button>
             )}
-            <button
-              onClick={onCollapse}
-              title="Sessions-Spalte nach links einschieben"
-              className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
-            >
-              <PanelLeftClose className="w-4 h-4" />
-            </button>
+            {onCollapse && (
+              <button
+                onClick={onCollapse}
+                title="Sessions-Spalte schließen"
+                className="p-1.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+              >
+                <PanelLeftClose className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
         <div className="flex flex-wrap gap-1">

@@ -10,7 +10,8 @@ interface Props {
   geminiConfigured: boolean
   canEdit: boolean
   onRefreshDebrief: (opts: { forceRefresh?: boolean; generateAudio?: boolean }) => Promise<void>
-  onCollapse: () => void
+  onCollapse?: () => void
+  fullWidth?: boolean
 }
 
 interface ChatMsg {
@@ -32,6 +33,7 @@ export const CoachPanel: React.FC<Props> = ({
   canEdit,
   onRefreshDebrief,
   onCollapse,
+  fullWidth = false,
 }) => {
   const [messages, setMessages] = useState<ChatMsg[]>([])
   const [input, setInput] = useState('')
@@ -80,7 +82,11 @@ export const CoachPanel: React.FC<Props> = ({
   }
 
   return (
-    <section className="w-96 shrink-0 border-l border-carbon-700 bg-carbon-900 flex flex-col h-full overflow-hidden">
+    <section
+      className={`${
+        fullWidth ? 'w-full' : 'w-96 shrink-0 border-l border-carbon-700'
+      } bg-carbon-900 flex flex-col h-full overflow-hidden`}
+    >
       {/* Header */}
       <div className="p-3 border-b border-carbon-700 flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -107,13 +113,15 @@ export const CoachPanel: React.FC<Props> = ({
               <RefreshCw className={`w-3.5 h-3.5 ${loadingDebrief ? 'animate-spin' : ''}`} />
             </button>
           )}
-          <button
-            onClick={onCollapse}
-            title="KI-Coach-Spalte nach rechts einschieben"
-            className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
-          >
-            <PanelRightClose className="w-4 h-4" />
-          </button>
+          {onCollapse && (
+            <button
+              onClick={onCollapse}
+              title="KI-Coach-Spalte schließen"
+              className="p-1.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
+            >
+              <PanelRightClose className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
 

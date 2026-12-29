@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   BarChart3,
+  Bot,
   Car,
   ChevronDown,
   ChevronLeft,
@@ -9,9 +10,12 @@ import {
   ChevronUp,
   Eye,
   Flag,
+  LayoutDashboard,
+  List,
   LogIn,
   LogOut,
   Map,
+  Menu,
   Palette,
   PanelLeftOpen,
   PanelRightOpen,
@@ -222,9 +226,26 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab | null>(null)
   const [panels, setPanels] = useState<PanelState>(loadPanelState)
   const [theme, setTheme] = useState<ThemeId>(loadTheme)
-  const [showThemeMenu, setShowThemeMenu] = useState(false)
+  const [showQuickMenu, setShowQuickMenu] = useState(false)
   const [showDriverMenu, setShowDriverMenu] = useState(false)
   const [newRigDriverName, setNewRigDriverName] = useState('')
+  const [viewportTier, setViewportTier] = useState<'mobile' | 'tablet' | 'desktop'>(() => {
+    if (typeof window === 'undefined') return 'desktop'
+    if (window.innerWidth < 768) return 'mobile'
+    if (window.innerWidth < 1280) return 'tablet'
+    return 'desktop'
+  })
+  const [mobileAnalysisTab, setMobileAnalysisTab] = useState<'sessions' | 'overview' | 'telemetry' | 'coach'>('overview')
+  const [tabletDrawer, setTabletDrawer] = useState<'left' | 'right' | null>(null)
+
+  useEffect(() => {
+    const updateTier = () => {
+      const w = window.innerWidth
+      setViewportTier(w < 768 ? 'mobile' : w < 1280 ? 'tablet' : 'desktop')
+    }
+    window.addEventListener('resize', updateTier)
+    return () => window.removeEventListener('resize', updateTier)
+  }, [])
   const [autoFollowLive, setAutoFollowLive] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('simcoach_autofollow_v1')
@@ -795,463 +816,1083 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [stepLap])
 
+  const isMobile = viewportTier === 'mobile'
+  const isTablet = viewportTier === 'tablet'
+  const isDesktop = viewportTier === 'desktop'
+
+  const renderSessionSidebar = (opts: { fullWidth?: boolean; onCollapse?: () => void; closeOnPick?: boolean } = {}) => (
+    <SessionSidebar
+      sessions={sessions}
+      carGarage={carGarage}
+      canEdit={canEdit}
+      selectedSessionId={selectedSessionId}
+      laps={laps}
+      importedReferences={importedReferences}
+      selectedLapId={selectedLapId}
+      referenceLapId={referenceLapId}
+      referenceMode={referenceMode}
+      gameFilter={gameFilter}
+      driverFilter={driverFilter}
+      trackFilter={trackFilter}
+      carFilter={carFilter}
+      dateFrom={dateFrom}
+      dateTo={dateTo}
+      availableDrivers={availableDrivers}
+      hasUnassignedDrivers={hasUnassignedDrivers}
+      availableTracks={availableTracks}
+      availableCars={availableCars}
+      activeDriverUsername={activeDriverUsername}
+      onGameFilterChange={(nextGame) => {
+        setGameFilter(nextGame)
+        setTrackFilter('')
+        setCarFilter('')
+        if (nextGame && canEdit && (live?.plugin_installed || live?.simhub_connected)) {
+          const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
+          const curNorm = norm(live?.game || '')
+          const nextNorm = norm(nextGame)
+          if (curNorm !== nextNorm) {
+            const labels: Record<string, string> = {
+              AssettoCorsaCompetizione: 'Assetto Corsa Competizione (ACC)',
+              IRacing: 'iRacing',
+              LMU: 'Le Mans Ultimate (LMU)',
+              GranTurismo7: 'Gran Turismo 7 (GT7)',
+            }
+            setSimHubSwitchPrompt({
+              gameId: nextGame,
+              label: labels[nextGame] || nextGame,
+            })
+          }
+        }
+      }}
+      onDriverFilterChange={setDriverFilter}
+      onTrackFilterChange={setTrackFilter}
+      onCarFilterChange={setCarFilter}
+      onDateRangeChange={(from, to) => {
+        setDateFrom(from)
+        setDateTo(to)
+      }}
+      onSelectSession={(sid) => {
+        setSelectedSessionId(sid)
+        setReferenceLapId(null)
+      }}
+      onAssignSessionDriver={handleAssignSessionDriver}
+      onDeleteSession={handleDeleteSession}
+      onSelectLap={(lid) => {
+        setSelectedLapId(lid)
+        if (opts.closeOnPick) {
+          setTabletDrawer(null)
+          if (isMobile) setMobileAnalysisTab('overview')
+        }
+      }}
+      onSelectReferenceLap={setReferenceLapId}
+      onReferenceModeChange={setReferenceMode}
+      onOpenReferenceLibrary={() => {
+        setPromoteLapTarget(null)
+        setShowRefLibrary(true)
+      }}
+      onPromoteLapToReference={(lap) => {
+        const sess = sessions.find((s) => s.id === lap.session_id) || comparison?.session || null
+        if (sess) {
+          setPromoteLapTarget({ lap, session: sess })
+          setShowRefLibrary(true)
+        }
+      }}
+      onCreateDemo={handleCreateDemo}
+      onImportedLap={handleImportedLap}
+      onCollapse={opts.onCollapse}
+      fullWidth={opts.fullWidth}
+    />
+  )
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
-      {/* Top Bar */}
-      <header className="h-12 shrink-0 border-b border-carbon-700 bg-carbon-900 px-4 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
+    <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
+      {/* Top Bar — Clean, collision-free across Smartphone, Tablet & Desktop */}
+      <header className="min-h-[54px] shrink-0 border-b border-carbon-700 bg-carbon-900 px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2 z-30">
+        {/* Left: Brand + Primary Mode Switcher + Compact Live Indicator */}
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
-            <img src="/favicon.svg" alt="AI Racing Coach Logo" className="w-6 h-6 rounded" />
-            <h1 className="text-sm font-bold tracking-tight text-slate-100">
+            <img src="/favicon.svg" alt="AI Racing Coach Logo" className="w-6 h-6 sm:w-7 sm:h-7 rounded" />
+            <h1 className="hidden xl:block text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
               AI Racing Sim Coach
             </h1>
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
+            <span className="hidden 2xl:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
               v{pkg.version}
             </span>
           </div>
 
-          {/* Primary Mode Switcher: Analysis & Coaching vs. Pitwall Race Mode */}
+          {/* Primary Mode Switcher: ALWAYS 1-tap visible on every screen size */}
           <div className="inline-flex items-center rounded-lg bg-carbon-950 border border-carbon-700 p-0.5 shrink-0">
             <button
+              type="button"
               onClick={() => switchAppView('analysis')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'analysis'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <BarChart3 className="w-3.5 h-3.5" />
-              Analyse
+              <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Analyse</span>
             </button>
             <button
+              type="button"
               onClick={() => switchAppView('race')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-semibold transition ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'race'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`}
             >
-              <Flag className="w-3.5 h-3.5" />
-              Rennmodus
+              <Flag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Rennen</span>
             </button>
           </div>
 
+          {/* Compact SimHub Status Indicator (dot on mobile, pill on lg+) */}
           <button
+            type="button"
             onClick={() => canEdit && setSettingsTab('simhub')}
             disabled={!canEdit}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border transition truncate ${
+            className={`inline-flex items-center gap-1.5 px-2 lg:px-2.5 py-1 rounded-full text-[11px] font-medium border transition min-w-0 ${
               live?.simhub_connected
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
                 : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
             } ${!canEdit ? 'cursor-default' : ''}`}
-            title={canEdit ? 'Klicken für SimHub Plugin-Diagnose' : 'Live SimHub-Status'}
+            title={
+              live?.simhub_connected
+                ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game} • ${live.speed_kmh} km/h`
+                : live?.plugin_installed
+                  ? 'SimHub Plugin bereit (warte auf Fahrt)'
+                  : 'SimHub Plugin nicht installiert'
+            }
           >
-            <Activity className="w-3 h-3 shrink-0" />
-            {live?.simhub_connected
-              ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game} • ${live.speed_kmh} km/h`
-              : live?.plugin_installed
-                ? 'SimHub Plugin bereit (warte auf Fahrt)'
-                : 'SimHub Plugin nicht installiert'}
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                live?.simhub_connected ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+              }`}
+            />
+            <span className="hidden lg:inline truncate max-w-[220px] xl:max-w-[300px]">
+              {live?.simhub_connected
+                ? `Live (${live.packets_per_sec} Hz) • ${live.game}`
+                : live?.plugin_installed
+                  ? 'SimHub bereit'
+                  : 'Kein Plugin'}
+            </span>
           </button>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Active Rig / Endurance Stint Driver Switcher (1-browser multi-driver & multi-browser safe!) */}
-          <div className="relative">
+        {/* Right: PROMINENT Fast Driver Switcher + Quick Settings Menu Popover */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Fast, large-target Stint Driver Switcher (1-tap race-ready!) */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!canEdit) return
+              setShowQuickMenu(false)
+              setShowDriverMenu((v) => !v)
+            }}
+            disabled={!canEdit}
+            title={
+              canEdit
+                ? 'Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)'
+                : 'Aktueller Fahrer am Lenkrad'
+            }
+            className={`inline-flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold border-2 transition shadow-sm ${
+              activeRigDriver
+                ? 'bg-cyan-500/20 text-cyan-100 border-cyan-400/60 hover:bg-cyan-500/30'
+                : 'bg-amber-500/15 text-amber-200 border-amber-400/50 hover:bg-amber-500/25'
+            } ${!canEdit ? 'cursor-default' : ''}`}
+          >
+            {activeRigDriver ? (
+              <User className="w-4 h-4 text-cyan-300 shrink-0" />
+            ) : (
+              <UserX className="w-4 h-4 text-amber-300 shrink-0" />
+            )}
+            <span className="max-w-[84px] sm:max-w-[160px] truncate">
+              <span className="hidden md:inline text-cyan-300/80 font-semibold mr-1">Fahrer:</span>
+              {activeRigDriver || 'Keiner'}
+            </span>
+            {canEdit && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+          </button>
+
+          {/* Compact Audio/Radio Status Pills on wide desktop only (all also in Quick Menu!) */}
+          <div className="hidden 2xl:flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => canEdit && setShowDriverMenu((v) => !v)}
-              disabled={!canEdit}
-              title={
-                canEdit
-                  ? 'Aktiven Fahrer am Lenkrad wechseln (Langstrecken-Stint / Fahrerwechsel ohne Abmelden)'
-                  : 'Aktueller Fahrer am Lenkrad'
-              }
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold border transition ${
-                activeRigDriver
-                  ? 'bg-cyan-500/15 text-cyan-200 border-cyan-500/40 hover:bg-cyan-500/25'
-                  : 'bg-amber-500/10 text-amber-300 border-amber-500/35 hover:bg-amber-500/20'
-              } ${!canEdit ? 'cursor-default' : ''}`}
-            >
-              {activeRigDriver ? <User className="w-3.5 h-3.5" /> : <UserX className="w-3.5 h-3.5" />}
-              <span className="max-w-[130px] truncate">
-                {activeRigDriver ? `Am Lenkrad: ${activeRigDriver}` : 'Nicht angemeldet'}
-              </span>
-              {canEdit && <ChevronDown className="w-3 h-3 opacity-70" />}
-            </button>
-
-            {showDriverMenu && canEdit && (
-              <div
-                className="absolute right-0 mt-1.5 w-64 rounded-lg bg-carbon-900 border border-carbon-600 shadow-2xl p-2 z-40 space-y-2"
-                onMouseLeave={() => setShowDriverMenu(false)}
-              >
-                <div className="px-1.5 pb-1.5 border-b border-carbon-700">
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-cyan-300">
-                    Am Lenkrad (Stint-Fahrer)
-                  </div>
-                  <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">
-                    1-Klick Fahrerwechsel für Langstrecke – startet automatisch eine neue Session unter dem gewählten Fahrer.
-                  </div>
-                </div>
-
-                <div className="space-y-1 max-h-44 overflow-y-auto">
-                  {(auth?.rig_drivers ?? []).map((drv) => {
-                    const isActive = activeRigDriver.toLowerCase() === drv.toLowerCase()
-                    const isAccount = (auth?.users ?? []).some(
-                      (u) => u.username.toLowerCase() === drv.toLowerCase()
-                    )
-                    return (
-                      <div key={drv} className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => handleSelectRigDriver(drv)}
-                          className={`flex-1 flex items-center justify-between px-2 py-1.5 rounded text-xs transition ${
-                            isActive
-                              ? 'bg-cyan-500/20 text-cyan-200 font-bold border border-cyan-500/40'
-                              : 'text-slate-200 hover:bg-carbon-800 border border-transparent'
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5 truncate">
-                            <User className="w-3.5 h-3.5 shrink-0 text-cyan-400" />
-                            <span className="truncate">{drv}</span>
-                          </span>
-                          {isActive && <span className="text-[10px] text-cyan-300">AKTIV</span>}
-                        </button>
-                        {!isAccount && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveRigDriver(drv)}
-                            title={`${drv} aus Team-Liste entfernen`}
-                            className="p-1 text-slate-500 hover:text-rose-400 rounded"
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        )}
-                      </div>
-                    )
-                  })}
-
-                  <button
-                    type="button"
-                    onClick={() => handleSelectRigDriver('')}
-                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition ${
-                      !activeRigDriver
-                        ? 'bg-amber-500/15 text-amber-200 font-semibold border border-amber-500/40'
-                        : 'text-slate-400 hover:bg-carbon-800 border border-transparent'
-                    }`}
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <UserX className="w-3.5 h-3.5 shrink-0" />
-                      Nicht angemeldet (Ohne Fahrer)
-                    </span>
-                    {!activeRigDriver && <span className="text-[10px]">AKTIV</span>}
-                  </button>
-                </div>
-
-                <form onSubmit={handleAddRigDriver} className="flex gap-1 pt-1.5 border-t border-carbon-700">
-                  <input
-                    type="text"
-                    value={newRigDriverName}
-                    onChange={(e) => setNewRigDriverName(e.target.value)}
-                    placeholder="Neuer Fahrer (z. B. Alex)"
-                    className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded px-2 py-1 text-xs text-slate-100 focus:outline-none focus:border-cyan-400"
-                  />
-                  <button
-                    type="submit"
-                    disabled={!newRigDriverName.trim()}
-                    title="Fahrer hinzufügen & aktivieren"
-                    className="px-2 py-1 rounded bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                  </button>
-                </form>
-              </div>
-            )}
-          </div>
-
-          {/* Theme Switcher */}
-          <div className="relative">
-            <button
-              onClick={() => setShowThemeMenu((v) => !v)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
-                showThemeMenu
-                  ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400/50'
-                  : 'bg-carbon-800 text-slate-300 border-carbon-700 hover:text-slate-100'
-              }`}
-              title="Farbdesign wählen"
-            >
-              <Palette className="w-3.5 h-3.5" />
-              Design
-            </button>
-            {showThemeMenu && (
-              <div
-                className="absolute right-0 mt-1.5 w-52 rounded-lg bg-carbon-900 border border-carbon-600 shadow-2xl p-1.5 z-40 space-y-0.5"
-                onMouseLeave={() => setShowThemeMenu(false)}
-              >
-                <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 border-b border-carbon-700">
-                  Farbdesign
-                </div>
-                {THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    onClick={() => {
-                      setTheme(t.id)
-                      setShowThemeMenu(false)
-                    }}
-                    className={`w-full flex items-center justify-between px-2 py-1.5 rounded text-xs transition ${
-                      theme === t.id
-                        ? 'bg-cyan-500/20 text-cyan-300 font-semibold'
-                        : 'text-slate-300 hover:bg-carbon-800'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <span
-                        className="w-3.5 h-3.5 rounded-full border border-white/20 shrink-0"
-                        style={{ background: `linear-gradient(135deg, ${t.bg} 45%, ${t.swatch} 55%)` }}
-                      />
-                      {t.name}
-                    </span>
-                    {theme === t.id && <span className="text-[10px]">✓</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Screen Wake Lock Toggle (keeps tablet/laptop display awake even over LAN HTTP!) */}
-          <button
-            type="button"
-            onClick={wakeLock.toggle}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
-              wakeLock.enabled
-                ? wakeLock.active
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
-                  : 'bg-amber-500/10 text-amber-200/80 border-amber-500/30 hover:bg-amber-500/20'
-                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-            }`}
-            title={
-              wakeLock.enabled
-                ? wakeLock.mode === 'native'
-                  ? 'Bildschirm bleibt an (Native Wake Lock aktiv)'
-                  : wakeLock.mode === 'video'
-                    ? 'Bildschirm bleibt an (LAN-Fallback aktiv)'
-                    : 'Bildschirm-Wachhalter bereit (aktiviert sich beim ersten Klick/Tippen)'
-                : 'Verhindern, dass der Bildschirm während der Session ausgeht'
-            }
-          >
-            <Sun className="w-3.5 h-3.5" />
-            Wach: {wakeLock.enabled ? 'EIN' : 'AUS'}
-          </button>
-
-          {/* Browser Live Audio Auto-Play Toggle (ideal for LAN tablets/laptops & headsets) */}
-          <button
-            type="button"
-            onClick={toggleBrowserAudio}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
-              browserAudioEnabled
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
-                : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-            }`}
-            title="Spielt neuen Boxenfunk sofort automatisch in diesem Browser ab (auch auf Zweitgeräten im LAN)"
-          >
-            {browserAudioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-            Browser-Ton: {browserAudioEnabled ? 'EIN' : 'AUS'}
-          </button>
-
-          {/* Post-Lap Pit Radio Toggle (Driver only) */}
-          {canEdit && (
-            <button
-              onClick={handleToggleRadio}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
-                live?.radio_enabled && !live?.radio_muted_by_wheel
+              onClick={wakeLock.toggle}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                wakeLock.enabled
                   ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
                   : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
               }`}
-              title="Boxenfunk automatisch nach jeder abgeschlossenen Runde"
+              title="Bildschirm wach halten"
             >
-              {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
-                <Radio className="w-3.5 h-3.5" />
-              ) : (
-                <VolumeX className="w-3.5 h-3.5" />
-              )}
-              Boxenfunk:{' '}
-              {live?.radio_muted_by_wheel ? 'LENKRAD MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
+              <Sun className="w-3.5 h-3.5" />
+              Wach: {wakeLock.enabled ? 'EIN' : 'AUS'}
             </button>
-          )}
-
-          {/* Full AI, Pit Radio & Access Settings Button (Driver only) */}
-          {canEdit && (
             <button
-              onClick={() => setSettingsTab('llm')}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-medium border transition ${
-                live?.gemini_configured
-                  ? 'bg-violet-500/15 text-violet-300 border-violet-500/40 hover:bg-violet-500/25'
-                  : 'bg-rose-500/15 text-rose-300 border-rose-500/40 hover:bg-rose-500/25'
+              type="button"
+              onClick={toggleBrowserAudio}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                browserAudioEnabled
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
+                  : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
               }`}
+              title="Browser-Ton automatisch abspielen"
             >
-              <Settings className="w-3.5 h-3.5" />
-              {live?.gemini_configured
-                ? `KI & Funk (${live.active_voice || 'OK'})`
-                : 'KI & Funk einrichten'}
+              {browserAudioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+              Ton: {browserAudioEnabled ? 'EIN' : 'AUS'}
             </button>
-          )}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={handleToggleRadio}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
+                  live?.radio_enabled && !live?.radio_muted_by_wheel
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
+                    : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                }`}
+                title="Boxenfunk nach jeder Runde"
+              >
+                {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
+                  <Radio className="w-3.5 h-3.5" />
+                ) : (
+                  <VolumeX className="w-3.5 h-3.5" />
+                )}
+                Funk: {live?.radio_muted_by_wheel ? 'MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
+              </button>
+            )}
+          </div>
 
-          {/* Spectator / Driver Role Badge & Login/Logout */}
-          {auth?.auth_enabled && (
-            auth.authenticated ? (
-              <div className="inline-flex items-center gap-1.5">
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold border ${
-                    auth.role === 'driver'
-                      ? 'bg-cyan-500/15 text-cyan-300 border-cyan-500/40'
-                      : 'bg-carbon-800 text-slate-300 border-carbon-600'
-                  }`}
-                >
-                  {auth.role === 'driver' ? (
-                    <Shield className="w-3 h-3" />
-                  ) : (
-                    <Eye className="w-3 h-3" />
-                  )}
-                  {auth.role === 'driver' ? `Fahrer: ${auth.username}` : `Beobachter: ${auth.username}`}
-                </span>
-                <button
-                  onClick={handleLogout}
-                  title="Abmelden"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded text-xs bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition"
-                >
-                  <LogOut className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            ) : (
-              <div className="inline-flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-semibold bg-amber-500/10 text-amber-300 border border-amber-500/30">
-                  <Eye className="w-3 h-3" />
-                  Beobachter (Nur Lesen)
-                </span>
-                <button
-                  onClick={() => setShowLoginModal(true)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  Anmelden
-                </button>
-              </div>
-            )
-          )}
+          {/* Unified Quick Menu / Settings Button (holds Design, Wach, Audio, Funk, KI-Settings, Auth) */}
+          <button
+            type="button"
+            onClick={() => {
+              setShowDriverMenu(false)
+              setShowQuickMenu((v) => !v)
+            }}
+            className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition ${
+              showQuickMenu
+                ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
+                : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-slate-500 hover:text-white'
+            }`}
+            title="Schnell-Menü: Funk, Ton, Bildschirm wach, Design, KI & Login"
+          >
+            <Menu className="w-4 h-4 shrink-0" />
+            <span className="hidden sm:inline">Menü</span>
+            {/* Tiny live-status dots so active toggles are visible even when menu is closed */}
+            <span className="flex items-center gap-0.5 ml-0.5">
+              {browserAudioEnabled && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Browser-Ton EIN" />
+              )}
+              {wakeLock.enabled && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Bildschirm wach EIN" />
+              )}
+              {canEdit && !live?.gemini_configured && (
+                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" title="KI-Key fehlt" />
+              )}
+            </span>
+          </button>
         </div>
       </header>
 
-      {/* Main Content: Either Pitwall Race Mode or 3-Column Telemetry Analysis */}
+      {/* Fast Race-Ready Driver Switcher Overlay (large touch targets on mobile/tablet & clean dropdown on desktop) */}
+      {showDriverMenu && canEdit && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-start sm:justify-end sm:pt-14 sm:pr-4 p-2 sm:p-0"
+          onClick={() => setShowDriverMenu(false)}
+        >
+          <div
+            className="w-full sm:w-80 rounded-2xl sm:rounded-xl bg-carbon-900 border border-cyan-500/40 shadow-2xl p-3.5 space-y-3 max-h-[82dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 pb-2 border-b border-carbon-700">
+              <div>
+                <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
+                  <User className="w-4 h-4" />
+                  Schneller Fahrerwechsel
+                </div>
+                <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
+                  1-Tap Stint-Wechsel — neue Runden &amp; Sessions laufen sofort unter dem gewählten Fahrer.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDriverMenu(false)}
+                className="p-1.5 rounded-lg bg-carbon-800 text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              {(auth?.rig_drivers ?? []).map((drv) => {
+                const isActive = activeRigDriver.toLowerCase() === drv.toLowerCase()
+                const isAccount = (auth?.users ?? []).some(
+                  (u) => u.username.toLowerCase() === drv.toLowerCase()
+                )
+                return (
+                  <div key={drv} className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleSelectRigDriver(drv)}
+                      className={`flex-1 flex items-center justify-between px-3.5 py-3 rounded-xl text-sm transition ${
+                        isActive
+                          ? 'bg-cyan-500/20 text-cyan-100 font-extrabold border-2 border-cyan-400/70'
+                          : 'bg-carbon-950/70 text-slate-200 hover:bg-carbon-800 border border-carbon-700 font-semibold'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 truncate">
+                        <User className="w-4 h-4 shrink-0 text-cyan-400" />
+                        <span className="truncate">{drv}</span>
+                      </span>
+                      {isActive && (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-500/25 text-cyan-200">
+                          AM LENKRAD
+                        </span>
+                      )}
+                    </button>
+                    {!isAccount && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveRigDriver(drv)}
+                        title={`${drv} aus Team-Liste entfernen`}
+                        className="p-2.5 text-slate-500 hover:text-rose-400 hover:bg-carbon-800 rounded-xl border border-transparent hover:border-rose-500/30"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+
+              <button
+                type="button"
+                onClick={() => handleSelectRigDriver('')}
+                className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs sm:text-sm transition ${
+                  !activeRigDriver
+                    ? 'bg-amber-500/15 text-amber-200 font-bold border border-amber-400/50'
+                    : 'bg-carbon-950/50 text-slate-400 hover:bg-carbon-800 border border-carbon-800'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <UserX className="w-4 h-4 shrink-0" />
+                  Ohne Fahrer (Nicht angemeldet)
+                </span>
+                {!activeRigDriver && <span className="text-[10px] font-bold">AKTIV</span>}
+              </button>
+            </div>
+
+            <form onSubmit={handleAddRigDriver} className="flex gap-2 pt-2 border-t border-carbon-700">
+              <input
+                type="text"
+                value={newRigDriverName}
+                onChange={(e) => setNewRigDriverName(e.target.value)}
+                placeholder="Neuer Team-Fahrer (z. B. Alex)"
+                className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-cyan-400"
+              />
+              <button
+                type="submit"
+                disabled={!newRigDriverName.trim()}
+                title="Fahrer hinzufügen & aktivieren"
+                className="px-3.5 py-2 rounded-xl bg-cyan-500 text-carbon-950 font-bold hover:bg-cyan-400 disabled:opacity-40 transition flex items-center gap-1"
+              >
+                <UserPlus className="w-4 h-4" />
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Unified Quick Menu Popover / Sheet (Audio, Wake Lock, Radio, Design, KI Settings, SimHub & Auth) */}
+      {showQuickMenu && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-end sm:items-start sm:justify-end sm:pt-14 sm:pr-4 p-2 sm:p-0"
+          onClick={() => setShowQuickMenu(false)}
+        >
+          <div
+            className="w-full sm:w-80 rounded-2xl sm:rounded-xl bg-carbon-900 border border-carbon-600 shadow-2xl p-3.5 space-y-3.5 max-h-[85dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-carbon-700">
+              <div className="flex items-center gap-2">
+                <img src="/favicon.svg" alt="" className="w-5 h-5 rounded" />
+                <span className="text-xs font-bold text-slate-100">Steuerung &amp; Einstellungen</span>
+                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
+                  v{pkg.version}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuickMenu(false)}
+                className="p-1.5 rounded-lg bg-carbon-800 text-slate-400 hover:text-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quick Toggles */}
+            <div className="space-y-1.5">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
+                Live &amp; Audio
+              </div>
+
+              <button
+                type="button"
+                onClick={wakeLock.toggle}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                  wakeLock.enabled
+                    ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
+                    : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  <Sun className="w-4 h-4 shrink-0" />
+                  Bildschirm wach halten
+                </span>
+                <span className="font-mono text-[11px] font-bold">
+                  {wakeLock.enabled ? 'EIN' : 'AUS'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleBrowserAudio}
+                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                  browserAudioEnabled
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-500/40'
+                    : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
+                }`}
+              >
+                <span className="flex items-center gap-2">
+                  {browserAudioEnabled ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+                  Browser-Ton (Live-Funk)
+                </span>
+                <span className="font-mono text-[11px] font-bold">
+                  {browserAudioEnabled ? 'EIN' : 'AUS'}
+                </span>
+              </button>
+
+              {canEdit && (
+                <button
+                  type="button"
+                  onClick={handleToggleRadio}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                    live?.radio_enabled && !live?.radio_muted_by_wheel
+                      ? 'bg-amber-500/15 text-amber-200 border-amber-500/40'
+                      : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
+                      <Radio className="w-4 h-4 shrink-0" />
+                    ) : (
+                      <VolumeX className="w-4 h-4 shrink-0" />
+                    )}
+                    Boxenfunk nach Runde
+                  </span>
+                  <span className="font-mono text-[11px] font-bold">
+                    {live?.radio_muted_by_wheel ? 'MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
+                  </span>
+                </button>
+              )}
+            </div>
+
+            {/* Settings & SimHub Diagnosis */}
+            {canEdit && (
+              <div className="space-y-1.5 pt-2 border-t border-carbon-800">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
+                  System &amp; KI
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickMenu(false)
+                    setSettingsTab('llm')
+                  }}
+                  className={`w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold border transition ${
+                    live?.gemini_configured
+                      ? 'bg-violet-500/15 text-violet-200 border-violet-500/40 hover:bg-violet-500/25'
+                      : 'bg-rose-500/15 text-rose-200 border-rose-500/40 hover:bg-rose-500/25'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <Settings className="w-4 h-4 shrink-0" />
+                    {live?.gemini_configured
+                      ? `KI & Funk (${live.active_voice || 'OK'})`
+                      : 'KI & Funk einrichten'}
+                  </span>
+                  <ChevronRight className="w-4 h-4 opacity-70" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowQuickMenu(false)
+                    setSettingsTab('simhub')
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-medium bg-carbon-950 text-slate-200 border border-carbon-800 hover:border-carbon-600 transition"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Activity
+                      className={`w-4 h-4 shrink-0 ${
+                        live?.simhub_connected ? 'text-emerald-400' : 'text-slate-400'
+                      }`}
+                    />
+                    <span className="truncate">
+                      {live?.simhub_connected
+                        ? `SimHub Live (${live.packets_per_sec} Hz) • ${live.game}`
+                        : live?.plugin_installed
+                          ? 'SimHub Plugin bereit'
+                          : 'SimHub Diagnose'}
+                    </span>
+                  </span>
+                  <ChevronRight className="w-4 h-4 opacity-70 shrink-0" />
+                </button>
+              </div>
+            )}
+
+            {/* Theme Picker */}
+            <div className="space-y-1.5 pt-2 border-t border-carbon-800">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5 flex items-center gap-1.5">
+                <Palette className="w-3.5 h-3.5" />
+                Farbdesign
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTheme(t.id)}
+                    className={`flex items-center gap-2 px-2.5 py-2 rounded-lg text-[11px] border transition text-left ${
+                      theme === t.id
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 font-bold'
+                        : 'bg-carbon-950 text-slate-300 border-carbon-800 hover:border-carbon-600'
+                    }`}
+                  >
+                    <span
+                      className="w-3.5 h-3.5 rounded-full border border-white/25 shrink-0"
+                      style={{ background: `linear-gradient(135deg, ${t.bg} 45%, ${t.swatch} 55%)` }}
+                    />
+                    <span className="truncate">{t.name}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Account / Role */}
+            {auth?.auth_enabled && (
+              <div className="pt-2 border-t border-carbon-800">
+                {auth.authenticated ? (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-carbon-950 border border-carbon-800">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-cyan-300 truncate">
+                      {auth.role === 'driver' ? (
+                        <Shield className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      {auth.role === 'driver' ? `Fahrer: ${auth.username}` : `Beobachter: ${auth.username}`}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickMenu(false)
+                        handleLogout()
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition shrink-0"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      Abmelden
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
+                      <Eye className="w-3.5 h-3.5 shrink-0" />
+                      Beobachter (Nur Lesen)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickMenu(false)
+                        setShowLoginModal(true)
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 hover:bg-cyan-500/30 transition shrink-0"
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      Anmelden
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Content: Either Pitwall Race Mode or Responsive Telemetry Analysis */}
       {appView === 'race' ? (
         <div className="flex-1 overflow-y-auto">
           <RaceModeView
             geminiConfigured={Boolean(live?.gemini_configured)}
             canEdit={canEdit}
             activeRigDriver={activeRigDriver}
+            onOpenDriverSwitcher={() => canEdit && setShowDriverMenu(true)}
           />
         </div>
-      ) : (
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Left Sliding Drawer / Collapsed Edge Rail */}
-        <div
-          className={`shrink-0 h-full overflow-hidden transition-all duration-200 ease-out flex ${
-            panels.leftOpen ? 'w-80' : 'w-8'
-          }`}
-        >
-          {panels.leftOpen ? (
-            <SessionSidebar
-              sessions={sessions}
-              carGarage={carGarage}
-              canEdit={canEdit}
-              selectedSessionId={selectedSessionId}
-              laps={laps}
-              importedReferences={importedReferences}
-              selectedLapId={selectedLapId}
-              referenceLapId={referenceLapId}
-              referenceMode={referenceMode}
-              gameFilter={gameFilter}
-              driverFilter={driverFilter}
-              trackFilter={trackFilter}
-              carFilter={carFilter}
-              dateFrom={dateFrom}
-              dateTo={dateTo}
-              availableDrivers={availableDrivers}
-              hasUnassignedDrivers={hasUnassignedDrivers}
-              availableTracks={availableTracks}
-              availableCars={availableCars}
-              activeDriverUsername={activeDriverUsername}
-              onGameFilterChange={(nextGame) => {
-                setGameFilter(nextGame)
-                setTrackFilter('')
-                setCarFilter('')
-                if (nextGame && canEdit && (live?.plugin_installed || live?.simhub_connected)) {
-                  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '')
-                  const curNorm = norm(live?.game || '')
-                  const nextNorm = norm(nextGame)
-                  if (curNorm !== nextNorm) {
-                    const labels: Record<string, string> = {
-                      AssettoCorsaCompetizione: 'Assetto Corsa Competizione (ACC)',
-                      IRacing: 'iRacing',
-                      LMU: 'Le Mans Ultimate (LMU)',
-                      GranTurismo7: 'Gran Turismo 7 (GT7)',
-                    }
-                    setSimHubSwitchPrompt({
-                      gameId: nextGame,
-                      label: labels[nextGame] || nextGame,
-                    })
-                  }
-                }
-              }}
-              onDriverFilterChange={setDriverFilter}
-              onTrackFilterChange={setTrackFilter}
-              onCarFilterChange={setCarFilter}
-              onDateRangeChange={(from, to) => {
-                setDateFrom(from)
-                setDateTo(to)
-              }}
-              onSelectSession={(sid) => {
-                setSelectedSessionId(sid)
-                setReferenceLapId(null)
-              }}
-              onAssignSessionDriver={handleAssignSessionDriver}
-              onDeleteSession={handleDeleteSession}
-              onSelectLap={setSelectedLapId}
-              onSelectReferenceLap={setReferenceLapId}
-              onReferenceModeChange={setReferenceMode}
-              onOpenReferenceLibrary={() => {
-                setPromoteLapTarget(null)
-                setShowRefLibrary(true)
-              }}
-              onPromoteLapToReference={(lap) => {
-                const sess = sessions.find((s) => s.id === lap.session_id) || comparison?.session || null
-                if (sess) {
-                  setPromoteLapTarget({ lap, session: sess })
-                  setShowRefLibrary(true)
-                }
-              }}
-              onCreateDemo={handleCreateDemo}
-              onImportedLap={handleImportedLap}
-              onCollapse={() => togglePanel('leftOpen')}
-            />
-          ) : (
-            <button
-              onClick={() => togglePanel('leftOpen')}
-              title="Sessions & Runden ausschieben"
-              className="w-8 h-full border-r border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
-            >
-              <PanelLeftOpen className="w-4 h-4 shrink-0" />
-              <span
-                className="text-[10px] font-bold tracking-widest uppercase"
-                style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
-              >
-                Sessions
-              </span>
-            </button>
-          )}
-        </div>
+      ) : isMobile ? (
+        /* SMARTPHONE VIEW (<768px): Single-column stacked flow + 4-Tab Bottom Navigation */
+        <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-y-auto pb-20">
+            {mobileAnalysisTab === 'sessions' && (
+              <div className="h-full">
+                {renderSessionSidebar({ fullWidth: true, closeOnPick: true })}
+              </div>
+            )}
 
-        {/* Center Telemetry Area — every panel has its own inline fold button */}
+            {mobileAnalysisTab === 'overview' && (
+              <div className="p-2.5 space-y-2.5">
+                <LiveBoard
+                  collapsed={panels.liveCollapsed}
+                  onToggleCollapse={() => togglePanel('liveCollapsed')}
+                  onWheelEvent={handleWheelEvent}
+                />
+
+                {!comparison ? (
+                  <div className="py-12 px-4 text-center space-y-3">
+                    <p className="text-sm text-slate-400">
+                      Wähle zuerst eine Session und Runde aus.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setMobileAnalysisTab('sessions')}
+                      className="px-4 py-2.5 rounded-xl bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 text-xs font-bold"
+                    >
+                      Zu den Sessions wechseln
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* Mobile Lap Stepper + Summary */}
+                    <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-3 space-y-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        {laps.length > 0 && (
+                          <div className="flex-1 flex items-center gap-1 bg-carbon-950 border border-carbon-700 rounded-lg px-1 py-1 min-w-0">
+                            <button
+                              type="button"
+                              onClick={() => stepLap(-1)}
+                              disabled={!canPrevLap}
+                              className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
+                            >
+                              <ChevronLeft className="w-4 h-4" />
+                            </button>
+                            <select
+                              value={selectedLapId ?? ''}
+                              onChange={(e) => setSelectedLapId(Number(e.target.value))}
+                              className="flex-1 min-w-0 bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none truncate"
+                            >
+                              {laps.map((l) => {
+                                const isPb =
+                                  l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
+                                return (
+                                  <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
+                                    R#{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
+                                    {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
+                                  </option>
+                                )
+                              })}
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => stepLap(1)}
+                              disabled={!canNextLap}
+                              className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
+                            >
+                              <ChevronRight className="w-4 h-4" />
+                            </button>
+                          </div>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setAutoFollowLive((v) => !v)}
+                          className={`px-2.5 py-2 rounded-lg text-[11px] font-bold border shrink-0 ${
+                            autoFollowLive
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                              : 'bg-carbon-800 text-slate-400 border-carbon-700'
+                          }`}
+                        >
+                          Live {autoFollowLive ? 'AN' : 'AUS'}
+                        </button>
+                      </div>
+
+                      {/* Stacked Car Card + Times */}
+                      <div className="relative bg-carbon-950 border border-carbon-800 rounded-xl overflow-hidden min-h-[92px] flex flex-col justify-end">
+                        {activeCarImgUrl ? (
+                          <>
+                            <img
+                              src={activeCarImgUrl}
+                              alt={comparison.session.car_model}
+                              className="absolute inset-0 w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/25 to-transparent" />
+                            <div className="relative z-10 px-3 py-2 flex items-end justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-xs font-bold text-white truncate">
+                                  {comparison.session.car_model}
+                                </div>
+                                <div className="text-[11px] text-slate-300 truncate">
+                                  {comparison.session.track_name}
+                                </div>
+                              </div>
+                              <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-black/60 text-cyan-300 shrink-0">
+                                {comparison.session.driver_label || 'Ohne Fahrer'}
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="p-3 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-slate-100 truncate">
+                                {comparison.session.car_model}
+                              </div>
+                              <div className="text-[11px] text-slate-400 truncate">
+                                {comparison.session.track_name}
+                              </div>
+                            </div>
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={generatingCarSlug === activeCarSlug || !live?.gemini_configured}
+                                onClick={() =>
+                                  handleGenerateCarImage(
+                                    comparison.session.car_model,
+                                    comparison.session.car_id,
+                                    comparison.session.car_class,
+                                    false
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 disabled:opacity-40 shrink-0"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                                Bild
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Clean 2-col time metrics */}
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="bg-carbon-950 border border-carbon-800 rounded-lg p-2.5">
+                          <div className="text-[10px] uppercase text-slate-400">
+                            Runde #{comparison.lap.lap_number}
+                          </div>
+                          <div className="text-lg font-bold font-mono tabular-nums text-cyan-300">
+                            {formatLapTime(comparison.lap.lap_time_s)}
+                          </div>
+                        </div>
+                        <div className="bg-carbon-950 border border-carbon-800 rounded-lg p-2.5">
+                          <div className="text-[10px] uppercase text-slate-400">
+                            Delta • Vmax {comparison.lap.max_speed_kmh.toFixed(0)}
+                          </div>
+                          <div
+                            className={`text-lg font-bold font-mono tabular-nums ${
+                              comparison.total_delta_s > 0.05
+                                ? 'text-rose-400'
+                                : comparison.total_delta_s < -0.05
+                                  ? 'text-emerald-400'
+                                  : 'text-slate-200'
+                            }`}
+                          >
+                            {formatDelta(comparison.total_delta_s)}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Sectors */}
+                      {comparison.sector_summary && (
+                        <div className="grid grid-cols-3 gap-1.5 font-mono tabular-nums">
+                          {comparison.sector_summary.sectors.map((sec) => {
+                            const badgeCls =
+                              sec.status === 'purple'
+                                ? 'bg-fuchsia-500/20 border-fuchsia-500/50 text-fuchsia-200'
+                                : sec.status === 'green'
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-200'
+                                  : sec.status === 'yellow'
+                                    ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+                                    : 'bg-carbon-950 border-carbon-800 text-slate-300'
+                            return (
+                              <div key={sec.sector} className={`px-2 py-1.5 rounded-lg border text-center ${badgeCls}`}>
+                                <div className="text-[10px] font-bold opacity-80">S{sec.sector}</div>
+                                <div className="text-xs font-bold">
+                                  {sec.lap_s !== null ? `${sec.lap_s.toFixed(2)}s` : '—'}
+                                </div>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      {comparison.lap.incident_tag && (
+                        <div className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40">
+                          {comparison.lap.incident_detail || `Vorfall: ${comparison.lap.incident_tag}`}
+                        </div>
+                      )}
+
+                      {/* Top Focus Corners -> jumps straight to Telemetry zoomed! */}
+                      {comparison.top_focus_corners.length > 0 && (
+                        <div className="bg-carbon-950 border border-rose-500/30 rounded-lg p-2.5 space-y-1.5">
+                          <div className="text-[10px] uppercase tracking-wider text-rose-300 font-bold">
+                            Top Hebel (Tippen → Telemetrie)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {comparison.top_focus_corners.map((c) => (
+                              <button
+                                key={c.corner_index}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCorner(c)
+                                  setSelectedStraight(null)
+                                  setMobileAnalysisTab('telemetry')
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-500/15 text-rose-200 border border-rose-500/40"
+                              >
+                                {c.name}{' '}
+                                {!isSelfCheck && `(${c.time_loss_s > 0 ? '+' : ''}${c.time_loss_s.toFixed(2)}s)`}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* 2D Track Map in full mobile width */}
+                    <div className="bg-carbon-900 border border-carbon-700 rounded-xl p-2.5">
+                      <TrackMap2D
+                        traces={comparison.traces}
+                        corners={comparison.corners}
+                        selectedCornerIndex={selectedCorner?.corner_index ?? null}
+                        hoverDistM={hoverDistM}
+                        onSelectCorner={(c) => {
+                          setSelectedCorner(c)
+                          if (c) setMobileAnalysisTab('telemetry')
+                        }}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {mobileAnalysisTab === 'telemetry' && (
+              <div className="p-2.5 space-y-2.5">
+                {!comparison ? (
+                  <div className="py-12 text-center text-sm text-slate-400">
+                    Bitte zuerst im Tab „Sessions“ eine Runde wählen.
+                  </div>
+                ) : (
+                  <>
+                    {(selectedCorner || selectedStraight) && (
+                      <div className="flex items-center justify-between bg-cyan-500/10 border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-200">
+                        <span className="font-semibold truncate">
+                          Zoom: {selectedCorner ? selectedCorner.name : selectedStraight?.name}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedCorner(null)
+                            setSelectedStraight(null)
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-cyan-500/20 text-cyan-200 font-bold shrink-0"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Reset
+                        </button>
+                      </div>
+                    )}
+
+                    <CornerTable
+                      corners={comparison.corners}
+                      straights={comparison.straights ?? []}
+                      focusCornerIndices={focusCornerIndices}
+                      selectedCornerIndex={selectedCorner?.corner_index ?? null}
+                      selectedStraightIndex={selectedStraight?.straight_index ?? null}
+                      onSelectCorner={(c) => {
+                        setSelectedStraight(null)
+                        setSelectedCorner(c)
+                      }}
+                      onSelectStraight={(st) => {
+                        setSelectedCorner(null)
+                        setSelectedStraight(st)
+                      }}
+                    />
+
+                    <TelemetryCharts
+                      traces={comparison.traces}
+                      selectedCorner={selectedCorner}
+                      selectedStraight={selectedStraight}
+                      lapLabel={`R#${comparison.lap.lap_number}`}
+                      refLabel={`Ref #${comparison.reference_lap.lap_number}`}
+                      collapsed={false}
+                      onToggleCollapse={() => {}}
+                      onHoverDist={setHoverDistM}
+                    />
+                  </>
+                )}
+              </div>
+            )}
+
+            {mobileAnalysisTab === 'coach' && (
+              <div className="h-full">
+                {comparison ? (
+                  <CoachPanel
+                    comparison={comparison}
+                    debrief={debrief}
+                    loadingDebrief={loadingDebrief}
+                    geminiConfigured={Boolean(live?.gemini_configured)}
+                    canEdit={canEdit}
+                    onRefreshDebrief={(opts) => fetchDebrief(comparison.lap.id, opts)}
+                    fullWidth
+                  />
+                ) : (
+                  <div className="py-12 text-center text-sm text-slate-400">
+                    Wähle zuerst im Tab „Sessions“ eine Runde aus.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Mobile Fixed Bottom Navigation Bar (4 thumb-sized tabs) */}
+          <nav className="fixed bottom-0 inset-x-0 z-30 h-16 bg-carbon-900/95 backdrop-blur border-t border-carbon-700 grid grid-cols-4 px-1">
+            {[
+              { id: 'sessions' as const, label: 'Sessions', icon: List },
+              { id: 'overview' as const, label: 'Überblick', icon: LayoutDashboard },
+              { id: 'telemetry' as const, label: 'Telemetrie', icon: BarChart3 },
+              { id: 'coach' as const, label: 'KI-Coach', icon: Bot },
+            ].map((t) => {
+              const Icon = t.icon
+              const active = mobileAnalysisTab === t.id
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setMobileAnalysisTab(t.id)}
+                  className={`flex flex-col items-center justify-center gap-1 text-[11px] font-bold transition ${
+                    active ? 'text-cyan-300' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div
+                    className={`px-3 py-1 rounded-full transition ${
+                      active ? 'bg-cyan-500/20 border border-cyan-500/40' : ''
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" />
+                  </div>
+                  <span>{t.label}</span>
+                </button>
+              )
+            })}
+          </nav>
+        </div>
+      ) : (
+      /* TABLET (768-1279px with Slide-Over Drawers) & DESKTOP (>=1280px with 3-Column Docked Sidebars) */
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        {/* Desktop Docked Left Sidebar */}
+        {isDesktop && (
+          <div
+            className={`shrink-0 h-full overflow-hidden transition-all duration-200 ease-out flex ${
+              panels.leftOpen ? 'w-80' : 'w-8'
+            }`}
+          >
+            {panels.leftOpen ? (
+              renderSessionSidebar({ onCollapse: () => togglePanel('leftOpen') })
+            ) : (
+              <button
+                onClick={() => togglePanel('leftOpen')}
+                title="Sessions & Runden ausschieben"
+                className="w-8 h-full border-r border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
+              >
+                <PanelLeftOpen className="w-4 h-4 shrink-0" />
+                <span
+                  className="text-[10px] font-bold tracking-widest uppercase"
+                  style={{ writingMode: 'vertical-rl', transform: 'rotate(180deg)' }}
+                >
+                  Sessions
+                </span>
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Tablet Slide-Over Left Drawer (Sessions) */}
+        {isTablet && tabletDrawer === 'left' && (
+          <div
+            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] flex"
+            onClick={() => setTabletDrawer(null)}
+          >
+            <div
+              className="w-[340px] max-w-[90vw] h-full shadow-2xl border-r border-carbon-600"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {renderSessionSidebar({
+                fullWidth: true,
+                onCollapse: () => setTabletDrawer(null),
+                closeOnPick: true,
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Tablet Slide-Over Right Drawer (KI-Coach) */}
+        {isTablet && tabletDrawer === 'right' && comparison && (
+          <div
+            className="fixed inset-0 z-40 bg-black/60 backdrop-blur-[2px] flex justify-end"
+            onClick={() => setTabletDrawer(null)}
+          >
+            <div
+              className="w-[390px] max-w-[92vw] h-full shadow-2xl border-l border-carbon-600"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <CoachPanel
+                comparison={comparison}
+                debrief={debrief}
+                loadingDebrief={loadingDebrief}
+                geminiConfigured={Boolean(live?.gemini_configured)}
+                canEdit={canEdit}
+                onRefreshDebrief={(opts) => fetchDebrief(comparison.lap.id, opts)}
+                onCollapse={() => setTabletDrawer(null)}
+                fullWidth
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Center Telemetry Area — Full 100% width on Tablet! */}
         <main className="flex-1 overflow-y-auto p-3 space-y-3 min-w-0">
+          {/* Tablet Quick Drawer Bar (Sessions & KI-Coach 1-tap overlay buttons) */}
+          {isTablet && (
+            <div className="flex items-center justify-between gap-2 bg-carbon-900 border border-carbon-700 rounded-xl px-3 py-2">
+              <button
+                type="button"
+                onClick={() => setTabletDrawer('left')}
+                className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/25 transition"
+              >
+                <PanelLeftOpen className="w-4 h-4" />
+                Sessions &amp; Runden ({sessions.length})
+              </button>
+              {comparison && (
+                <button
+                  type="button"
+                  onClick={() => setTabletDrawer('right')}
+                  className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-bold bg-violet-500/15 text-violet-200 border border-violet-500/40 hover:bg-violet-500/25 transition"
+                >
+                  <Bot className="w-4 h-4" />
+                  KI-Coach &amp; Boxenfunk
+                </button>
+              )}
+            </div>
+          )}
+
           <LiveBoard
             collapsed={panels.liveCollapsed}
             onToggleCollapse={() => togglePanel('liveCollapsed')}
@@ -1372,7 +2013,7 @@ export default function App() {
                 </div>
 
                 {!panels.kpiCollapsed && (
-                  <div className="grid grid-cols-1 xl:grid-cols-5 gap-2.5 mt-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-5 gap-2.5 mt-2">
                     {/* Showroom Car Card (locally cached per car model) */}
                     <div className="relative bg-carbon-950 border border-carbon-800 rounded-lg overflow-hidden min-h-[96px] group flex flex-col justify-end">
                       {activeCarImgUrl ? (
@@ -1676,9 +2317,9 @@ export default function App() {
                 </div>
 
                 {!panels.trackSectionCollapsed && (
-                  <div className="grid grid-cols-1 xl:grid-cols-12 gap-2.5 mt-2 items-stretch">
+                  <div className="grid grid-cols-1 2xl:grid-cols-12 gap-2.5 mt-2 items-stretch">
                     {panels.showTrackMap && (
-                      <div className="xl:col-span-4">
+                      <div className="2xl:col-span-4">
                         <TrackMap2D
                           traces={comparison.traces}
                           corners={comparison.corners}
@@ -1688,7 +2329,7 @@ export default function App() {
                         />
                       </div>
                     )}
-                    <div className={panels.showTrackMap ? 'xl:col-span-8' : 'xl:col-span-12'}>
+                    <div className={panels.showTrackMap ? '2xl:col-span-8' : '2xl:col-span-12'}>
                       <CornerTable
                         corners={comparison.corners}
                         straights={comparison.straights ?? []}
@@ -1724,8 +2365,8 @@ export default function App() {
           )}
         </main>
 
-        {/* Right Sliding Drawer / Collapsed Edge Rail */}
-        {comparison && (
+        {/* Desktop Docked Right Sidebar (KI-Coach) */}
+        {isDesktop && comparison && (
           <div
             className={`shrink-0 h-full overflow-hidden transition-all duration-200 ease-out flex ${
               panels.rightOpen ? 'w-96' : 'w-8'
@@ -1882,7 +2523,7 @@ export default function App() {
 
       {/* Instant Steering-Wheel Command Toast Feedback */}
       {wheelToast && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
+        <div className="fixed bottom-20 md:bottom-4 right-3 sm:right-4 left-3 sm:left-auto z-50 sm:max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
           <div
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
               wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset'
