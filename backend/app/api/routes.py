@@ -23,6 +23,7 @@ from app.auth import (
     AuthSetupRequest,
     CreateUserRequest,
     LoginRequest,
+    RenameUserRequest,
     RigDriverNameRequest,
 )
 from app.coach.car_garage import CarGarageService
@@ -233,7 +234,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.14.4", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.14.5", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -437,6 +438,13 @@ def build_api_router(
     @router.post("/auth/users", response_model=AuthMeResponse)
     def auth_add_user(req: CreateUserRequest, request: Request) -> AuthMeResponse:
         return auth.add_user(req, request)
+
+    @router.patch("/auth/users/{username}", response_model=AuthMeResponse)
+    def auth_rename_user(username: str, req: RenameUserRequest, request: Request) -> AuthMeResponse:
+        me, old_name, new_name = auth.rename_user(username, req.new_username, request)
+        renamed_n = db.rename_driver_label(old_name, new_name)
+        logger.info("Renamed user '%s' -> '%s' (%s session(s) migrated)", old_name, new_name, renamed_n)
+        return me
 
     @router.delete("/auth/users/{username}", response_model=AuthMeResponse)
     def auth_delete_user(username: str, request: Request) -> AuthMeResponse:

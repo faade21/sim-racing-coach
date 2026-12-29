@@ -903,3 +903,20 @@ class Database:
                 """
             )
             return int(cur.rowcount or 0)
+
+    def rename_driver_label(self, old_name: str, new_name: str) -> int:
+        """Migrates all historical sessions from `old_name` to `new_name` (case-insensitive match)."""
+        old_clean = (old_name or "").strip()
+        new_clean = (new_name or "").strip()
+        if not old_clean or not new_clean:
+            return 0
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                UPDATE sessions
+                SET driver_label = ?
+                WHERE lower(trim(driver_label)) = lower(?)
+                """,
+                (new_clean, old_clean),
+            )
+            return int(cur.rowcount or 0)

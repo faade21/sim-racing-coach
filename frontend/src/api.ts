@@ -94,6 +94,12 @@ export const api = {
       body: JSON.stringify({ username, password, role }),
     }),
 
+  authRenameUser: (username: string, new_username: string) =>
+    req<AuthMeResponse>(`/api/auth/users/${encodeURIComponent(username)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ new_username }),
+    }),
+
   authDeleteUser: (username: string) =>
     req<AuthMeResponse>(`/api/auth/users/${encodeURIComponent(username)}`, {
       method: 'DELETE',

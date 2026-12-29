@@ -5,6 +5,7 @@ import {
   Cpu,
   Database,
   KeyRound,
+  Pencil,
   Radio,
   RefreshCw,
   Save,
@@ -63,6 +64,8 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   const [firstAdminPass, setFirstAdminPass] = useState('')
   const [editingPassUser, setEditingPassUser] = useState<string | null>(null)
   const [editingPassValue, setEditingPassValue] = useState('')
+  const [renamingUser, setRenamingUser] = useState<string | null>(null)
+  const [renamingValue, setRenamingValue] = useState('')
   const [newUserName, setNewUserName] = useState('')
   const [newUserPass, setNewUserPass] = useState('')
   const [newUserRole, setNewUserRole] = useState<'spectator' | 'driver'>('spectator')
@@ -561,7 +564,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       }
                       className={`p-2.5 rounded-lg border text-left transition ${
                         cfg.tts_voice_gender === v.id
-                          ? 'bg-amber-500/15 border-amber-400 text-amber-100'
+                          ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
                           : 'bg-carbon-800 border-carbon-700 text-slate-300 hover:border-carbon-600'
                       }`}
                     >
@@ -578,7 +581,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       value={cfg.tts_voice_name}
                       onChange={(e) => setCfg({ ...cfg, tts_voice_name: e.target.value })}
                       placeholder="z.B. Charon, Kore, Fenrir, Puck, Aoede"
-                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-amber-400"
+                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
                     />
                   </div>
                 )}
@@ -622,7 +625,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     type="checkbox"
                     checked={cfg.radio_beep_enabled}
                     onChange={(e) => setCfg({ ...cfg, radio_beep_enabled: e.target.checked })}
-                    className="rounded border-carbon-600 bg-carbon-950 text-amber-400"
+                    className="rounded border-carbon-600 bg-carbon-950 text-cyan-400"
                   />
                   Funk-Startton & Roger-Beep mit Squelch-Klick aktivieren
                 </label>
@@ -708,15 +711,15 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
               </div>
 
               {/* Pit Radio Audio Test */}
-              <div className="p-3 rounded-lg bg-amber-500/5 border border-amber-500/30 space-y-2">
+              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
                 <div className="flex items-center justify-between gap-3">
                   <button
                     type="button"
                     onClick={handleTestRadio}
                     disabled={testingRadio}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500/20 border border-amber-400/50 text-amber-200 font-semibold hover:bg-amber-500/30 disabled:opacity-40 transition"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-100 font-semibold hover:border-cyan-400/70 disabled:opacity-40 transition"
                   >
-                    <Volume2 className="w-3.5 h-3.5" />
+                    <Volume2 className="w-3.5 h-3.5 text-cyan-400" />
                     {testingRadio ? 'Erzeuge Funkspruch...' : 'Boxenfunk-Probe anhören'}
                   </button>
                   {radioTestResult && (
@@ -1113,7 +1116,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                         setRefreshingGt7(false)
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-semibold hover:bg-cyan-500/30 disabled:opacity-40 transition"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 text-slate-100 border border-carbon-600 text-xs font-semibold hover:border-cyan-400/70 disabled:opacity-40 transition"
                   >
                     <RefreshCw className={`w-3.5 h-3.5 ${refreshingGt7 ? 'animate-spin' : ''}`} />
                     {refreshingGt7 ? 'Aktualisiere...' : 'Jetzt aktualisieren'}
@@ -1332,6 +1335,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     {authInfo.users.map((u) => {
                       const isLastProtectedDriver = u.role === 'driver' && driverCount <= 1 && authInfo.auth_enabled
                       const isEditingPass = editingPassUser === u.username
+                      const isRenaming = renamingUser === u.username
                       return (
                         <div key={u.username} className="py-2 space-y-2">
                           <div className="flex items-center justify-between gap-2">
@@ -1352,6 +1356,32 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                                 type="button"
                                 onClick={() => {
                                   setAuthMsg(null)
+                                  setEditingPassUser(null)
+                                  setEditingPassValue('')
+                                  if (isRenaming) {
+                                    setRenamingUser(null)
+                                    setRenamingValue('')
+                                  } else {
+                                    setRenamingUser(u.username)
+                                    setRenamingValue(u.username)
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition ${
+                                  isRenaming
+                                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                                    : 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/70'
+                                }`}
+                                title={`Benutzernamen von ${u.username} ändern`}
+                              >
+                                <Pencil className="w-3 h-3" />
+                                Umbenennen
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAuthMsg(null)
+                                  setRenamingUser(null)
+                                  setRenamingValue('')
                                   if (isEditingPass) {
                                     setEditingPassUser(null)
                                     setEditingPassValue('')
@@ -1363,7 +1393,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                                 className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition ${
                                   isEditingPass
                                     ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
-                                    : 'bg-carbon-900 text-slate-300 border-carbon-700 hover:border-cyan-400/50 hover:text-cyan-200'
+                                    : 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/70'
                                 }`}
                                 title={`Passwort für ${u.username} ändern`}
                               >
@@ -1398,6 +1428,55 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                               </button>
                             </div>
                           </div>
+
+                          {isRenaming && (
+                            <div className="flex items-center gap-2 pl-2">
+                              <input
+                                type="text"
+                                value={renamingValue}
+                                onChange={(e) => setRenamingValue(e.target.value)}
+                                placeholder={`Neuer Name für ${u.username} (min. 2 Zeichen)`}
+                                className="flex-1 min-w-0 bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-cyan-400"
+                              />
+                              <button
+                                type="button"
+                                disabled={
+                                  renamingValue.trim().length < 2 || renamingValue.trim() === u.username
+                                }
+                                onClick={async () => {
+                                  setAuthMsg(null)
+                                  const nextName = renamingValue.trim()
+                                  try {
+                                    const updated = await api.authRenameUser(u.username, nextName)
+                                    setAuthInfo(updated)
+                                    setRenamingUser(null)
+                                    setRenamingValue('')
+                                    try {
+                                      const saved = localStorage.getItem('simcoach_last_username_v1')
+                                      if (!saved || saved.toLowerCase() === u.username.toLowerCase()) {
+                                        localStorage.setItem('simcoach_last_username_v1', nextName)
+                                      }
+                                    } catch {
+                                      // ignore storage errors
+                                    }
+                                    setAuthMsg({
+                                      ok: true,
+                                      text: `„${u.username}“ umbenannt zu „${nextName}“ (Sessions übernommen).`,
+                                    })
+                                    await onSaved()
+                                  } catch (err) {
+                                    setAuthMsg({
+                                      ok: false,
+                                      text: err instanceof Error ? err.message : String(err),
+                                    })
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded bg-cyan-500 text-carbon-950 font-semibold hover:bg-cyan-400 disabled:opacity-40 transition shrink-0"
+                              >
+                                Übernehmen
+                              </button>
+                            </div>
+                          )}
 
                           {isEditingPass && (
                             <div className="flex items-center gap-2 pl-2">

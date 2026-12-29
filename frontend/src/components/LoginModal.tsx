@@ -8,19 +8,33 @@ interface Props {
   onLoggedIn: () => Promise<void>
 }
 
+const LAST_USER_KEY = 'simcoach_last_username_v1'
+
 export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLoggedIn }) => {
-  const [username, setUsername] = useState('driver')
+  const [username, setUsername] = useState(() => {
+    try {
+      return localStorage.getItem(LAST_USER_KEY) || ''
+    } catch {
+      return ''
+    }
+  })
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!username.trim() || !password) return
+    const cleanUser = username.trim()
+    if (!cleanUser || !password) return
     setLoading(true)
     setError(null)
     try {
-      await api.authLogin(username.trim(), password)
+      await api.authLogin(cleanUser, password)
+      try {
+        localStorage.setItem(LAST_USER_KEY, cleanUser)
+      } catch {
+        // ignore storage errors
+      }
       await onLoggedIn()
       onClose?.()
     } catch {
@@ -59,7 +73,9 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400"
+              placeholder="z. B. christian"
+              autoComplete="username"
+              className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               autoFocus
             />
           </div>

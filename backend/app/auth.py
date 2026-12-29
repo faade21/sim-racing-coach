@@ -70,6 +70,10 @@ class CreateUserRequest(BaseModel):
     role: Literal["driver", "spectator"] = "spectator"
 
 
+class RenameUserRequest(BaseModel):
+    new_username: str
+
+
 def _hash_password(password: str, salt: str) -> str:
     dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
     return dk.hex()
@@ -416,4 +420,77 @@ class AuthManager:
             if u == key:
                 self._sessions.pop(tok, None)
         self._save()
+        self._save_sessions()
         return self.get_me(request)
+
+    def rename_user(
+        self,
+        old_username: str,
+        new_username: str,
+        request: Request,
+    ) -> tuple[AuthMeResponse, str, str]:
+        """
+        Renames an existing user account cleanly without invalidating active logins.
+        Also updates active_rig_driver, rig_drivers roster, and persisted auth_sessions.json.
+        Returns `(auth_me, old_display_name, new_display_name)`.
+        """
+        st = self._load()
+        if st.auth_enabled:
+            self.require_driver(request)
+
+        old_key = old_username.strip().lower()
+        target = st.users.get(old_key)
+        if not target:
+            raise HTTPException(status_code=404, detail="Benutzer nicht gefunden.")
+
+        new_clean = new_username.strip()[:48]
+        if not new_clean or len(new_clean) < 2:
+            raise HTTPException(status_code=400, detail="Neuer Benutzername (min. 2 Zeichen) erforderlich.")
+
+        new_key = new_clean.lower()
+        if new_key != old_key and new_key in st.users:
+            raise HTTPException(status_code=409, detail=f"Benutzername '{new_clean}' existiert bereits.")
+
+        old_display = target.username
+        updated_user = StoredUser(
+            username=new_clean,
+            role=target.role,
+            salt=target.salt,
+            password_hash=target.password_hash,
+        )
+
+        # Preserve order in dict while updating key & display username
+        new_users: dict[str, StoredUser] = {}
+        for k, u in st.users.items():
+            if k == old_key:
+                new_users[new_key] = updated_user
+            else:
+                new_users[k] = u
+        st.users = new_users
+
+        # Update active rig driver & rig roster without duplicates
+        if st.active_rig_driver.strip().lower() == old_key:
+            st.active_rig_driver = new_clean
+        new_roster: list[str] = []
+        seen_roster: set[str] = set()
+        for d in st.rig_drivers:
+            mapped = new_clean if d.strip().lower() == old_key else d.strip()
+            if mapped and mapped.lower() not in seen_roster:
+                seen_roster.add(mapped.lower())
+                new_roster.append(mapped)
+        st.rig_drivers = new_roster
+
+        # Keep all active login sessions alive under the new username key!
+        sessions = self._load_sessions()
+        sessions_changed = False
+        for tok, (u_key, role, exp) in list(sessions.items()):
+            if u_key == old_key:
+                sessions[tok] = (new_key, role, exp)
+                sessions_changed = True
+        if self._active_driver_key == old_key:
+            self._active_driver_key = new_key
+
+        self._save()
+        if sessions_changed:
+            self._save_sessions()
+        return self.get_me(request), old_display, new_clean

@@ -256,3 +256,87 @@ def test_car_garage_blocks_and_hides_unresolved_numeric_gt7_car_ids(tmp_path: Pa
     assert res["ok"] is False
     assert res["image_url"] is None
     assert "Katalog" in res["message"]
+
+
+def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path: Path, monkeypatch) -> None:
+    from fastapi.testclient import TestClient
+
+    from app.config import settings
+    from app.main import create_app
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # 1. Enable auth with initial account 'driver' + a 2nd account 'spotter'
+        r_cfg = client.put(
+            "/api/auth/config",
+            json={
+                "auth_enabled": True,
+                "allow_public_spectator": True,
+                "driver_username": "driver",
+                "driver_password": "secret",
+            },
+        )
+        assert r_cfg.status_code == 200
+
+        r_login = client.post("/api/auth/login", json={"username": "driver", "password": "secret"})
+        assert r_login.status_code == 200
+        token = r_login.json()["token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        assert (
+            client.post(
+                "/api/auth/users",
+                json={"username": "spotter", "password": "pw2", "role": "spectator"},
+                headers=headers,
+            ).status_code
+            == 200
+        )
+
+        # Seed a historical session belonging to 'driver'
+        db = Database()
+        sid = db.create_session(
+            game="GranTurismo7",
+            track_id="gt7_spa",
+            track_name="Spa",
+            track_length_m=6938.0,
+            car_id="3600",
+            car_model="AMG GT3",
+            driver_label="driver",
+        )
+
+        # 2. Collision with existing 'spotter' must return 409
+        r_dup = client.patch("/api/auth/users/driver", json={"new_username": "Spotter"}, headers=headers)
+        assert r_dup.status_code == 409
+
+        # 3. Rename 'driver' -> 'Christian'
+        r_ren = client.patch("/api/auth/users/driver", json={"new_username": "Christian"}, headers=headers)
+        assert r_ren.status_code == 200
+        me = r_ren.json()
+        assert me["authenticated"] is True
+        assert me["username"] == "Christian"
+        assert me["active_rig_driver"] == "Christian"
+        assert "Christian" in me["rig_drivers"]
+        assert "driver" not in [d.lower() for d in me["rig_drivers"]]
+
+        # Existing token STILL works without re-login!
+        r_me = client.get("/api/auth/me", headers=headers)
+        assert r_me.status_code == 200
+        assert r_me.json()["username"] == "Christian"
+
+        # Historical session migrated cleanly!
+        sess = db.get_session(sid)
+        assert sess is not None and sess.driver_label == "Christian"
+
+        # Case-only rename 'Christian' -> 'christian' succeeds
+        r_case = client.patch("/api/auth/users/Christian", json={"new_username": "christian"}, headers=headers)
+        assert r_case.status_code == 200
+        assert r_case.json()["username"] == "christian"
+        sess2 = db.get_session(sid)
+        assert sess2 is not None and sess2.driver_label == "christian"
+
+        # Old login fails, new login works with unchanged password
+        assert client.post("/api/auth/login", json={"username": "driver", "password": "secret"}).status_code == 401
+        assert client.post("/api/auth/login", json={"username": "christian", "password": "secret"}).status_code == 200
