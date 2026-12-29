@@ -149,6 +149,29 @@ export const api = {
       message: string
     }>('/api/gt7/catalog/refresh', { method: 'POST' }),
 
+  getTrackDataCatalogStatus: () =>
+    req<{
+      manifest_tracks_count: number
+      cached_tracks_count: number
+      last_checked_utc: string
+      last_updated_utc: string
+      source: string
+      license: string
+      auto_refresh_days: number
+    }>('/api/tracks/catalog'),
+
+  refreshTrackDataCatalog: () =>
+    req<{
+      ok: boolean
+      updated: boolean
+      manifest_tracks_count: number
+      cached_tracks_count: number
+      last_updated_utc: string
+      source: string
+      license: string
+      message: string
+    }>('/api/tracks/catalog/refresh', { method: 'POST' }),
+
   toggleRadio: (enabled: boolean) =>
     req<{ radio_enabled: boolean }>('/api/live/radio', {
       method: 'POST',

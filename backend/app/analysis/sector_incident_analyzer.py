@@ -31,7 +31,22 @@ TRACK_SECTOR_SPLITS: list[tuple[tuple[str, ...], tuple[float, float]]] = [
 ]
 
 
-def lookup_sector_splits(track_id: str, track_name: str) -> tuple[float, float]:
+def lookup_sector_splits(track_id: str, track_name: str, game: str = "") -> tuple[float, float]:
+    # Prefer locally cached official sector markers from lovely-track-data when present (0ms, no network)
+    try:
+        from app.analysis.lovely_track_data import lookup_lovely_track_data
+
+        official = lookup_lovely_track_data(
+            game=game,
+            track_id=track_id,
+            track_name=track_name,
+            allow_network=False,
+        )
+        if official is not None and official.sector_splits is not None:
+            return official.sector_splits
+    except Exception:
+        pass
+
     haystack = f"{track_id} {track_name}".lower()
     for aliases, splits in TRACK_SECTOR_SPLITS:
         if any(alias in haystack for alias in aliases):

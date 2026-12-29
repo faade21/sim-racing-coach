@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
 from app.analysis.gt7_catalog import get_gt7_catalog_status, refresh_gt7_catalog
+from app.analysis.lovely_track_data import get_lovely_track_data_status, refresh_lovely_track_data
 from app.auth import (
     ActiveRigDriverRequest,
     AuthManager,
@@ -232,7 +233,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.13.2", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.14.0", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -404,6 +405,16 @@ def build_api_router(
             backfilled = db.backfill_gt7_sessions()
         res["backfilled_sessions"] = backfilled
         return res
+
+    @router.get("/tracks/catalog")
+    def track_data_catalog_status(request: Request) -> dict:
+        auth.require_read_access(request)
+        return get_lovely_track_data_status()
+
+    @router.post("/tracks/catalog/refresh")
+    def track_data_catalog_refresh(request: Request) -> dict:
+        auth.require_driver(request)
+        return refresh_lovely_track_data(force=True)
 
     # --- Auth & Spectator / Driver Mode ---
     @router.get("/auth/me", response_model=AuthMeResponse)

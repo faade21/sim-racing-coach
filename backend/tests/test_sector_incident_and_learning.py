@@ -820,10 +820,14 @@ def test_gt7_s3_pitstop_detected_as_pit_in_and_pb_lap_never_outlier():
     )
     assert src == "trace"
     assert s1 is not None and s2 is not None and s3 is not None
-    # Brands Hatch splits (0.310, 0.665) on uniform trace -> ~27.6s / ~31.6s / ~29.8s (NOT inflated by +6.5s!)
-    assert 26.5 < s1 < 28.8
-    assert 30.5 < s2 < 32.8
-    assert 28.5 < s3 < 31.0
+    # Verify +6.5s pause spike was scrubbed: S1/S2/S3 must match clean track sector proportions on 89.0s lap!
+    from app.analysis.sector_incident_analyzer import lookup_sector_splits
+
+    f1, f2 = lookup_sector_splits("brands_hatch_gp", "Brands Hatch GP")
+    assert abs((s1 + s2 + s3) - 89.0) < 0.05
+    assert abs(s1 - 89.0 * f1) < 0.5
+    assert abs(s2 - 89.0 * (f2 - f1)) < 0.5
+    assert abs(s3 - 89.0 * (1.0 - f2)) < 0.5
 
 
 def test_gt7_practice_no_fuel_burn_and_start_finish_spin_never_false_pit():

@@ -22,7 +22,10 @@ Ein simulatorunabhängiger **KI-Renningenieur, Telemetrie-Analyst und Live-Pitwa
 - **Deterministische 2-Meter-Distanzanalyse & Live-Follow:** Jede Runde wird auf ein exaktes 2-m-Distanzraster resampled (inkl. 3D-Koordinaten-Fallback & Rolling-Start-Trimming für GT7) und lokal in **SQLite + Apache Parquet** gespeichert.
 - **Virtuelle 2-m-Sektoren & Purple Sectors:** Exakte S1/S2/S3-Splits (über räumliche FIA-Zeitmesslinien), **Purple Sectors** (`fuchsia` exklusiv für Session-Best-Sektoren) und **theoretische Bestzeit**.
 - **Ortsunabhängige Boxen- & Vorfall-Erkennung:** Erkennt Dreher (`DREHER`), Abflüge (`ABFLUG`), Einzel-Sektor-Ausreißer (`AUSREISSER`) sowie Boxenfahrten (`BOX IN`, `BOX OUT`, `BOX IN/OUT` auch bei mittigen Boxengassen wie *Eiger Nordwand*, bereits auf Runde 1 ohne Referenzrunde, und inkl. GT7-Renn-Cutscene-Schutz).
-- **Kurven-, Geraden-, Gang- & Schaltdrehzahl-Analyse:** Bremspunkt-Versatz (m), Coasting-Dauer (s), Trail-Braking-Score, Apex-/Exit-Speed, Apex-Gang, Min-RPM, Geraden-Topspeed, Vollgasanteil und Schaltdrehzahl-Verluste + **PB-Selbstcheck**.
+- **Kurven-, Geraden-, Gang- & Schaltdrehzahl-Analyse (2-Stufen-Kurven-Engine):**
+  - **Stufe 1 (Echte Strecken):** Übernimmt 100 % offizielle Kurvennummern, Kurvennamen, benannte Geraden & Sektor-Marker aus [Lovely-Sim-Racing/lovely-track-data](https://github.com/Lovely-Sim-Racing/lovely-track-data) (inkl. lokalem Cache in `data/track_data/` und Cross-Sim-Matching für ACC, iRacing, LMU & echte GT7-Strecken).
+  - **Stufe 2 (Phantasiestrecken & unbekannte Layouts, z. B. *Eiger Nordwand*):** Kombinierter **2D-Krümmungs- (`pos_x/pos_z`) + Geschwindigkeits-Detektor** mit streckenlängen-abhängigem Mindestabstand.
+  - Analysiert pro Kurve Bremspunkt-Versatz (m), Coasting-Dauer (s), Trail-Braking-Score, Apex-/Exit-Speed, Apex-Gang, Min-RPM sowie Geraden-Topspeed, Vollgasanteil, Schaltdrehzahl-Verluste & **PB-Selbstcheck**.
 - **5 gekoppelte Telemetrie-Kanäle & 2D-Streckenkarte:** Zeit-Delta, Speed, Gas/Bremse + ABS/TC, Gang/Drehzahl und Lenkwinkel mit Synchron-Zoom & Kurven-Fokus.
 - **Session-Picker-Overlay & Referenz-Bibliothek:** Schnelle Filter nach Spiel, Fahrer, Strecke, Fahrzeug und Zeitraum (inkl. Kalender); eigene PBs oder importierte `.coachlap.json`-Runden lassen sich mit Setup-/Reifen-Notizen in der **Referenz-Bibliothek** verwalten.
 - **KI-Fahrzeug-Garage:** Generiert auf Wunsch pro Fahrzeug genau **einmalig** ein Showroom-Bild (`data/car_images/`).
@@ -190,4 +193,5 @@ powershell -ExecutionPolicy Bypass -File .\simhub-plugin\build_and_install.ps1
 - Lokale Geheimnisse & Nutzerdaten (`.env`, `data/auth.json`, `data/ai_settings.json`, `data/gt7_udp_settings.json`, `data/coach.db`, Telemetrie-Parquets, Audio- & Fahrzeugbild-Cache) sind über `.gitignore` und `.dockerignore` strikt ausgeschlossen.
 - Im LAN-Betrieb schützt der optionale **Beobachter- & Login-Modus** alle Einstellungen und kostenpflichtigen KI-Endpunkte über gehashte Passwörter (PBKDF2-SHA256) und Bearer-Tokens.
 - GT7 Fahrzeug- und Streckensignaturen basieren auf dem Open-Source-Projekt *gt7-datalogger* (MIT-Lizenz).
+- Offizielle Strecken-, Kurven- & Sektordaten realer Rennstrecken werden optional zur Laufzeit von [Lovely-Sim-Racing/lovely-track-data](https://github.com/Lovely-Sim-Racing/lovely-track-data) (Lizenz: **CC BY-NC-SA 4.0**, *Lovely Sim Racing*) geladen und lokal in `data/track_data/` gecacht.
 - *Inoffizielles Community-Projekt – nicht verbunden mit Sony Interactive Entertainment / Polyphony Digital, Kunos Simulazioni, iRacing, Studio 397 oder SimHub.*

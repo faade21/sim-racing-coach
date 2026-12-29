@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 
 from app.analysis.corner_detector import CornerSegment, detect_corners
+from app.analysis.lovely_track_data import LovelyTrackData, lookup_lovely_track_data
 from app.analysis.sector_incident_analyzer import build_sector_summary
 from app.analysis.trace_alignment import align_lap_spatially_to_reference
 from app.models import (
@@ -276,6 +277,7 @@ def _analyze_straights(
     ref_df: pd.DataFrame,
     corners_seg: list[CornerSegment],
     is_self_analysis: bool,
+    official_track: Optional[LovelyTrackData] = None,
 ) -> list[StraightAnalysis]:
     """
     Analyzes long full-throttle straights (>= 260m) between corners to distinguish:
@@ -313,9 +315,22 @@ def _analyze_straights(
             candidates.append((last_e, len(dist) - 1, f"{corners_seg[-1].name} → Ziel"))
 
     results: list[StraightAnalysis] = []
+    total_dist = max(float(dist[-1]), 1.0)
     for idx_1, (s, e, name) in enumerate(candidates, start=1):
         sl = slice(s, e + 1)
         length_m = float(dist[e] - dist[s])
+        # Use official named straight (e.g. "Kemmel Straight") when it overlaps this segment
+        if official_track and official_track.straights:
+            mid_pct = (0.5 * (float(dist[s]) + float(dist[e]))) / total_dist
+            for st in official_track.straights:
+                if st.start_pct <= st.end_pct:
+                    if st.start_pct - 0.03 <= mid_pct <= st.end_pct + 0.03:
+                        name = st.name
+                        break
+                else:
+                    if mid_pct >= st.start_pct - 0.03 or mid_pct <= st.end_pct + 0.03:
+                        name = st.name
+                        break
         # Only count genuine acceleration/straight segments (at least 60% full throttle on ref)
         r_full_pct = float(np.mean(r_throt[sl] >= 92.0) * 100.0)
         if r_full_pct < 55.0:
@@ -438,6 +453,14 @@ def analyze_lap_comparison(
         ref_df,
         track_id=session.track_id,
         track_name=session.track_name,
+        game=session.game,
+    )
+    official_track = lookup_lovely_track_data(
+        game=session.game,
+        track_id=session.track_id,
+        track_name=session.track_name,
+        track_length_m=float(dist[-1]) if len(dist) else 0.0,
+        allow_network=False,
     )
     corner_results: list[CornerAnalysis] = []
 
@@ -602,6 +625,7 @@ def analyze_lap_comparison(
         ref_df=ref_df,
         corners_seg=corners_seg,
         is_self_analysis=is_self_analysis,
+        official_track=official_track,
     )
 
     # Downsample traces slightly for crisp, super-fast frontend charts (~1400-1800 points max)

@@ -80,6 +80,18 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   const [refreshingGt7, setRefreshingGt7] = useState(false)
   const [gt7Msg, setGt7Msg] = useState<{ ok: boolean; text: string } | null>(null)
 
+  const [trackCatalog, setTrackCatalog] = useState<{
+    manifest_tracks_count: number
+    cached_tracks_count: number
+    last_checked_utc: string
+    last_updated_utc: string
+    source: string
+    license: string
+    auto_refresh_days: number
+  } | null>(null)
+  const [refreshingTracks, setRefreshingTracks] = useState(false)
+  const [tracksMsg, setTracksMsg] = useState<{ ok: boolean; text: string } | null>(null)
+
   const [gt7Udp, setGt7Udp] = useState<GT7UDPStatus | null>(null)
   const [gt7UdpDirty, setGt7UdpDirty] = useState(false)
 
@@ -87,6 +99,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
     api.getAISettings().then(setCfg).catch(() => {})
     api.authMe().then(setAuthInfo).catch(() => {})
     api.getGT7CatalogStatus().then(setGt7Catalog).catch(() => {})
+    api.getTrackDataCatalogStatus().then(setTrackCatalog).catch(() => {})
     api.getGT7UDPSettings().then(setGt7Udp).catch(() => {})
   }, [])
 
@@ -1131,6 +1144,76 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                 {gt7Msg && (
                   <div className={`text-[11px] ${gt7Msg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
                     {gt7Msg.text}
+                  </div>
+                )}
+              </div>
+
+              {/* Official Circuit Corner & Sector Database (Lovely-Sim-Racing/lovely-track-data) */}
+              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Database className="w-4 h-4 text-cyan-400" />
+                    <div>
+                      <div className="font-semibold text-slate-100">
+                        Offizielle Strecken- &amp; Kurvendaten (ACC / iRacing / LMU / GT7)
+                      </div>
+                      <div className="text-[10px] text-slate-400">
+                        Exakte Kurvennummern, Namen &amp; Sektoren • Quelle: Lovely Sim Racing (CC BY-NC-SA 4.0)
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={refreshingTracks}
+                    onClick={async () => {
+                      setRefreshingTracks(true)
+                      setTracksMsg(null)
+                      try {
+                        const res = await api.refreshTrackDataCatalog()
+                        const st = await api.getTrackDataCatalogStatus()
+                        setTrackCatalog(st)
+                        setTracksMsg({ ok: res.ok, text: res.message })
+                        if (res.ok) await onSaved()
+                      } catch (err) {
+                        setTracksMsg({
+                          ok: false,
+                          text: `Fehler: ${err instanceof Error ? err.message : String(err)}`,
+                        })
+                      } finally {
+                        setRefreshingTracks(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 text-slate-100 border border-carbon-600 text-xs font-semibold hover:border-cyan-400/70 disabled:opacity-40 transition"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${refreshingTracks ? 'animate-spin' : ''}`} />
+                    {refreshingTracks ? 'Aktualisiere...' : 'Katalog aktualisieren'}
+                  </button>
+                </div>
+
+                {trackCatalog && (
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono tabular-nums">
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">Bekannte Layouts</span>
+                      <span className="text-cyan-300 font-bold">{trackCatalog.manifest_tracks_count || 'On-Demand'}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">Lokal gecacht</span>
+                      <span className="text-cyan-300 font-bold">{trackCatalog.cached_tracks_count}</span>
+                    </div>
+                    <div className="px-2.5 py-1.5 rounded bg-carbon-900 border border-carbon-800">
+                      <span className="text-slate-500 block font-sans text-[10px]">Letztes Update</span>
+                      <span className="text-slate-300">
+                        {trackCatalog.last_updated_utc
+                          ? new Date(trackCatalog.last_updated_utc).toLocaleDateString('de-DE')
+                          : 'Automatisch'}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {tracksMsg && (
+                  <div className={`text-[11px] ${tracksMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {tracksMsg.text}
                   </div>
                 )}
               </div>
