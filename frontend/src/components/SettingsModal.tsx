@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  KeyRound,
   Radio,
   RefreshCw,
   Save,
@@ -52,12 +53,14 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
   const audioRef = useRef<HTMLAudioElement>(null)
 
   const [authInfo, setAuthInfo] = useState<AuthMeResponse | null>(null)
-  const [driverUser, setDriverUser] = useState('driver')
-  const [driverPass, setDriverPass] = useState('')
+  const [firstAdminUser, setFirstAdminUser] = useState('')
+  const [firstAdminPass, setFirstAdminPass] = useState('')
+  const [editingPassUser, setEditingPassUser] = useState<string | null>(null)
+  const [editingPassValue, setEditingPassValue] = useState('')
   const [newUserName, setNewUserName] = useState('')
   const [newUserPass, setNewUserPass] = useState('')
   const [newUserRole, setNewUserRole] = useState<'spectator' | 'driver'>('spectator')
-  const [authMsg, setAuthMsg] = useState<string | null>(null)
+  const [authMsg, setAuthMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const [gt7Catalog, setGt7Catalog] = useState<{
     cars_count: number
@@ -117,6 +120,51 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
     }
   }
 
+  const saveAuthSettings = async (): Promise<boolean> => {
+    if (!authInfo) return false
+    setSaving(true)
+    setSaveMsg(null)
+    setAuthMsg(null)
+    try {
+      const hasDriverAccount = authInfo.users.some((u) => u.role === 'driver')
+      const needsFirstAdmin = authInfo.auth_enabled && !hasDriverAccount
+      if (needsFirstAdmin && (!firstAdminUser.trim() || firstAdminPass.trim().length < 3)) {
+        setSaveMsg('Fehler: Bitte Benutzername & Passwort (min. 3 Zeichen) für das erste Fahrer-Konto angeben.')
+        return false
+      }
+
+      const updated = await api.authConfigure({
+        auth_enabled: authInfo.auth_enabled,
+        allow_public_spectator: authInfo.allow_public_spectator,
+        driver_username: needsFirstAdmin ? firstAdminUser.trim() : undefined,
+        driver_password: needsFirstAdmin ? firstAdminPass.trim() : undefined,
+      })
+
+      if (needsFirstAdmin) {
+        await api.authLogin(firstAdminUser.trim(), firstAdminPass.trim())
+        setFirstAdminUser('')
+        setFirstAdminPass('')
+      }
+      const fresh = await api.authMe()
+      setAuthInfo(fresh || updated)
+      setSaveMsg('Zugangs-Einstellungen gespeichert!')
+      await onSaved()
+      return true
+    } catch (err) {
+      setSaveMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleFooterSave = async () => {
+    if (tab === 'auth') {
+      await saveAuthSettings()
+    } else {
+      await saveCurrent()
+    }
+  }
   const handleTestLLM = async () => {
     await saveCurrent()
     setTestingLLM(true)
@@ -749,181 +797,295 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
             </div>
           )}
 
-          {tab === 'auth' && authInfo && (
+          {tab === 'auth' && authInfo && (() => {
+            const driverCount = authInfo.users.filter((u) => u.role === 'driver').length
+            const hasDriverAccount = driverCount > 0
+            return (
             <div className="space-y-4">
-              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2">
-                <div className="font-semibold text-slate-100">Beobachter- &amp; Login-Modus</div>
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  Wenn aktiviert, können Zuschauer im LAN (z. B. Freunde oder Spotter) Live-Telemetrie, Pitwall und
-                  Auswertungen im <strong>Nur-Lesen-Modus</strong> ansehen, während nur angemeldete <strong>Fahrer</strong>{' '}
-                  Einstellungen ändern, Sessions löschen oder kostenpflichtige KI-Aufrufe auslösen dürfen.
-                </p>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pt-1">
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Fahrer-Benutzername</label>
-                    <input
-                      type="text"
-                      value={driverUser}
-                      onChange={(e) => setDriverUser(e.target.value)}
-                      className="w-full bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Fahrer-Passwort setzen / ändern</label>
-                    <input
-                      type="password"
-                      value={driverPass}
-                      onChange={(e) => setDriverPass(e.target.value)}
-                      placeholder="Neues Passwort (optional)"
-                      className="w-full bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
-                    />
-                  </div>
+              {/* Block 1: Zugriffsschutz (nur Checkboxen + ggf. Ersteinrichtung wenn noch kein Fahrer-Konto existiert) */}
+              <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-700 space-y-3">
+                <div>
+                  <div className="font-semibold text-slate-100">Zugriffsschutz im Netzwerk (LAN)</div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed mt-0.5">
+                    Schützt Einstellungen, Sessions und kostenpflichtige KI-Aufrufe vor fremden Geräten im Netzwerk.
+                    Zuschauer (z. B. Freunde oder Spotter) können optional im <strong>Nur-Lesen-Modus</strong> zusehen.
+                  </p>
                 </div>
 
-                <div className="space-y-1.5 pt-2">
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-200">
+                <div className="space-y-2 pt-0.5">
+                  <label className="flex items-start gap-2.5 cursor-pointer text-slate-100">
                     <input
                       type="checkbox"
                       checked={authInfo.auth_enabled}
-                      onChange={(e) => setAuthInfo({ ...authInfo, auth_enabled: e.target.checked })}
-                      className="rounded border-carbon-600 bg-carbon-900 text-cyan-400"
+                      onChange={(e) => {
+                        setSaveMsg(null)
+                        setAuthInfo({ ...authInfo, auth_enabled: e.target.checked })
+                      }}
+                      className="mt-0.5 rounded border-carbon-600 bg-carbon-900 text-cyan-400"
                     />
-                    Login-Schutz / Beobachter-Modus aktivieren
+                    <span>
+                      <strong className="block">Login-Schutz aktivieren</strong>
+                      <span className="text-[11px] text-slate-400">
+                        Nur angemeldete Fahrer / Admins dürfen Änderungen vornehmen oder KI-Funktionen auslösen.
+                      </span>
+                    </span>
                   </label>
-                  <label className="flex items-center gap-2 cursor-pointer text-slate-300">
+
+                  <label
+                    className={`flex items-start gap-2.5 pl-6 transition ${
+                      authInfo.auth_enabled ? 'cursor-pointer text-slate-200' : 'opacity-45 cursor-not-allowed text-slate-400'
+                    }`}
+                  >
                     <input
                       type="checkbox"
+                      disabled={!authInfo.auth_enabled}
                       checked={authInfo.allow_public_spectator}
-                      onChange={(e) => setAuthInfo({ ...authInfo, allow_public_spectator: e.target.checked })}
-                      className="rounded border-carbon-600 bg-carbon-900 text-cyan-400"
+                      onChange={(e) => {
+                        setSaveMsg(null)
+                        setAuthInfo({ ...authInfo, allow_public_spectator: e.target.checked })
+                      }}
+                      className="mt-0.5 rounded border-carbon-600 bg-carbon-900 text-cyan-400"
                     />
-                    Beobachter ohne Passwort zulassen (Read-Only im LAN)
+                    <span>
+                      <strong className="block">Beobachter ohne Passwort zulassen (Nur-Lesen)</strong>
+                      <span className="text-[11px] text-slate-400">
+                        Andere Geräte im LAN sehen Live-Telemetrie &amp; Pitwall ohne Login, können aber nichts verändern.
+                      </span>
+                    </span>
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between pt-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      setAuthMsg(null)
-                      try {
-                        const updated = await api.authConfigure({
-                          auth_enabled: authInfo.auth_enabled,
-                          allow_public_spectator: authInfo.allow_public_spectator,
-                          driver_username: driverUser,
-                          driver_password: driverPass || undefined,
-                        })
-                        if (driverPass) {
-                          // Automatically sign in the driver right after setting password
-                          await api.authLogin(driverUser, driverPass)
-                          setDriverPass('')
-                        }
-                        const fresh = await api.authMe()
-                        setAuthInfo(fresh || updated)
-                        setAuthMsg('Zugangs-Einstellungen gespeichert!')
-                        await onSaved()
-                      } catch (err) {
-                        setAuthMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
-                      }
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-cyan-500 text-carbon-950 font-semibold hover:bg-cyan-400 transition"
-                  >
-                    Zugang speichern
-                  </button>
-                  {authMsg && <span className="text-[11px] text-emerald-400">{authMsg}</span>}
-                </div>
+                {/* Only shown during very first setup when NO driver/admin account exists yet */}
+                {authInfo.auth_enabled && !hasDriverAccount && (
+                  <div className="p-3 rounded-lg bg-cyan-500/10 border border-cyan-500/35 space-y-2">
+                    <div className="text-[11px] font-bold text-cyan-200">
+                      Erstes Fahrer-/Admin-Konto anlegen (für Login-Schutz erforderlich)
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-slate-300 font-semibold mb-1">Benutzername</label>
+                        <input
+                          type="text"
+                          value={firstAdminUser}
+                          onChange={(e) => setFirstAdminUser(e.target.value)}
+                          placeholder="z. B. christian"
+                          className="w-full bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-slate-300 font-semibold mb-1">Passwort (min. 3 Zeichen)</label>
+                        <input
+                          type="password"
+                          value={firstAdminPass}
+                          onChange={(e) => setFirstAdminPass(e.target.value)}
+                          placeholder="Passwort festlegen"
+                          className="w-full bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
-              {/* User Accounts List */}
-              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2.5">
-                <div className="font-semibold text-slate-100">Konten ({authInfo.users.length})</div>
-                <div className="divide-y divide-carbon-800">
-                  {authInfo.users.map((u) => (
-                    <div key={u.username} className="py-1.5 flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-slate-100">{u.username}</span>
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                            u.role === 'driver'
-                              ? 'bg-cyan-500/20 text-cyan-300'
-                              : 'bg-carbon-800 text-slate-400'
-                          }`}
-                        >
-                          {u.role === 'driver' ? 'FAHRER / ADMIN' : 'BEOBACHTER'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            const updated = await api.authDeleteUser(u.username)
-                            setAuthInfo(updated)
-                          } catch (err) {
-                            setAuthMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
-                          }
-                        }}
-                        className="p-1 text-slate-500 hover:text-rose-400"
-                        title="Benutzer löschen"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
+              {/* Block 2: Benutzerkonten (eine einzige, zentrale Kontenverwaltung inkl. Passwort-Ändern) */}
+              <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-700 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="font-semibold text-slate-100">
+                    Benutzerkonten ({authInfo.users.length})
+                  </div>
+                  {authMsg && (
+                    <span className={`text-[11px] ${authMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {authMsg.text}
+                    </span>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-4 gap-2 pt-2 border-t border-carbon-800">
-                  <input
-                    type="text"
-                    value={newUserName}
-                    onChange={(e) => setNewUserName(e.target.value)}
-                    placeholder="Neuer Name (z. B. spotter)"
-                    className="bg-carbon-900 border border-carbon-700 rounded px-2 py-1 text-slate-100"
-                  />
-                  <input
-                    type="password"
-                    value={newUserPass}
-                    onChange={(e) => setNewUserPass(e.target.value)}
-                    placeholder="Passwort"
-                    className="bg-carbon-900 border border-carbon-700 rounded px-2 py-1 text-slate-100"
-                  />
-                  <select
-                    value={newUserRole}
-                    onChange={(e) => setNewUserRole(e.target.value as 'spectator' | 'driver')}
-                    className="bg-carbon-900 border border-carbon-700 rounded px-2 py-1 text-slate-100"
-                  >
-                    <option value="spectator">Beobachter</option>
-                    <option value="driver">Fahrer / Admin</option>
-                  </select>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      if (!newUserName.trim() || !newUserPass.trim()) return
-                      try {
-                        const updated = await api.authCreateUser(newUserName.trim(), newUserPass.trim(), newUserRole)
-                        setAuthInfo(updated)
-                        setNewUserName('')
-                        setNewUserPass('')
-                        setAuthMsg('Konto angelegt!')
-                      } catch (err) {
-                        setAuthMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
-                      }
-                    }}
-                    className="inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded bg-carbon-800 border border-carbon-600 text-slate-200 hover:border-cyan-400"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                    Anlegen
-                  </button>
+                {authInfo.users.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 py-1">
+                    Noch keine Konten angelegt. Unten kannst du Fahrer- oder Beobachter-Konten anlegen.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-carbon-800">
+                    {authInfo.users.map((u) => {
+                      const isLastProtectedDriver = u.role === 'driver' && driverCount <= 1 && authInfo.auth_enabled
+                      const isEditingPass = editingPassUser === u.username
+                      return (
+                        <div key={u.username} className="py-2 space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="font-mono font-semibold text-slate-100 truncate">{u.username}</span>
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                                  u.role === 'driver'
+                                    ? 'bg-cyan-500/20 text-cyan-300'
+                                    : 'bg-carbon-800 text-slate-400'
+                                }`}
+                              >
+                                {u.role === 'driver' ? 'FAHRER / ADMIN' : 'BEOBACHTER'}
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAuthMsg(null)
+                                  if (isEditingPass) {
+                                    setEditingPassUser(null)
+                                    setEditingPassValue('')
+                                  } else {
+                                    setEditingPassUser(u.username)
+                                    setEditingPassValue('')
+                                  }
+                                }}
+                                className={`inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] border transition ${
+                                  isEditingPass
+                                    ? 'bg-cyan-500/20 text-cyan-200 border-cyan-500/40'
+                                    : 'bg-carbon-900 text-slate-300 border-carbon-700 hover:border-cyan-400/50 hover:text-cyan-200'
+                                }`}
+                                title={`Passwort für ${u.username} ändern`}
+                              >
+                                <KeyRound className="w-3 h-3" />
+                                Passwort
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isLastProtectedDriver}
+                                onClick={async () => {
+                                  setAuthMsg(null)
+                                  try {
+                                    const updated = await api.authDeleteUser(u.username)
+                                    setAuthInfo(updated)
+                                    setAuthMsg({ ok: true, text: `Konto „${u.username}“ gelöscht.` })
+                                    await onSaved()
+                                  } catch (err) {
+                                    setAuthMsg({
+                                      ok: false,
+                                      text: err instanceof Error ? err.message : String(err),
+                                    })
+                                  }
+                                }}
+                                className="p-1.5 rounded text-slate-500 hover:text-rose-400 disabled:opacity-30 disabled:cursor-not-allowed"
+                                title={
+                                  isLastProtectedDriver
+                                    ? 'Letztes Fahrer-/Admin-Konto kann bei aktivem Login-Schutz nicht gelöscht werden'
+                                    : `Konto ${u.username} löschen`
+                                }
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {isEditingPass && (
+                            <div className="flex items-center gap-2 pl-2">
+                              <input
+                                type="password"
+                                value={editingPassValue}
+                                onChange={(e) => setEditingPassValue(e.target.value)}
+                                placeholder={`Neues Passwort für ${u.username} (min. 3 Zeichen)`}
+                                className="flex-1 min-w-0 bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-cyan-400"
+                              />
+                              <button
+                                type="button"
+                                disabled={editingPassValue.trim().length < 3}
+                                onClick={async () => {
+                                  setAuthMsg(null)
+                                  try {
+                                    const updated = await api.authCreateUser(u.username, editingPassValue.trim(), u.role)
+                                    setAuthInfo(updated)
+                                    setEditingPassUser(null)
+                                    setEditingPassValue('')
+                                    setAuthMsg({ ok: true, text: `Passwort für „${u.username}“ geändert.` })
+                                  } catch (err) {
+                                    setAuthMsg({
+                                      ok: false,
+                                      text: err instanceof Error ? err.message : String(err),
+                                    })
+                                  }
+                                }}
+                                className="px-3 py-1.5 rounded bg-cyan-500 text-carbon-950 font-semibold hover:bg-cyan-400 disabled:opacity-40 transition shrink-0"
+                              >
+                                Übernehmen
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </div>
+                )}
+
+                <div className="pt-2.5 border-t border-carbon-800 space-y-1.5">
+                  <div className="text-[11px] font-semibold text-slate-400">Neues Konto hinzufügen</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                    <input
+                      type="text"
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                      placeholder="Name (z. B. spotter)"
+                      className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
+                    />
+                    <input
+                      type="password"
+                      value={newUserPass}
+                      onChange={(e) => setNewUserPass(e.target.value)}
+                      placeholder="Passwort"
+                      className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
+                    />
+                    <select
+                      value={newUserRole}
+                      onChange={(e) => setNewUserRole(e.target.value as 'spectator' | 'driver')}
+                      className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
+                    >
+                      <option value="spectator">Beobachter</option>
+                      <option value="driver">Fahrer / Admin</option>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={!newUserName.trim() || newUserPass.trim().length < 3}
+                      onClick={async () => {
+                        setAuthMsg(null)
+                        try {
+                          const updated = await api.authCreateUser(
+                            newUserName.trim(),
+                            newUserPass.trim(),
+                            newUserRole
+                          )
+                          setAuthInfo(updated)
+                          setNewUserName('')
+                          setNewUserPass('')
+                          setAuthMsg({ ok: true, text: 'Konto angelegt!' })
+                          await onSaved()
+                        } catch (err) {
+                          setAuthMsg({
+                            ok: false,
+                            text: err instanceof Error ? err.message : String(err),
+                          })
+                        }
+                      }}
+                      className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 rounded bg-carbon-800 border border-carbon-600 text-slate-100 font-semibold hover:border-cyan-400 disabled:opacity-40 transition"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Hinzufügen
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
-          )}
+            )
+          })()}
         </div>
 
-        {/* Footer */}
-        <div className="px-5 py-3 border-t border-carbon-700 bg-carbon-950/60 flex items-center justify-between">
-          <span className="text-xs text-emerald-400">{saveMsg || ''}</span>
-          <div className="flex items-center gap-2">
+        {/* Footer — ONE single Save button matching the active tab (hidden on read-only SimHub tab) */}
+        <div className="px-4 sm:px-5 py-3 border-t border-carbon-700 bg-carbon-950/60 flex items-center justify-between gap-2">
+          <span
+            className={`text-xs truncate ${
+              saveMsg?.startsWith('Fehler') ? 'text-rose-400' : 'text-emerald-400'
+            }`}
+          >
+            {saveMsg || ''}
+          </span>
+          <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={onClose}
@@ -931,15 +1093,17 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
             >
               Schließen
             </button>
-            <button
-              type="button"
-              onClick={saveCurrent}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? 'Speichert...' : 'Speichern'}
-            </button>
+            {tab !== 'simhub' && (
+              <button
+                type="button"
+                onClick={handleFooterSave}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving ? 'Speichert...' : 'Speichern'}
+              </button>
+            )}
           </div>
         </div>
       </div>
