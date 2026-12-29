@@ -1,0 +1,29 @@
+services:
+  sim-racing-coach:
+    # Pull prebuilt multi-arch image from GitHub Container Registry (ghcr.io)
+    # or run `docker compose up -d --build` to build locally from source.
+    image: ghcr.io/faade21/sim-racing-coach:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: sim-racing-coach
+    restart: unless-stopped
+
+    # Host networking gives direct LAN UDP access for:
+    # - TCP 8000: Dashboard & REST/WebSocket API (or behind your SSL Reverse Proxy)
+    # - UDP 20777: SimHub Plugin telemetry & wheel commands (returns feedback to PC on UDP 20778)
+    # - UDP 33740: Native Gran Turismo 7 PlayStation UDP + 1:1 UDP Relay to SimHub
+    network_mode: host
+
+    environment:
+      - TELEMETRY_UDP_HOST=0.0.0.0
+      - TELEMETRY_UDP_PORT=20777
+      - SIMHUB_FEEDBACK_PORT=20778
+      - LOCAL_SERVER_AUDIO=false
+      - TZ=Europe/Berlin
+      # Optional: pass GEMINI_API_KEY here or configure directly in the Dashboard UI
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+
+    volumes:
+      # Persistent storage for coach.db, laps/, car_images/, audio/, auth & GT7 settings
+      - ./data:/app/data

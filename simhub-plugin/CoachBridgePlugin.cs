@@ -3,6 +3,8 @@ using SimHub.Plugins;
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO;
+using System.Media;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -18,12 +20,11 @@ namespace SimRacingCoach.SimHubPlugin
     [PluginAuthor("AI Racing Coach")]
     public class CoachBridgePlugin : IPlugin, IDataPlugin, IWPFSettingsV2
     {
-        private const string TargetHost = "127.0.0.1";
-        private const int TelemetryUdpPort = 20777;
         private const int FeedbackUdpPort = 20778;
         private const int MaxQueueSize = 64;
         private const int MaxCommandQueueSize = 8;
         private const long ActionDebounceMs = 800;
+        private const long StatusHeartbeatIntervalMs = 3000;
         private const double ActiveIntervalMs = 33.0;  // Max ~30 Hz while driving (1 sample per ~2m at 250 km/h)
         private const double IdleIntervalMs = 500.0;   // 2 Hz while parked/stationary
 
@@ -50,6 +51,10 @@ namespace SimRacingCoach.SimHubPlugin
         private string _lastLapTip = string.Empty;
         private string _lastLapDelta = string.Empty;
         private long _lastFeedbackUtcMs;
+        private long _lastStatusHeartbeatMs;
+        private int _lastPlayedAudioSeq;
+        private readonly object _audioPlayLock = new object();
+        private SoundPlayer _activeSoundPlayer;
 
         private Thread _senderThread;
         private Thread _feedbackThread;
@@ -91,12 +96,62 @@ namespace SimRacingCoach.SimHubPlugin
         public void SetRadioMuted(bool muted)
         {
             _radioMuted = muted;
+            if (muted)
+            {
+                StopWindowsAudio();
+            }
             if (Settings != null)
             {
                 Settings.RadioMuted = muted;
                 SaveSettingsNow();
             }
             EnqueueCommand("toggle_radio_mute");
+            EnqueueStatusHeartbeat();
+        }
+
+        public void SetPlayWindowsAudio(bool enabled)
+        {
+            if (Settings != null)
+            {
+                Settings.PlayWindowsAudio = enabled;
+                SaveSettingsNow();
+            }
+            if (!enabled)
+            {
+                StopWindowsAudio();
+            }
+            EnqueueStatusHeartbeat();
+        }
+
+        public void NotifyTargetChanged()
+        {
+            _backendConnected = false;
+            EnqueueStatusHeartbeat();
+        }
+
+        private void EnqueueStatusHeartbeat()
+        {
+            try
+            {
+                string activeGame = string.Empty;
+                if (PluginManager != null && !string.IsNullOrEmpty(PluginManager.GameName))
+                {
+                    activeGame = PluginManager.GameName.Replace("\\", "\\\\").Replace("\"", "\\\"");
+                }
+                bool winAudio = Settings != null && Settings.PlayWindowsAudio;
+                string json = string.Format(
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    "{{\"type\":\"simhub_status\",\"running\":true,\"active_game\":\"{0}\",\"windows_audio_enabled\":{1},\"radio_muted\":{2}}}",
+                    activeGame,
+                    winAudio ? "true" : "false",
+                    _radioMuted ? "true" : "false"
+                );
+                _commandQueue.Enqueue(json);
+                _frameAvailable.Set();
+            }
+            catch
+            {
+            }
         }
 
         private void EnqueueCommand(string commandName)
@@ -153,7 +208,12 @@ namespace SimRacingCoach.SimHubPlugin
             }
             _radioMuted = Settings.RadioMuted;
 
-            SimHub.Logging.Current.Info("AI Racing Coach Bridge: Initializing UDP bridge on port " + TelemetryUdpPort);
+            SimHub.Logging.Current.Info(
+                "AI Racing Coach Bridge: Initializing UDP bridge (" +
+                Settings.GetEffectiveHost() + ":" + Settings.GetEffectiveUdpPort() +
+                ", remote=" + Settings.UseRemoteServer +
+                ", winAudio=" + Settings.PlayWindowsAudio + ")"
+            );
 
             // Overlay properties usable in SimHub Dash Studio
             this.AttachDelegate("Connected", delegate { return IsBackendConnected; });
@@ -206,8 +266,8 @@ namespace SimRacingCoach.SimHubPlugin
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Pit confirm = " + _pitConfirmed);
             });
 
-            // Auto-start the Python backend silently inside SimHub if enabled
-            if (Settings.AutoStartBackend)
+            // Auto-start the Python backend silently inside SimHub ONLY in local mode
+            if (!Settings.UseRemoteServer && Settings.AutoStartBackend)
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -216,6 +276,7 @@ namespace SimRacingCoach.SimHubPlugin
             }
 
             _running = true;
+            EnqueueStatusHeartbeat();
 
             _senderThread = new Thread(SenderLoop);
             _senderThread.IsBackground = true;
@@ -436,6 +497,7 @@ namespace SimRacingCoach.SimHubPlugin
         {
             SaveSettingsNow();
             _running = false;
+            StopWindowsAudio();
             _frameAvailable.Set();
 
             try
@@ -463,21 +525,72 @@ namespace SimRacingCoach.SimHubPlugin
             SimHub.Logging.Current.Info("AI Racing Coach Bridge: Stopped.");
         }
 
+        private IPEndPoint ResolveTargetEndpoint(ref string cachedHost, ref int cachedPort, ref IPEndPoint cachedEp)
+        {
+            string host = Settings != null ? Settings.GetEffectiveHost() : "127.0.0.1";
+            int port = Settings != null ? Settings.GetEffectiveUdpPort() : 20777;
+            if (cachedEp != null && string.Equals(host, cachedHost, StringComparison.OrdinalIgnoreCase) && port == cachedPort)
+            {
+                return cachedEp;
+            }
+            try
+            {
+                IPAddress ip;
+                if (!IPAddress.TryParse(host, out ip))
+                {
+                    IPAddress[] addrs = Dns.GetHostAddresses(host);
+                    for (int i = 0; i < addrs.Length; i++)
+                    {
+                        if (addrs[i].AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            ip = addrs[i];
+                            break;
+                        }
+                    }
+                }
+                if (ip != null)
+                {
+                    cachedHost = host;
+                    cachedPort = port;
+                    cachedEp = new IPEndPoint(ip, port);
+                    return cachedEp;
+                }
+            }
+            catch
+            {
+            }
+            return cachedEp;
+        }
+
         private void SenderLoop()
         {
             using (UdpClient udp = new UdpClient())
             {
-                IPEndPoint endpoint = new IPEndPoint(IPAddress.Parse(TargetHost), TelemetryUdpPort);
+                string cachedHost = string.Empty;
+                int cachedPort = 0;
+                IPEndPoint endpoint = null;
+
                 while (_running)
                 {
+                    long nowMs = UtcNowMs();
+                    if (nowMs - _lastStatusHeartbeatMs >= StatusHeartbeatIntervalMs)
+                    {
+                        _lastStatusHeartbeatMs = nowMs;
+                        EnqueueStatusHeartbeat();
+                    }
+
                     string cmdJson;
                     TelemetryFrame frame;
                     if (_commandQueue.TryDequeue(out cmdJson))
                     {
                         try
                         {
-                            byte[] cmdBytes = Encoding.UTF8.GetBytes(cmdJson);
-                            udp.Send(cmdBytes, cmdBytes.Length, endpoint);
+                            IPEndPoint ep = ResolveTargetEndpoint(ref cachedHost, ref cachedPort, ref endpoint);
+                            if (ep != null)
+                            {
+                                byte[] cmdBytes = Encoding.UTF8.GetBytes(cmdJson);
+                                udp.Send(cmdBytes, cmdBytes.Length, ep);
+                            }
                         }
                         catch
                         {
@@ -488,9 +601,13 @@ namespace SimRacingCoach.SimHubPlugin
                     {
                         try
                         {
-                            byte[] payload = Encoding.UTF8.GetBytes(frame.ToJson());
-                            udp.Send(payload, payload.Length, endpoint);
-                            Interlocked.Increment(ref _sentPacketCount);
+                            IPEndPoint ep = ResolveTargetEndpoint(ref cachedHost, ref cachedPort, ref endpoint);
+                            if (ep != null)
+                            {
+                                byte[] payload = Encoding.UTF8.GetBytes(frame.ToJson());
+                                udp.Send(payload, payload.Length, ep);
+                                Interlocked.Increment(ref _sentPacketCount);
+                            }
                         }
                         catch
                         {
@@ -509,7 +626,8 @@ namespace SimRacingCoach.SimHubPlugin
         {
             try
             {
-                _feedbackClient = new UdpClient(new IPEndPoint(IPAddress.Parse(TargetHost), FeedbackUdpPort));
+                // Bind IPAddress.Any so BOTH local 127.0.0.1 and remote Docker/LAN servers can push feedback!
+                _feedbackClient = new UdpClient(new IPEndPoint(IPAddress.Any, FeedbackUdpPort));
                 IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
 
                 while (_running)
@@ -518,6 +636,10 @@ namespace SimRacingCoach.SimHubPlugin
                     string msg = Encoding.UTF8.GetString(data);
                     _backendConnected = true;
                     _lastFeedbackUtcMs = UtcNowMs();
+
+                    string incomingAudioUrl = null;
+                    int incomingAudioSeq = 0;
+                    string incomingSwitchGame = null;
 
                     string[] lines = msg.Split(new char[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
                     for (int i = 0; i < lines.Length; i++)
@@ -546,12 +668,144 @@ namespace SimRacingCoach.SimHubPlugin
                         {
                             _lastLapDelta = line.Substring(6);
                         }
+                        else if (line.StartsWith("audio_url="))
+                        {
+                            incomingAudioUrl = line.Substring(10).Trim();
+                        }
+                        else if (line.StartsWith("audio_seq="))
+                        {
+                            int parsedSeq;
+                            if (int.TryParse(line.Substring(10).Trim(), out parsedSeq))
+                            {
+                                incomingAudioSeq = parsedSeq;
+                            }
+                        }
+                        else if (line.StartsWith("switch_game="))
+                        {
+                            incomingSwitchGame = line.Substring(12).Trim();
+                        }
+                    }
+
+                    if (!string.IsNullOrEmpty(incomingSwitchGame))
+                    {
+                        HandleRemoteSwitchGame(incomingSwitchGame);
+                    }
+
+                    if (!string.IsNullOrEmpty(incomingAudioUrl) &&
+                        incomingAudioSeq > _lastPlayedAudioSeq &&
+                        Settings != null &&
+                        Settings.PlayWindowsAudio &&
+                        !_radioMuted)
+                    {
+                        _lastPlayedAudioSeq = incomingAudioSeq;
+                        string urlToPlay = incomingAudioUrl;
+                        ThreadPool.QueueUserWorkItem(delegate { PlayRemoteAudioWav(urlToPlay); });
                     }
                 }
             }
             catch
             {
                 // Expected on shutdown when socket is closed
+            }
+        }
+
+        private void HandleRemoteSwitchGame(string gameCode)
+        {
+            try
+            {
+                // Strict alphanumeric whitelist for safety
+                for (int i = 0; i < gameCode.Length; i++)
+                {
+                    char c = gameCode[i];
+                    if (!char.IsLetterOrDigit(c) && c != '_')
+                    {
+                        return;
+                    }
+                }
+                string exePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SimHubWPF.exe");
+                if (!File.Exists(exePath))
+                {
+                    exePath = @"C:\Program Files (x86)\SimHub\SimHubWPF.exe";
+                }
+                if (!File.Exists(exePath))
+                {
+                    return;
+                }
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = exePath;
+                psi.Arguments = "-switchgame " + gameCode;
+                psi.WorkingDirectory = Path.GetDirectoryName(exePath);
+                psi.UseShellExecute = false;
+                Process.Start(psi);
+                SimHub.Logging.Current.Info("AI Racing Coach Bridge: Remote switch_game executed -> " + gameCode);
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("AI Racing Coach Bridge: Remote switch_game failed: " + ex.Message);
+            }
+        }
+
+        private void PlayRemoteAudioWav(string relativeUrl)
+        {
+            try
+            {
+                string host = Settings != null ? Settings.GetEffectiveHost() : "127.0.0.1";
+                int port = Settings != null ? Settings.GetEffectivePort() : 8000;
+                string fullUrl = relativeUrl.StartsWith("http", StringComparison.OrdinalIgnoreCase)
+                    ? relativeUrl
+                    : "http://" + host + ":" + port + (relativeUrl.StartsWith("/") ? relativeUrl : "/" + relativeUrl);
+
+                byte[] wavBytes;
+                using (WebClient wc = new WebClient())
+                {
+                    wavBytes = wc.DownloadData(fullUrl);
+                }
+                if (wavBytes == null || wavBytes.Length < 64 || _radioMuted)
+                {
+                    return;
+                }
+
+                lock (_audioPlayLock)
+                {
+                    StopWindowsAudioLocked();
+                    MemoryStream ms = new MemoryStream(wavBytes);
+                    SoundPlayer sp = new SoundPlayer(ms);
+                    _activeSoundPlayer = sp;
+                    sp.PlaySync();
+                    sp.Dispose();
+                    ms.Dispose();
+                    if (_activeSoundPlayer == sp)
+                    {
+                        _activeSoundPlayer = null;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("AI Racing Coach Bridge: Windows audio playback failed: " + ex.Message);
+            }
+        }
+
+        private void StopWindowsAudio()
+        {
+            lock (_audioPlayLock)
+            {
+                StopWindowsAudioLocked();
+            }
+        }
+
+        private void StopWindowsAudioLocked()
+        {
+            try
+            {
+                if (_activeSoundPlayer != null)
+                {
+                    _activeSoundPlayer.Stop();
+                    _activeSoundPlayer = null;
+                }
+            }
+            catch
+            {
             }
         }
 

@@ -7,8 +7,8 @@ using System.Windows.Threading;
 namespace SimRacingCoach.SimHubPlugin
 {
     /// <summary>
-    /// Native SimHub WPF control panel for managing the AI Coach backend,
-    /// opening the analysis dashboard, and inspecting live UDP telemetry.
+    /// Native SimHub WPF control panel for managing the AI Coach backend (local OR remote/Docker),
+    /// toggling direct Windows pit-radio audio playback, opening the dashboard, and inspecting UDP status.
     /// Written in pure C# WPF so it compiles cleanly with .NET 4.8 csc.exe (zero XAML toolchain issues).
     /// </summary>
     public class CoachSettingsControl : UserControl
@@ -20,10 +20,24 @@ namespace SimRacingCoach.SimHubPlugin
         private readonly TextBox _lanUrlBox;
         private readonly TextBlock _udpStatsText;
         private readonly TextBlock _lastTipText;
+
+        private readonly Button _btnStart;
+        private readonly Button _btnStop;
+        private readonly Button _btnRestart;
+
+        private readonly CheckBox _useRemoteBox;
+        private readonly StackPanel _remotePanel;
+        private readonly TextBox _remoteHostBox;
+        private readonly TextBox _backendPortBox;
+        private readonly TextBox _udpPortBox;
+
+        private readonly StackPanel _localPanel;
         private readonly TextBox _projectRootBox;
         private readonly CheckBox _autoStartBox;
         private readonly CheckBox _stopOnExitBox;
         private readonly CheckBox _allowLanBox;
+
+        private readonly CheckBox _playWinAudioBox;
         private readonly CheckBox _muteRadioBox;
         private readonly TextBox _logBox;
 
@@ -46,7 +60,7 @@ namespace SimRacingCoach.SimHubPlugin
             root.Children.Add(title);
 
             TextBlock subtitle = new TextBlock();
-            subtitle.Text = "Verwaltet das Python Analyse-Backend & Dashboard direkt aus SimHub (ohne PowerShell-Fenster).";
+            subtitle.Text = "Verbindet SimHub bidirektional mit dem lokalen Backend oder einem Remote-/Docker-Server.";
             subtitle.Opacity = 0.75;
             subtitle.Margin = new Thickness(0, 0, 0, 14);
             root.Children.Add(subtitle);
@@ -92,40 +106,44 @@ namespace SimRacingCoach.SimHubPlugin
             btnOpen.Click += delegate
             {
                 SaveFields();
-                if (!BackendProcessManager.IsBackendAvailable(_plugin.Settings.BackendPort))
+                if (!_plugin.Settings.UseRemoteServer &&
+                    !BackendProcessManager.IsBackendAvailable(_plugin.Settings.GetEffectivePort()))
                 {
                     BackendProcessManager.Start(_plugin.Settings);
                 }
-                BackendProcessManager.OpenDashboard(_plugin.Settings.BackendPort);
+                BackendProcessManager.OpenDashboardHost(
+                    _plugin.Settings.GetEffectiveHost(),
+                    _plugin.Settings.GetEffectivePort()
+                );
                 RefreshStatus();
             };
             btnPanel.Children.Add(btnOpen);
 
-            Button btnStart = CreateButton("Backend starten", Color.FromRgb(16, 124, 65));
-            btnStart.Click += delegate
+            _btnStart = CreateButton("Backend starten", Color.FromRgb(16, 124, 65));
+            _btnStart.Click += delegate
             {
                 SaveFields();
                 BackendProcessManager.Start(_plugin.Settings);
                 RefreshStatus();
             };
-            btnPanel.Children.Add(btnStart);
+            btnPanel.Children.Add(_btnStart);
 
-            Button btnStop = CreateButton("Backend stoppen", Color.FromRgb(153, 27, 27));
-            btnStop.Click += delegate
+            _btnStop = CreateButton("Backend stoppen", Color.FromRgb(153, 27, 27));
+            _btnStop.Click += delegate
             {
-                BackendProcessManager.Stop(_plugin.Settings.BackendPort);
+                BackendProcessManager.Stop(_plugin.Settings.GetEffectivePort());
                 RefreshStatus();
             };
-            btnPanel.Children.Add(btnStop);
+            btnPanel.Children.Add(_btnStop);
 
-            Button btnRestart = CreateButton("Neu starten", Color.FromRgb(55, 65, 81));
-            btnRestart.Click += delegate
+            _btnRestart = CreateButton("Neu starten", Color.FromRgb(55, 65, 81));
+            _btnRestart.Click += delegate
             {
                 SaveFields();
                 BackendProcessManager.Restart(_plugin.Settings);
                 RefreshStatus();
             };
-            btnPanel.Children.Add(btnRestart);
+            btnPanel.Children.Add(_btnRestart);
 
             root.Children.Add(btnPanel);
 
@@ -134,23 +152,101 @@ namespace SimRacingCoach.SimHubPlugin
             StackPanel cfgStack = new StackPanel();
 
             TextBlock cfgHeader = new TextBlock();
-            cfgHeader.Text = "Einstellungen";
+            cfgHeader.Text = "Server-Modus & Audio";
             cfgHeader.FontSize = 14;
             cfgHeader.FontWeight = FontWeights.SemiBold;
             cfgHeader.Margin = new Thickness(0, 0, 0, 8);
             cfgStack.Children.Add(cfgHeader);
 
+            _useRemoteBox = new CheckBox();
+            _useRemoteBox.Content = "Remote / Docker-Server verwenden (kein lokales Python-Backend starten)";
+            _useRemoteBox.IsChecked = _plugin.Settings.UseRemoteServer;
+            _useRemoteBox.FontWeight = FontWeights.SemiBold;
+            _useRemoteBox.Margin = new Thickness(0, 0, 0, 8);
+            _useRemoteBox.Checked += delegate { SaveFields(); UpdateModeVisibility(); _plugin.NotifyTargetChanged(); RefreshStatus(); };
+            _useRemoteBox.Unchecked += delegate { SaveFields(); UpdateModeVisibility(); _plugin.NotifyTargetChanged(); RefreshStatus(); };
+            cfgStack.Children.Add(_useRemoteBox);
+
+            // Remote / Docker Server Fields
+            _remotePanel = new StackPanel();
+            _remotePanel.Margin = new Thickness(18, 0, 0, 10);
+
+            Grid remoteGrid = new Grid();
+            remoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+            remoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            remoteGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            StackPanel hostCol = new StackPanel();
+            hostCol.Margin = new Thickness(0, 0, 8, 0);
+            TextBlock hostLbl = new TextBlock { Text = "Docker / Server IP oder Hostname:", Margin = new Thickness(0, 0, 0, 3) };
+            _remoteHostBox = new TextBox
+            {
+                Text = _plugin.Settings.RemoteHost ?? "127.0.0.1",
+                Padding = new Thickness(6, 4, 6, 4),
+                FontFamily = new FontFamily("Consolas")
+            };
+            _remoteHostBox.LostFocus += delegate { SaveFields(); _plugin.NotifyTargetChanged(); RefreshStatus(); };
+            hostCol.Children.Add(hostLbl);
+            hostCol.Children.Add(_remoteHostBox);
+            Grid.SetColumn(hostCol, 0);
+            remoteGrid.Children.Add(hostCol);
+
+            StackPanel portCol = new StackPanel();
+            portCol.Margin = new Thickness(0, 0, 8, 0);
+            TextBlock portLbl = new TextBlock { Text = "HTTP-Port:", Margin = new Thickness(0, 0, 0, 3) };
+            _backendPortBox = new TextBox
+            {
+                Text = _plugin.Settings.GetEffectivePort().ToString(),
+                Padding = new Thickness(6, 4, 6, 4),
+                FontFamily = new FontFamily("Consolas")
+            };
+            _backendPortBox.LostFocus += delegate { SaveFields(); _plugin.NotifyTargetChanged(); RefreshStatus(); };
+            portCol.Children.Add(portLbl);
+            portCol.Children.Add(_backendPortBox);
+            Grid.SetColumn(portCol, 1);
+            remoteGrid.Children.Add(portCol);
+
+            StackPanel udpCol = new StackPanel();
+            TextBlock udpLbl = new TextBlock { Text = "UDP-Port:", Margin = new Thickness(0, 0, 0, 3) };
+            _udpPortBox = new TextBox
+            {
+                Text = _plugin.Settings.GetEffectiveUdpPort().ToString(),
+                Padding = new Thickness(6, 4, 6, 4),
+                FontFamily = new FontFamily("Consolas")
+            };
+            _udpPortBox.LostFocus += delegate { SaveFields(); _plugin.NotifyTargetChanged(); RefreshStatus(); };
+            udpCol.Children.Add(udpLbl);
+            udpCol.Children.Add(_udpPortBox);
+            Grid.SetColumn(udpCol, 2);
+            remoteGrid.Children.Add(udpCol);
+
+            _remotePanel.Children.Add(remoteGrid);
+
+            TextBlock remoteHint = new TextBlock();
+            remoteHint.Text = "Hinweis: SimHub sendet Telemetrie, Lenkrad-Tasten & Status an diese IP und empfaengt Tipps, Spielwechsel & Audio-URLs auf UDP-Port 20778.";
+            remoteHint.FontSize = 11;
+            remoteHint.Opacity = 0.7;
+            remoteHint.TextWrapping = TextWrapping.Wrap;
+            remoteHint.Margin = new Thickness(0, 5, 0, 0);
+            _remotePanel.Children.Add(remoteHint);
+
+            cfgStack.Children.Add(_remotePanel);
+
+            // Local Backend Settings
+            _localPanel = new StackPanel();
+            _localPanel.Margin = new Thickness(0, 0, 0, 8);
+
             TextBlock pathLabel = new TextBlock();
-            pathLabel.Text = "Projekt-Ordner (enthält backend\\ und frontend\\dist\\):";
+            pathLabel.Text = "Projekt-Ordner (enthaelt backend\\ und frontend\\dist\\):";
             pathLabel.Margin = new Thickness(0, 0, 0, 4);
-            cfgStack.Children.Add(pathLabel);
+            _localPanel.Children.Add(pathLabel);
 
             _projectRootBox = new TextBox();
             _projectRootBox.Text = _plugin.Settings.ProjectRoot ?? string.Empty;
             _projectRootBox.Padding = new Thickness(6, 4, 6, 4);
-            _projectRootBox.Margin = new Thickness(0, 0, 0, 10);
+            _projectRootBox.Margin = new Thickness(0, 0, 0, 8);
             _projectRootBox.LostFocus += delegate { SaveFields(); };
-            cfgStack.Children.Add(_projectRootBox);
+            _localPanel.Children.Add(_projectRootBox);
 
             _autoStartBox = new CheckBox();
             _autoStartBox.Content = "Backend automatisch beim SimHub-Start im Hintergrund starten";
@@ -158,7 +254,7 @@ namespace SimRacingCoach.SimHubPlugin
             _autoStartBox.Margin = new Thickness(0, 0, 0, 6);
             _autoStartBox.Checked += delegate { SaveFields(); };
             _autoStartBox.Unchecked += delegate { SaveFields(); };
-            cfgStack.Children.Add(_autoStartBox);
+            _localPanel.Children.Add(_autoStartBox);
 
             _stopOnExitBox = new CheckBox();
             _stopOnExitBox.Content = "Backend automatisch beenden, wenn SimHub geschlossen wird";
@@ -166,16 +262,16 @@ namespace SimRacingCoach.SimHubPlugin
             _stopOnExitBox.Margin = new Thickness(0, 0, 0, 6);
             _stopOnExitBox.Checked += delegate { SaveFields(); };
             _stopOnExitBox.Unchecked += delegate { SaveFields(); };
-            cfgStack.Children.Add(_stopOnExitBox);
+            _localPanel.Children.Add(_stopOnExitBox);
 
             _allowLanBox = new CheckBox();
             _allowLanBox.Content = "Im lokalen Netzwerk erreichbar machen (0.0.0.0 — z. B. fuer Tablet/Zweit-PC, startet Backend neu)";
             _allowLanBox.IsChecked = _plugin.Settings.AllowLanAccess;
-            _allowLanBox.Margin = new Thickness(0, 0, 0, 6);
+            _allowLanBox.Margin = new Thickness(0, 0, 0, 4);
             _allowLanBox.Checked += delegate
             {
                 SaveFields();
-                if (BackendProcessManager.IsBackendAvailable(_plugin.Settings.BackendPort))
+                if (BackendProcessManager.IsBackendAvailable(_plugin.Settings.GetEffectivePort()))
                 {
                     BackendProcessManager.Restart(_plugin.Settings);
                 }
@@ -184,13 +280,24 @@ namespace SimRacingCoach.SimHubPlugin
             _allowLanBox.Unchecked += delegate
             {
                 SaveFields();
-                if (BackendProcessManager.IsBackendAvailable(_plugin.Settings.BackendPort))
+                if (BackendProcessManager.IsBackendAvailable(_plugin.Settings.GetEffectivePort()))
                 {
                     BackendProcessManager.Restart(_plugin.Settings);
                 }
                 RefreshStatus();
             };
-            cfgStack.Children.Add(_allowLanBox);
+            _localPanel.Children.Add(_allowLanBox);
+
+            cfgStack.Children.Add(_localPanel);
+
+            // Audio Controls (available in BOTH Local and Remote/Docker modes!)
+            _playWinAudioBox = new CheckBox();
+            _playWinAudioBox.Content = "Boxenfunk-Audio direkt ueber Windows (SimHub) abspielen (ideal fuer Docker/VR ohne Browser)";
+            _playWinAudioBox.IsChecked = _plugin.Settings.PlayWindowsAudio;
+            _playWinAudioBox.Margin = new Thickness(0, 4, 0, 6);
+            _playWinAudioBox.Checked += delegate { _plugin.SetPlayWindowsAudio(true); RefreshStatus(); };
+            _playWinAudioBox.Unchecked += delegate { _plugin.SetPlayWindowsAudio(false); RefreshStatus(); };
+            cfgStack.Children.Add(_playWinAudioBox);
 
             _muteRadioBox = new CheckBox();
             _muteRadioBox.Content = "Boxenfunk stumm schalten (auch per Lenkrad-Action 'ToggleRadioMute' mappbar)";
@@ -211,7 +318,7 @@ namespace SimRacingCoach.SimHubPlugin
 
             _logBox = new TextBox();
             _logBox.IsReadOnly = true;
-            _logBox.Height = 170;
+            _logBox.Height = 160;
             _logBox.FontFamily = new FontFamily("Consolas");
             _logBox.FontSize = 11;
             _logBox.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
@@ -227,64 +334,111 @@ namespace SimRacingCoach.SimHubPlugin
             _timer = new DispatcherTimer();
             _timer.Interval = TimeSpan.FromSeconds(2);
             _timer.Tick += delegate { RefreshStatus(); };
-            this.Loaded += delegate { RefreshStatus(); if (this.IsVisible) _timer.Start(); };
+            this.Loaded += delegate { UpdateModeVisibility(); RefreshStatus(); if (this.IsVisible) _timer.Start(); };
             this.Unloaded += delegate { _timer.Stop(); };
             this.IsVisibleChanged += delegate
             {
-                if (this.IsVisible) { RefreshStatus(); _timer.Start(); }
+                if (this.IsVisible) { UpdateModeVisibility(); RefreshStatus(); _timer.Start(); }
                 else { _timer.Stop(); }
             };
 
+            UpdateModeVisibility();
             RefreshStatus();
+        }
+
+        private void UpdateModeVisibility()
+        {
+            bool remote = _useRemoteBox.IsChecked == true;
+            _remotePanel.Visibility = remote ? Visibility.Visible : Visibility.Collapsed;
+            _localPanel.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+            _btnStart.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+            _btnStop.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
+            _btnRestart.Visibility = remote ? Visibility.Collapsed : Visibility.Visible;
         }
 
         private void SaveFields()
         {
+            _plugin.Settings.UseRemoteServer = _useRemoteBox.IsChecked == true;
+            _plugin.Settings.RemoteHost = (_remoteHostBox.Text ?? "127.0.0.1").Trim();
+            int parsedPort;
+            if (int.TryParse((_backendPortBox.Text ?? string.Empty).Trim(), out parsedPort) && parsedPort > 0 && parsedPort <= 65535)
+            {
+                _plugin.Settings.BackendPort = parsedPort;
+            }
+            int parsedUdp;
+            if (int.TryParse((_udpPortBox.Text ?? string.Empty).Trim(), out parsedUdp) && parsedUdp > 0 && parsedUdp <= 65535)
+            {
+                _plugin.Settings.TelemetryUdpPort = parsedUdp;
+            }
             _plugin.Settings.ProjectRoot = (_projectRootBox.Text ?? string.Empty).Trim();
             _plugin.Settings.AutoStartBackend = _autoStartBox.IsChecked == true;
             _plugin.Settings.StopBackendOnExit = _stopOnExitBox.IsChecked == true;
             _plugin.Settings.AllowLanAccess = _allowLanBox.IsChecked == true;
+            _plugin.Settings.PlayWindowsAudio = _playWinAudioBox.IsChecked == true;
             _plugin.SaveSettingsNow();
         }
 
         private void RefreshStatus()
         {
-            int port = _plugin.Settings.BackendPort;
-            bool running = BackendProcessManager.IsBackendAvailable(port);
+            string host = _plugin.Settings.GetEffectiveHost();
+            int port = _plugin.Settings.GetEffectivePort();
+            int udpPort = _plugin.Settings.GetEffectiveUdpPort();
 
-            if (running)
+            if (_plugin.Settings.UseRemoteServer)
             {
-                string mode = BackendProcessManager.IsManagedRunning
-                    ? "von SimHub verwaltet, PID " + BackendProcessManager.ManagedPid
-                    : "extern gestartet — klicke 'Neu starten' zum Uebernehmen";
-                _statusBadge.Text = "● Backend AKTIV (" + mode + ")";
-                _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
-            }
-            else if (!string.IsNullOrEmpty(BackendProcessManager.LastError))
-            {
-                _statusBadge.Text = "● Fehler: " + BackendProcessManager.LastError;
-                _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                bool reachable = _plugin.IsBackendConnected || BackendProcessManager.IsHostPortListening(host, port, 180);
+                if (reachable)
+                {
+                    _statusBadge.Text = "● Remote / Docker-Server VERBUNDEN (" + host + ":" + port + ")";
+                    _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                }
+                else
+                {
+                    _statusBadge.Text = "● Remote / Docker-Server NICHT ERREICHBAR (" + host + ":" + port + ")";
+                    _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+                }
+                _lanUrlBox.Text = "Remote Dashboard: http://" + host + ":" + port;
             }
             else
             {
-                _statusBadge.Text = "● Backend GESTOPPT";
-                _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
-            }
+                bool running = BackendProcessManager.IsBackendAvailable(port);
+                if (running)
+                {
+                    string mode = BackendProcessManager.IsManagedRunning
+                        ? "von SimHub verwaltet, PID " + BackendProcessManager.ManagedPid
+                        : "extern gestartet — klicke 'Neu starten' zum Uebernehmen";
+                    _statusBadge.Text = "● Backend AKTIV (" + mode + ")";
+                    _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(52, 211, 153));
+                }
+                else if (!string.IsNullOrEmpty(BackendProcessManager.LastError))
+                {
+                    _statusBadge.Text = "● Fehler: " + BackendProcessManager.LastError;
+                    _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(248, 113, 113));
+                }
+                else
+                {
+                    _statusBadge.Text = "● Backend GESTOPPT";
+                    _statusBadge.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+                }
 
-            if (_plugin.Settings.AllowLanAccess)
-            {
-                string lanIp = BackendProcessManager.GetLocalLanIp();
-                _lanUrlBox.Text = "Lokal: http://127.0.0.1:" + port + "   |   Netzwerk (Tablet/PC): http://" + lanIp + ":" + port;
-            }
-            else
-            {
-                _lanUrlBox.Text = "Nur lokal erreichbar: http://127.0.0.1:" + port + " (LAN-Zugriff deaktiviert)";
+                if (_plugin.Settings.AllowLanAccess)
+                {
+                    string lanIp = BackendProcessManager.GetLocalLanIp();
+                    _lanUrlBox.Text = "Lokal: http://127.0.0.1:" + port + "   |   Netzwerk (Tablet/PC): http://" + lanIp + ":" + port;
+                }
+                else
+                {
+                    _lanUrlBox.Text = "Nur lokal erreichbar: http://127.0.0.1:" + port + " (LAN-Zugriff deaktiviert)";
+                }
             }
 
             _udpStatsText.Text = string.Format(
-                "SimHub UDP-Stream (Port 20777): {0} Pakete gesendet | Backend-Rueckkanal: {1}",
+                "SimHub UDP ({0}:{1}): {2} Pakete | Rueckkanal (Port 20778): {3} | Windows-Ton: {4}",
+                host,
+                udpPort,
                 _plugin.SentPacketCount,
-                _plugin.IsBackendConnected ? "Verbunden" : "Wartet auf Telemetrie"
+                _plugin.IsBackendConnected ? "Verbunden" : "Wartet...",
+                _plugin.Settings.PlayWindowsAudio ? "EIN" : "AUS"
             );
 
             _lastTipText.Text = string.IsNullOrEmpty(_plugin.LastLapTipText)
@@ -295,8 +449,14 @@ namespace SimRacingCoach.SimHubPlugin
             {
                 _muteRadioBox.IsChecked = _plugin.IsRadioMuted;
             }
+            if (_playWinAudioBox.IsChecked != _plugin.Settings.PlayWindowsAudio)
+            {
+                _playWinAudioBox.IsChecked = _plugin.Settings.PlayWindowsAudio;
+            }
 
-            string logs = BackendProcessManager.GetLogsText();
+            string logs = _plugin.Settings.UseRemoteServer
+                ? "[Remote-Modus] Lokales Backend-Log deaktiviert. Logs befinden sich im Docker-Container (docker compose logs -f)."
+                : BackendProcessManager.GetLogsText();
             if (_logBox.Text != logs)
             {
                 _logBox.Text = logs;

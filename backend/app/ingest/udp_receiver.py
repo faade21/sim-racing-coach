@@ -24,7 +24,7 @@ class _TelemetryUDPProtocol(asyncio.DatagramProtocol):
         self.receiver = receiver
 
     def datagram_received(self, data: bytes, addr: tuple[str, int]) -> None:
-        self.receiver.handle_datagram(data)
+        self.receiver.handle_datagram(data, addr)
 
 
 class TelemetryUDPReceiver:
@@ -68,6 +68,12 @@ class TelemetryUDPReceiver:
         self.latest_lap_id: Optional[int] = None
         self.latest_lap_number: int = 0
         self.latest_debrief_lap_id: Optional[int] = None
+
+        # Bidirectional SimHub plugin tracking (supports both local 127.0.0.1 & remote Docker Gaming-PC!)
+        self._simhub_peer_host: str = "127.0.0.1"
+        self._simhub_heartbeat_mono: float = 0.0
+        self._simhub_heartbeat_game: str = ""
+        self._simhub_plugin_audio_enabled: bool = False
 
     def notify_radio_broadcast(
         self,
@@ -143,11 +149,23 @@ class TelemetryUDPReceiver:
         self._wheel_event_message = message
         logger.info("Wheel command #%s [%s]: %s", self._wheel_event_id, kind, message)
 
-    def handle_datagram(self, data: bytes) -> None:
+    def handle_datagram(self, data: bytes, addr: Optional[tuple[str, int]] = None) -> None:
+        if addr and addr[0] and addr[0] != "0.0.0.0":
+            self._simhub_peer_host = addr[0]
         try:
             payload = json.loads(data.decode("utf-8"))
         except Exception as exc:
             logger.debug("Dropped malformed UDP packet: %s", exc)
+            return
+
+        # Periodic SimHub plugin status heartbeat (enables green Top-Bar, game-switch & Windows-audio in Docker!)
+        if payload.get("type") == "simhub_status":
+            self._simhub_heartbeat_mono = time.monotonic()
+            self._simhub_heartbeat_game = str(payload.get("active_game") or "").strip()
+            self._simhub_plugin_audio_enabled = bool(payload.get("windows_audio_enabled", False))
+            if "radio_muted" in payload:
+                self._wheel_radio_muted = bool(payload.get("radio_muted"))
+            self.send_simhub_feedback(tip=None, delta=None)
             return
 
         # Instant wheel command packet (works even in menu/pause/standby!)
@@ -327,18 +345,51 @@ class TelemetryUDPReceiver:
                 last_heartbeat = now
                 self.send_simhub_feedback(tip=None, delta=None)
 
-    def send_simhub_feedback(self, tip: Optional[str] = None, delta: Optional[str] = None) -> None:
+    @property
+    def simhub_peer_host(self) -> str:
+        return self._simhub_peer_host or "127.0.0.1"
+
+    def is_simhub_plugin_online(self) -> bool:
+        return self._simhub_heartbeat_mono > 0.0 and (time.monotonic() - self._simhub_heartbeat_mono) < 10.0
+
+    def get_simhub_plugin_game(self) -> str:
+        return self._simhub_heartbeat_game if self.is_simhub_plugin_online() else ""
+
+    def is_plugin_handling_audio(self) -> bool:
+        return self.is_simhub_plugin_online() and self._simhub_plugin_audio_enabled
+
+    def send_simhub_switch_game(self, game_code: str) -> bool:
+        if not self.is_simhub_plugin_online():
+            return False
+        self.send_simhub_feedback(switch_game=game_code)
+        return True
+
+    def send_simhub_feedback(
+        self,
+        tip: Optional[str] = None,
+        delta: Optional[str] = None,
+        audio_url: Optional[str] = None,
+        audio_seq: Optional[int] = None,
+        switch_game: Optional[str] = None,
+    ) -> None:
         lines: list[str] = ["alive=1"]
         if tip is not None:
             clean_tip = tip.replace("\n", " ").strip()[:180]
             lines.append(f"tip={clean_tip}")
         if delta is not None:
             lines.append(f"delta={delta.strip()}")
+        if audio_url:
+            lines.append(f"audio_url={audio_url.strip()}")
+        if audio_seq is not None and audio_seq > 0:
+            lines.append(f"audio_seq={int(audio_seq)}")
+        if switch_game:
+            lines.append(f"switch_game={switch_game.strip()}")
+        target_host = self._simhub_peer_host if (self._simhub_peer_host and self._simhub_peer_host != "0.0.0.0") else "127.0.0.1"
         try:
             payload = ("\n".join(lines) + "\n").encode("utf-8")
             self._feedback_sock.sendto(
                 payload,
-                (settings.telemetry_udp_host, settings.simhub_feedback_port),
+                (target_host, settings.simhub_feedback_port),
             )
         except OSError:
             pass
@@ -356,7 +407,7 @@ class TelemetryUDPReceiver:
             simhub_connected=connected,
             packets_per_sec=fps,
             total_packets_received=self._total_packets,
-            plugin_installed=SIMHUB_PLUGIN_DLL.exists(),
+            plugin_installed=SIMHUB_PLUGIN_DLL.exists() or self.is_simhub_plugin_online(),
             game=f.game if f else "",
             track_name=live_track,
             car_model=live_car,

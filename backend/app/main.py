@@ -71,11 +71,25 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 priority=item.priority,
                 kind=item.kind,
             )
-            receiver.send_simhub_feedback(tip=item.script, delta=item.delta or item.kind)
+            receiver.send_simhub_feedback(
+                tip=item.script,
+                delta=item.delta or item.kind,
+                audio_url=item.audio_url,
+                audio_seq=receiver.last_radio_seq if item.audio_url else None,
+            )
+
+    def _play_local_audio_if_needed(wav_path: Path) -> bool:
+        if not settings.local_server_audio:
+            return False
+        receiver = receiver_holder[0] if receiver_holder else None
+        # Avoid double audio when the SimHub C# plugin plays radio WAVs directly on Windows!
+        if receiver and receiver.is_plugin_handling_audio():
+            return False
+        return radio.play_wav_locally(wav_path, blocking=True)
 
     radio_queue = PitRadioQueue(
         on_dispatch=_on_radio_item_dispatch,
-        play_fn=lambda p: radio.play_wav_locally(p, blocking=True),
+        play_fn=_play_local_audio_if_needed,
         stop_fn=radio.stop_local_playback,
     )
 
@@ -345,7 +359,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.12.0",
+        version="0.13.0",
         lifespan=lifespan,
     )
     app.add_middleware(

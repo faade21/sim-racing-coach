@@ -146,10 +146,11 @@ class Settings(BaseSettings):
     gemini_tts_model: str = "gemini-2.5-flash-preview-tts"
     gemini_tts_voice: str = "Charon"
 
-    # SimHub UDP bridge
-    telemetry_udp_host: str = "127.0.0.1"
+    # SimHub UDP bridge (0.0.0.0 accepts both local 127.0.0.1 and remote Gaming-PC / Docker SimHub plugins)
+    telemetry_udp_host: str = "0.0.0.0"
     telemetry_udp_port: int = 20777
     simhub_feedback_port: int = 20778
+    local_server_audio: bool = True
 
     # Backend HTTP server
     backend_host: str = "127.0.0.1"

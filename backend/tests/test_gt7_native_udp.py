@@ -405,3 +405,67 @@ def test_gt7_race_pit_cutscene_sets_pit_lane_while_user_pause_does_not(tmp_path:
     curr_f = TelemetryFrame(ts_ms=15000, game="GranTurismo7", track_id="GT7_NATIVE", current_lap=5, completed_laps=4, pos_x=900.0, pos_z=0.0, speed_kmh=78.0, fuel=40.0)
     restarted, reason = slicer._is_session_restart_or_gap(prev_f, curr_f, now_mono=20.0)
     assert restarted is False, f"Unexpected split: {reason}"
+
+
+def test_bidirectional_remote_simhub_heartbeat_audio_and_switch_game(tmp_path: Path, monkeypatch) -> None:
+    # Bind an ephemeral local UDP socket to capture outgoing SimHub feedback packets (normally port 20778)
+    fb_sink = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    fb_sink.bind(("127.0.0.1", 0))
+    fb_sink.settimeout(1.0)
+    fb_port = fb_sink.getsockname()[1]
+
+    try:
+        monkeypatch.setattr(settings, "data_dir", tmp_path)
+        monkeypatch.setattr(settings, "simhub_feedback_port", fb_port)
+        monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+        monkeypatch.setattr(settings, "_gt7_udp_state", None, raising=False)
+
+        db = Database(db_path=tmp_path / "remote.db")
+        slicer = LapSlicer(db=db)
+        udp = TelemetryUDPReceiver(lap_slicer=slicer)
+
+        # 1. Remote SimHub plugin sends simhub_status heartbeat
+        hb = json.dumps(
+            {
+                "type": "simhub_status",
+                "running": True,
+                "active_game": "AssettoCorsaCompetizione",
+                "windows_audio_enabled": True,
+                "radio_muted": False,
+            }
+        ).encode("utf-8")
+        udp.handle_datagram(hb, ("127.0.0.1", 55000))
+
+        assert udp.is_simhub_plugin_online() is True
+        assert udp.get_simhub_plugin_game() == "AssettoCorsaCompetizione"
+        assert udp.is_plugin_handling_audio() is True
+        assert udp.simhub_peer_host == "127.0.0.1"
+
+        # Alive reply must arrive immediately on feedback port
+        pkt1, _ = fb_sink.recvfrom(2048)
+        assert b"alive=1" in pkt1
+
+        # 2. Outgoing pit radio feedback includes audio_url & audio_seq for Windows plugin playback
+        udp.send_simhub_feedback(
+            tip="Box jetzt!",
+            delta="BOX_NOW",
+            audio_url="/api/audio/box_now.wav",
+            audio_seq=7,
+        )
+        pkt2, _ = fb_sink.recvfrom(2048)
+        txt2 = pkt2.decode("utf-8")
+        assert "tip=Box jetzt!" in txt2
+        assert "audio_url=/api/audio/box_now.wav" in txt2
+        assert "audio_seq=7" in txt2
+
+        # 3. Remote switch_game command sent via UDP feedback (Docker mode with no local SimHubWPF.exe)
+        import app.api.routes as routes_mod
+
+        monkeypatch.setattr(routes_mod, "_find_simhub_exe", lambda: None)
+        app = create_app(start_udp=False, seed_demo=False)
+        # Simulate plugin heartbeat directly on the app's receiver via router closure? Test via direct API + helper:
+        assert udp.send_simhub_switch_game("IRacing") is True
+        pkt3, _ = fb_sink.recvfrom(2048)
+        assert "switch_game=IRacing" in pkt3.decode("utf-8")
+    finally:
+        fb_sink.close()

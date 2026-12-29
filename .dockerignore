@@ -1,0 +1,22 @@
+# Never include secrets, runtime databases, local audio/lap caches, or dev environments in Docker images!
+.git
+.github
+.env
+.env.*
+!.env.example
+data/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+backend/.venv/
+backend/tests/
+frontend/node_modules/
+frontend/dist/
+simhub-plugin/
+*.bat
+*.ps1
+*.log
+*.db
+*.sqlite*
+*.parquet
+*.wav

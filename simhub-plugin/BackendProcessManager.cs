@@ -108,12 +108,18 @@ namespace SimRacingCoach.SimHubPlugin
 
         public static bool IsPortListening(int port)
         {
+            return IsHostPortListening("127.0.0.1", port, 120);
+        }
+
+        public static bool IsHostPortListening(string host, int port, int timeoutMs)
+        {
             try
             {
+                string cleanHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
                 using (TcpClient client = new TcpClient())
                 {
-                    IAsyncResult res = client.BeginConnect("127.0.0.1", port, null, null);
-                    bool ok = res.AsyncWaitHandle.WaitOne(120);
+                    IAsyncResult res = client.BeginConnect(cleanHost, port, null, null);
+                    bool ok = res.AsyncWaitHandle.WaitOne(timeoutMs);
                     if (ok && client.Connected)
                     {
                         client.EndConnect(res);
@@ -349,9 +355,15 @@ namespace SimRacingCoach.SimHubPlugin
 
         public static void OpenDashboard(int port)
         {
+            OpenDashboardHost("127.0.0.1", port);
+        }
+
+        public static void OpenDashboardHost(string host, int port)
+        {
             try
             {
-                Process.Start(new ProcessStartInfo("http://127.0.0.1:" + port) { UseShellExecute = true });
+                string cleanHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
+                Process.Start(new ProcessStartInfo("http://" + cleanHost + ":" + port) { UseShellExecute = true });
             }
             catch (Exception ex)
             {

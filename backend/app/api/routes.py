@@ -232,7 +232,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.12.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.13.0", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -313,10 +313,26 @@ def build_api_router(
             )
 
         exe = _find_simhub_exe()
+        plugin_online = receiver.is_simhub_plugin_online()
+        is_remote_plugin = plugin_online and receiver.simhub_peer_host not in ("127.0.0.1", "localhost")
+
+        # Bidirectional Remote/Docker switch: send switch_game over UDP 20778 to the connected SimHub plugin!
+        if (exe is None and plugin_online) or is_remote_plugin:
+            receiver.send_simhub_switch_game(game_code)
+            _simhub_switch_hint["ts"] = time.monotonic()
+            _simhub_switch_hint["game"] = game_code
+            return {
+                "ok": True,
+                "game_code": game_code,
+                "display_name": display_name,
+                "via": "udp_plugin",
+                "message": f"SimHub (Remote-Plugin) wechselt auf {display_name}...",
+            }
+
         if exe is None:
             raise HTTPException(
                 status_code=404,
-                detail="SimHubWPF.exe wurde im Standard-Installationspfad nicht gefunden.",
+                detail="SimHubWPF.exe lokal nicht gefunden und kein Remote-SimHub-Plugin verbunden.",
             )
 
         # Auto-adjust LMU code if SimHub PluginsData uses 'LeMansUltimate' on this machine
@@ -440,12 +456,17 @@ def build_api_router(
         status.gt7_native_connected = gt7_connected
         status.gt7_relay_active = gt7_relay_active
 
-        running = True if (status.simhub_connected and not gt7_connected) else _is_simhub_process_running()
+        plugin_online = receiver.is_simhub_plugin_online()
+        running = True if (plugin_online or (status.simhub_connected and not gt7_connected)) else _is_simhub_process_running()
         status.simhub_running = running
+        if plugin_online:
+            status.plugin_installed = True
         if gt7_connected:
             status.simhub_active_game = "GranTurismo7"
         elif status.simhub_connected and status.game:
             status.simhub_active_game = status.game
+        elif plugin_online and receiver.get_simhub_plugin_game():
+            status.simhub_active_game = receiver.get_simhub_plugin_game()
         elif running and status.plugin_installed:
             status.simhub_active_game = _read_simhub_active_game_from_log()
         else:

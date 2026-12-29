@@ -64,11 +64,16 @@ if ($Install) {
     Write-Host "Installing plugin to $dest ..."
     Copy-Item -Path $outDll -Destination $dest -Force
 
-    # Ensure Windows Firewall allows Private-network access to the Dashboard on TCP 8000 when LAN mode is enabled
+    # Ensure Windows Firewall allows Private-network access to Dashboard (TCP 8000) and Remote/Docker feedback (UDP 20778)
     $ruleName = "AI Racing Sim Coach Dashboard (TCP 8000)"
     if (-not (Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue)) {
         Write-Host "Adding Windows Firewall rule (Private network, TCP 8000)..."
         New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort 8000 -Profile Private -Action Allow | Out-Null
+    }
+    $udpRuleName = "AI Racing Sim Coach Feedback (UDP 20778)"
+    if (-not (Get-NetFirewallRule -DisplayName $udpRuleName -ErrorAction SilentlyContinue)) {
+        Write-Host "Adding Windows Firewall rule (Private network, UDP 20778)..."
+        New-NetFirewallRule -DisplayName $udpRuleName -Direction Inbound -Protocol UDP -LocalPort 20778 -Profile Private -Action Allow | Out-Null
     }
 
     Write-Host "Installed! Restart SimHub and enable 'AI Racing Coach Bridge' under Settings -> Plugins."
