@@ -488,3 +488,49 @@ def test_portable_parquet_path_fallback_between_windows_and_linux(tmp_path: Path
     loaded_from_posix = load_lap_trace(posix_foreign_path)
     assert list(loaded_from_win["speed_kmh"]) == [100.0, 105.0, 110.0]
     assert list(loaded_from_posix["speed_kmh"]) == [100.0, 105.0, 110.0]
+
+
+def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Path, monkeypatch) -> None:
+    import app.api.routes as routes_mod
+    from app.api.routes import build_api_router
+    from app.coach.gemini_coach import GeminiCoachService
+    from app.coach.pit_radio import PitRadioService
+    from app.config import GT7UDPSettingsUpdate
+    from fastapi import FastAPI
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "_gt7_udp_state", None, raising=False)
+    monkeypatch.setattr(routes_mod, "_find_simhub_exe", lambda: None)
+
+    # Enable GT7 native UDP in standby (PS5 not driving on track!)
+    settings.update_gt7_udp_settings(GT7UDPSettingsUpdate(enabled=True, playstation_ip="10.10.30.94"))
+
+    db = Database(db_path=tmp_path / "docker_live.db")
+    slicer = LapSlicer(db=db)
+    udp = TelemetryUDPReceiver(lap_slicer=slicer)
+    gt7 = GT7NativeUDPReceiver(on_frame=udp.inject_external_frame)
+    gt7._cfg = settings.get_gt7_udp_settings()
+
+    # Remote SimHub plugin on Gaming PC reports ACC active via simhub_status heartbeat
+    hb = json.dumps(
+        {
+            "type": "simhub_status",
+            "running": True,
+            "active_game": "AssettoCorsaCompetizione",
+            "windows_audio_enabled": False,
+        }
+    ).encode("utf-8")
+    udp.handle_datagram(hb, ("10.10.10.50", 54321))
+
+    app = FastAPI()
+    app.include_router(build_api_router(db, udp, GeminiCoachService(), PitRadioService(), gt7_udp=gt7))
+    client = TestClient(app)
+
+    resp = client.get("/api/live")
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["simhub_running"] is True
+    assert data["plugin_installed"] is True
+    assert data["gt7_native_enabled"] is True
+    assert data["simhub_active_game"] == "AssettoCorsaCompetizione"

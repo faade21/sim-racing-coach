@@ -961,11 +961,15 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
         gt7DirectReady ||
         (live.plugin_installed && live.simhub_running))
   )
-  const activeSimHubGameRaw = gt7DirectLive
-    ? 'GranTurismo7'
-    : live?.simhub_connected && live?.game
+  const activeSimHubGameRaw =
+    live?.simhub_active_game ||
+    (live?.simhub_connected && live?.game
       ? live.game
-      : live?.simhub_active_game || (gt7DirectReady ? 'GranTurismo7' : '')
+      : gt7DirectLive
+        ? 'GranTurismo7'
+        : gt7DirectReady && !live?.simhub_running
+          ? 'GranTurismo7'
+          : '')
   const activeSimHubGameLabel = formatSimHubGame(activeSimHubGameRaw)
 
   return (

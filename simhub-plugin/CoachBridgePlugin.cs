@@ -8,6 +8,7 @@ using System.Media;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
@@ -55,6 +56,17 @@ namespace SimRacingCoach.SimHubPlugin
         private int _lastPlayedAudioSeq;
         private readonly object _audioPlayLock = new object();
         private SoundPlayer _activeSoundPlayer;
+
+        // Cached active SimHub game detection (works in Standby/Menu even when PluginManager.GameName is empty!)
+        private string _recentSwitchGame = string.Empty;
+        private long _recentSwitchGameUtcMs;
+        private DateTime _simHubLogLastWriteUtc = DateTime.MinValue;
+        private long _simHubLogLastSize = -1;
+        private string _simHubLogCachedGame = string.Empty;
+        private static readonly Regex SimHubLogGameRegex = new Regex(
+            @"(?:\(Re\)Starting\s+([A-Za-z0-9_]+)\s+Game Manager|([A-Za-z0-9_]+)\s+game manager created)",
+            RegexOptions.Compiled
+        );
 
         private Thread _senderThread;
         private Thread _feedbackThread;
@@ -129,15 +141,78 @@ namespace SimRacingCoach.SimHubPlugin
             EnqueueStatusHeartbeat();
         }
 
+        private string ResolveActiveSimHubGame()
+        {
+            // 1. Optimistic hint right after a remote switch_game while SimHub reloads
+            if (!string.IsNullOrEmpty(_recentSwitchGame) && (UtcNowMs() - _recentSwitchGameUtcMs) < 10000)
+            {
+                return _recentSwitchGame;
+            }
+            // 2. Direct SimHub PluginManager.GameName when populated
+            try
+            {
+                if (PluginManager != null && !string.IsNullOrEmpty(PluginManager.GameName))
+                {
+                    return PluginManager.GameName.Trim();
+                }
+            }
+            catch
+            {
+            }
+            // 3. Cached fallback: parse last 64 KB of SimHub\Logs\SimHub.txt (works in Standby/Menu!)
+            try
+            {
+                string logPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"Logs\SimHub.txt");
+                if (!File.Exists(logPath))
+                {
+                    logPath = @"C:\Program Files (x86)\SimHub\Logs\SimHub.txt";
+                }
+                if (File.Exists(logPath))
+                {
+                    FileInfo fi = new FileInfo(logPath);
+                    if (fi.LastWriteTimeUtc == _simHubLogLastWriteUtc && fi.Length == _simHubLogLastSize)
+                    {
+                        return _simHubLogCachedGame;
+                    }
+                    string tail = string.Empty;
+                    using (FileStream fs = new FileStream(logPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        long start = fs.Length > 65536 ? fs.Length - 65536 : 0;
+                        fs.Seek(start, SeekOrigin.Begin);
+                        using (StreamReader sr = new StreamReader(fs, Encoding.UTF8))
+                        {
+                            tail = sr.ReadToEnd();
+                        }
+                    }
+                    MatchCollection matches = SimHubLogGameRegex.Matches(tail);
+                    string found = string.Empty;
+                    if (matches.Count > 0)
+                    {
+                        Match last = matches[matches.Count - 1];
+                        found = !string.IsNullOrEmpty(last.Groups[1].Value)
+                            ? last.Groups[1].Value.Trim()
+                            : last.Groups[2].Value.Trim();
+                    }
+                    _simHubLogLastWriteUtc = fi.LastWriteTimeUtc;
+                    _simHubLogLastSize = fi.Length;
+                    _simHubLogCachedGame = found;
+                    return found;
+                }
+            }
+            catch
+            {
+            }
+            return _simHubLogCachedGame ?? string.Empty;
+        }
+
         private void EnqueueStatusHeartbeat()
         {
             try
             {
-                string activeGame = string.Empty;
-                if (PluginManager != null && !string.IsNullOrEmpty(PluginManager.GameName))
-                {
-                    activeGame = PluginManager.GameName.Replace("\\", "\\\\").Replace("\"", "\\\"");
-                }
+                string resolved = ResolveActiveSimHubGame();
+                string activeGame = string.IsNullOrEmpty(resolved)
+                    ? string.Empty
+                    : resolved.Replace("\\", "\\\\").Replace("\"", "\\\"");
                 bool winAudio = Settings != null && Settings.PlayWindowsAudio;
                 string json = string.Format(
                     System.Globalization.CultureInfo.InvariantCulture,
@@ -737,6 +812,9 @@ namespace SimRacingCoach.SimHubPlugin
                 psi.WorkingDirectory = Path.GetDirectoryName(exePath);
                 psi.UseShellExecute = false;
                 Process.Start(psi);
+                _recentSwitchGame = gameCode;
+                _recentSwitchGameUtcMs = UtcNowMs();
+                EnqueueStatusHeartbeat();
                 SimHub.Logging.Current.Info("AI Racing Coach Bridge: Remote switch_game executed -> " + gameCode);
             }
             catch (Exception ex)

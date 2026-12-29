@@ -311,6 +311,10 @@ class GT7NativeUDPReceiver:
         return self._cfg.enabled and (time.monotonic() - self._last_packet_mono) < 3.0
 
     @property
+    def is_car_on_track(self) -> bool:
+        return self.is_connected and self._car_on_track
+
+    @property
     def is_listening(self) -> bool:
         return self._transport is not None and not self._transport.is_closing()
 

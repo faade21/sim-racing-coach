@@ -232,7 +232,7 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "0.13.0", "gemini_configured": settings.has_valid_ai_key()}
+        return {"status": "ok", "version": "0.13.1", "gemini_configured": settings.has_valid_ai_key()}
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}
@@ -457,14 +457,21 @@ def build_api_router(
         status.gt7_relay_active = gt7_relay_active
 
         plugin_online = receiver.is_simhub_plugin_online()
+        gt7_on_track = gt7_udp.is_car_on_track if gt7_udp is not None else False
         running = True if (plugin_online or (status.simhub_connected and not gt7_connected)) else _is_simhub_process_running()
         status.simhub_running = running
         if plugin_online:
             status.plugin_installed = True
-        if gt7_connected:
+
+        switch_hint_active = (
+            time.monotonic() - float(_simhub_switch_hint["ts"]) < 8.0 and bool(_simhub_switch_hint["game"])
+        )
+        if gt7_connected and (gt7_on_track or not plugin_online):
             status.simhub_active_game = "GranTurismo7"
         elif status.simhub_connected and status.game:
             status.simhub_active_game = status.game
+        elif switch_hint_active:
+            status.simhub_active_game = str(_simhub_switch_hint["game"])
         elif plugin_online and receiver.get_simhub_plugin_game():
             status.simhub_active_game = receiver.get_simhub_plugin_game()
         elif running and status.plugin_installed:
