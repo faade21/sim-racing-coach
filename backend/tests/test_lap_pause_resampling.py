@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from pathlib import Path
+
 import numpy as np
 
 from app.ingest.lap_slicer import LapSlicer
 from app.models import TelemetryFrame
+from app.storage.db import Database
 
 
 def _make_frame(ts_ms: int, sim_t: float, speed_kmh: float) -> TelemetryFrame:
@@ -101,3 +105,154 @@ def test_resample_lap_preserves_genuine_spin_stop_when_frames_keep_streaming() -
     t_before = float(df.loc[df["dist_m"] == 980.0, "lap_time_s"].iloc[0])
     t_after = float(df.loc[df["dist_m"] == 1020.0, "lap_time_s"].iloc[0])
     assert (t_after - t_before) >= 9.0
+
+
+def test_lazy_session_persistence_prevents_empty_gt7_native_ghost_sessions(tmp_path: Path, monkeypatch) -> None:
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = Database(tmp_path / "coach.db")
+    slicer = LapSlicer(db=db)
+
+    async def _run() -> None:
+        base_ts = 1_700_000_000_000
+        # 1. Brief car #3657 presence (aborted before completing Lap 1) -> MUST NOT persist a 0-lap ghost session!
+        for i in range(25):
+            await slicer.process_frame(
+                TelemetryFrame(
+                    ts_ms=base_ts + i * 50,
+                    game="GranTurismo7",
+                    track_id="GT7_NATIVE",
+                    track_name="GT7_NATIVE",
+                    car_id="3657",
+                    car_model="3657",
+                    current_lap=1,
+                    completed_laps=0,
+                    current_lap_time_s=i * 0.05,
+                    speed_kmh=80.0,
+                    pos_x=float(i * 1.1),
+                    pos_z=0.0,
+                )
+            )
+        assert db.list_sessions() == []
+        assert slicer.current_car_model == "3657"
+
+        # 2. Switch to car #3600 and complete 1 real lap (90s, 3000m loop) -> ONLY 1 session persisted!
+        t_start = base_ts + 10_000
+        for i in range(120):
+            ang = (i / 120.0) * 2.0 * np.pi
+            r = 480.0  # circumference ~3016m
+            await slicer.process_frame(
+                TelemetryFrame(
+                    ts_ms=t_start + i * 750,
+                    game="GranTurismo7",
+                    track_id="GT7_NATIVE",
+                    track_name="GT7_NATIVE",
+                    track_length_m=3016.0,
+                    car_id="3600",
+                    car_model="AMG GT3",
+                    current_lap=1,
+                    completed_laps=0,
+                    current_lap_time_s=i * 0.75,
+                    track_pos_pct=i / 120.0,
+                    speed_kmh=120.0,
+                    pos_x=float(r * np.cos(ang)),
+                    pos_z=float(r * np.sin(ang)),
+                )
+            )
+        # Cross Start/Finish into Lap 2
+        lap_id = await slicer.process_frame(
+            TelemetryFrame(
+                ts_ms=t_start + 120 * 750,
+                game="GranTurismo7",
+                track_id="GT7_NATIVE",
+                track_name="GT7_NATIVE",
+                track_length_m=3016.0,
+                car_id="3600",
+                car_model="AMG GT3",
+                current_lap=2,
+                completed_laps=1,
+                current_lap_time_s=0.0,
+                last_lap_time_s=90.0,
+                track_pos_pct=0.01,
+                speed_kmh=120.0,
+                pos_x=480.0,
+                pos_z=0.0,
+            )
+        )
+        assert lap_id is not None
+
+    asyncio.run(_run())
+    sessions = db.list_sessions()
+    assert len(sessions) == 1
+    assert sessions[0].car_id == "3600"
+    assert sessions[0].lap_count == 1
+
+
+def test_cleanup_empty_sessions_removes_orphaned_ghosts_but_keeps_real_sessions(tmp_path: Path) -> None:
+    db = Database(tmp_path / "coach.db")
+    ghost_id = db.create_session(
+        game="GranTurismo7",
+        track_id="GT7_NATIVE",
+        track_name="GT7_NATIVE",
+        track_length_m=0.0,
+        car_id="3657",
+        car_model="3657",
+    )
+    real_id = db.create_session(
+        game="GranTurismo7",
+        track_id="gt7_red_bull_ring",
+        track_name="Red Bull Ring",
+        track_length_m=4318.0,
+        car_id="3600",
+        car_model="AMG GT3",
+    )
+    db.insert_lap(
+        session_id=real_id,
+        lap_number=1,
+        lap_time_s=92.1,
+        s1_s=29.5,
+        s2_s=32.1,
+        s3_s=30.5,
+        is_valid=True,
+        is_outlap=False,
+        is_inlap=False,
+        max_speed_kmh=255.0,
+        avg_tyre_temp_c=70.0,
+        max_tyre_temp_c=78.0,
+        fuel_used=2.1,
+        parquet_path=str(tmp_path / "lap1.parquet"),
+    )
+
+    removed = db.cleanup_empty_sessions()
+    assert removed == 1
+    remaining_ids = [s.id for s in db.list_sessions()]
+    assert ghost_id not in remaining_ids
+    assert real_id in remaining_ids
+
+
+def test_car_garage_blocks_and_hides_unresolved_numeric_gt7_car_ids(tmp_path: Path, monkeypatch) -> None:
+    from app.coach.car_garage import CarGarageService, is_unresolved_car_name
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    assert is_unresolved_car_name("3657") is True
+    assert is_unresolved_car_name("GT7_Car_3657") is True
+    assert is_unresolved_car_name("UnknownCar") is True
+    assert is_unresolved_car_name("Honda HRC Prelude Gr.3") is False
+
+    # Seed both an accidental numeric car image (3657.png) and a real car image
+    img_dir = settings.car_images_dir
+    img_dir.mkdir(parents=True, exist_ok=True)
+    (img_dir / "3657.png").write_bytes(b"x" * 256)
+    (img_dir / "mercedes_amg_gt3_16.png").write_bytes(b"y" * 256)
+
+    garage = CarGarageService()
+    urls = garage.list_garage_urls()
+    assert "3657" not in urls
+    assert "mercedes_amg_gt3_16" in urls
+
+    res = garage.generate_car_image(car_model="3657", car_id="3657")
+    assert res["ok"] is False
+    assert res["image_url"] is None
+    assert "Katalog" in res["message"]

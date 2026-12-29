@@ -334,6 +334,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         bg_refresh_task: asyncio.Task | None = None
         radio_queue.start()
         if start_udp:
+            try:
+                removed_empty = db.cleanup_empty_sessions()
+                if removed_empty:
+                    logger.info("Cleaned up %s orphaned 0-lap ghost session(s)", removed_empty)
+            except Exception as exc:
+                logger.warning("Empty-session cleanup skipped: %s", exc)
             await receiver.start()
             await gt7_udp.start()
 
@@ -366,7 +372,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="0.14.3",
+        version="0.14.4",
         lifespan=lifespan,
     )
     app.add_middleware(

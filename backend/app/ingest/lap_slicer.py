@@ -70,6 +70,7 @@ class LapSlicer:
 
         self._session_id: Optional[int] = None
         self._session_key: Optional[tuple[str, str, str, str]] = None
+        self._pending_session_meta: Optional[dict] = None
         self._buf: Optional[_ActiveLapBuffer] = None
         self._last_frame: Optional[TelemetryFrame] = None
         self._last_frame_mono: float = 0.0
@@ -204,27 +205,55 @@ class LapSlicer:
         self.current_track_name = track_name
         self.current_car_model = car_model
 
-        self._session_id = self.db.create_session(
-            game=frame.game,
-            track_id=key[1],
-            track_name=track_name,
-            track_length_m=self._estimated_track_length_m,
-            car_id=key[2],
-            car_model=car_model,
-            car_class=car_class,
-            session_type=frame.session_type,
-            driver_label=key[3],
-        )
+        # Defer DB persistence until the 1st real lap completes so abandoned/menu/car-swap
+        # sessions NEVER leave empty "GT7_NATIVE (0R • 0.0km)" ghost entries in SQLite.
+        self._session_id = None
+        self._pending_session_meta = {
+            "game": frame.game,
+            "track_id": key[1],
+            "track_name": track_name,
+            "track_length_m": self._estimated_track_length_m,
+            "car_id": key[2],
+            "car_model": car_model,
+            "car_class": car_class,
+            "session_type": frame.session_type,
+            "driver_label": key[3],
+        }
         self._buf = None
         self._last_frame = None
         logger.info(
-            "Started new telemetry session #%s (%s | %s | %s | driver=%s)",
-            self._session_id,
+            "Prepared live telemetry session (%s | %s | %s | driver=%s; will persist on lap 1)",
             key[0],
             track_name,
             car_model,
             key[3] or "Nicht angemeldet",
         )
+
+    def _ensure_session_persisted(self, track_len: float) -> int:
+        if self._session_id is not None:
+            return self._session_id
+        meta = self._pending_session_meta or {}
+        final_len = round(max(float(meta.get("track_length_m") or 0.0), track_len), 1)
+        self._session_id = self.db.create_session(
+            game=str(meta.get("game") or (self._session_key[0] if self._session_key else "Unknown")),
+            track_id=str(meta.get("track_id") or (self._session_key[1] if self._session_key else "")),
+            track_name=str(meta.get("track_name") or self.current_track_name or "Unknown Track"),
+            track_length_m=final_len,
+            car_id=str(meta.get("car_id") or (self._session_key[2] if self._session_key else "UnknownCar")),
+            car_model=str(meta.get("car_model") or self.current_car_model or "UnknownCar"),
+            car_class=str(meta.get("car_class") or ""),
+            session_type=str(meta.get("session_type") or ""),
+            driver_label=str(meta.get("driver_label") or (self._session_key[3] if self._session_key else "")),
+        )
+        logger.info(
+            "Persisted telemetry session #%s (%s | %s | %s | %.0fm)",
+            self._session_id,
+            meta.get("game"),
+            meta.get("track_name"),
+            meta.get("car_model"),
+            final_len,
+        )
+        return self._session_id
 
     def _begin_lap(self, frame: TelemetryFrame) -> None:
         self._lap_counter += 1
@@ -281,7 +310,6 @@ class LapSlicer:
         if (
             self._is_gt7_session
             and not self._track_identified_partial
-            and self._session_id is not None
             and len(self._buf.frames) >= 90
             and len(self._buf.frames) % 30 == 0
             and dist > 450.0
@@ -294,15 +322,21 @@ class LapSlicer:
                 self.current_track_name = match.track_name
                 if match.length_m > 300.0:
                     self._estimated_track_length_m = match.length_m
-                self.db.update_session_metadata(
-                    self._session_id,
-                    track_id=match.track_id,
-                    track_name=match.track_name,
-                    track_length_m=match.length_m,
-                )
+                if self._pending_session_meta is not None:
+                    self._pending_session_meta["track_id"] = match.track_id
+                    self._pending_session_meta["track_name"] = match.track_name
+                    if match.length_m > 300.0:
+                        self._pending_session_meta["track_length_m"] = match.length_m
+                if self._session_id is not None:
+                    self.db.update_session_metadata(
+                        self._session_id,
+                        track_id=match.track_id,
+                        track_name=match.track_name,
+                        track_length_m=match.length_m,
+                    )
                 logger.info(
                     "Live-identified GT7 track for session #%s: %s (%.0fm, err=%.1fm)",
-                    self._session_id,
+                    self._session_id if self._session_id is not None else "pending",
                     match.track_name,
                     match.length_m,
                     match.mean_error_m,
@@ -337,7 +371,7 @@ class LapSlicer:
         return max(f.current_lap_time_s for f in frames)
 
     async def _finalize_current_lap(self, next_frame: TelemetryFrame) -> Optional[int]:
-        assert self._buf is not None and self._session_id is not None
+        assert self._buf is not None
         frames = self._buf.frames
         cum_dist = self._buf.cum_dist_m
         if len(frames) < 60:
@@ -392,15 +426,21 @@ class LapSlicer:
                 self.current_track_name = match.track_name
                 if match.length_m > 300.0:
                     self._estimated_track_length_m = match.length_m
-                self.db.update_session_metadata(
-                    self._session_id,
-                    track_id=match.track_id,
-                    track_name=match.track_name,
-                    track_length_m=match.length_m,
-                )
+                if self._pending_session_meta is not None:
+                    self._pending_session_meta["track_id"] = match.track_id
+                    self._pending_session_meta["track_name"] = match.track_name
+                    if match.length_m > 300.0:
+                        self._pending_session_meta["track_length_m"] = match.length_m
+                if self._session_id is not None:
+                    self.db.update_session_metadata(
+                        self._session_id,
+                        track_id=match.track_id,
+                        track_name=match.track_name,
+                        track_length_m=match.length_m,
+                    )
                 logger.info(
                     "Confirmed GT7 track for session #%s: %s (%.0fm, err=%.1fm)",
-                    self._session_id,
+                    self._session_id if self._session_id is not None else "pending",
                     match.track_name,
                     match.length_m,
                     match.mean_error_m,
@@ -419,7 +459,10 @@ class LapSlicer:
                 return None
             if track_len > self._estimated_track_length_m:
                 self._estimated_track_length_m = track_len
-                self.db.update_session_track_length(self._session_id, round(track_len, 1))
+                if self._pending_session_meta is not None:
+                    self._pending_session_meta["track_length_m"] = round(track_len, 1)
+                if self._session_id is not None:
+                    self.db.update_session_track_length(self._session_id, round(track_len, 1))
 
         # Build distance axis (prefer TrackPositionPercent/Meters, fallback to cum_dist_m for GT7)
         pcts = np.array([f.track_pos_pct for f in frames], dtype=np.float64)
@@ -436,11 +479,14 @@ class LapSlicer:
         if df is None or len(df) < 50:
             return None
 
+        # Only persist the session to SQLite once we have a genuine, resampled lap ready to save!
+        session_id = self._ensure_session_persisted(track_len)
+
         is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
         is_outlap = self._buf.started_in_pit
 
         # Compare against session's existing clean laps (excluding pit/spin/off-track laps!)
-        existing_laps = self.db.list_laps(self._session_id)
+        existing_laps = self.db.list_laps(session_id)
         clean_prev = [
             l
             for l in existing_laps
@@ -468,7 +514,11 @@ class LapSlicer:
                     ref_df = None
 
         # Compute exact sectors (official SimHub S1/S2/S3 if valid, otherwise spatial FIA-line 2m-trace sectors for GT7)
-        track_id = self._session_key[1] if self._session_key else ""
+        track_id = (
+            str(self._pending_session_meta.get("track_id"))
+            if self._pending_session_meta and self._pending_session_meta.get("track_id")
+            else (self._session_key[1] if self._session_key else "")
+        )
         s1_s, s2_s, s3_s, sectors_source = resolve_lap_sectors(
             df,
             lap_time_s,

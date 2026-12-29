@@ -890,3 +890,16 @@ class Database:
             paths = [r["parquet_path"] for r in rows if r["parquet_path"]]
             conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return paths
+
+    def cleanup_empty_sessions(self) -> int:
+        """Removes orphaned 0-lap non-imported ghost sessions (e.g. aborted GT7_NATIVE placeholders)."""
+        with self._connect() as conn:
+            cur = conn.execute(
+                """
+                DELETE FROM sessions
+                WHERE is_imported = 0
+                  AND is_demo = 0
+                  AND NOT EXISTS (SELECT 1 FROM laps WHERE laps.session_id = sessions.id)
+                """
+            )
+            return int(cur.rowcount or 0)

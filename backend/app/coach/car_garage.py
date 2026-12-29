@@ -17,6 +17,23 @@ def make_car_slug(car_model: str, car_id: str = "") -> str:
     return slug or "unknown_car"
 
 
+def is_unresolved_car_name(car_model: str) -> bool:
+    """
+    Returns True if `car_model` is missing, a placeholder, or an unresolved numeric GT7 car ID
+    (e.g. '3657' before the GT7 car catalog knows the real model name).
+    """
+    clean = (car_model or "").strip().lower()
+    if not clean:
+        return True
+    if clean.isdigit():
+        return True
+    if clean in ("unknown", "unknowncar", "unknown_car", "unknown car", "n/a", "none", "-"):
+        return True
+    if re.fullmatch(r"(gt7[_\-\s]*)?(car[_\-\s]*)?\d+", clean):
+        return True
+    return False
+
+
 def _build_showroom_prompt(car_model: str, car_class: str = "") -> str:
     cls_part = f" ({car_class})" if car_class.strip() else ""
     return (
@@ -56,6 +73,8 @@ class CarGarageService:
         result: dict[str, str] = {}
         for p in base.iterdir():
             if p.is_file() and p.suffix.lower() in (".png", ".jpg", ".webp") and p.stat().st_size > 100:
+                if is_unresolved_car_name(p.stem):
+                    continue
                 v = int(p.stat().st_mtime)
                 result[p.stem] = f"/api/cars/image/{p.stem}?v={v}"
         return result
@@ -76,6 +95,18 @@ class CarGarageService:
         force: bool = False,
     ) -> dict:
         slug = make_car_slug(car_model, car_id)
+        if is_unresolved_car_name(car_model):
+            return {
+                "ok": False,
+                "slug": slug,
+                "image_url": None,
+                "model_used": "",
+                "cached": False,
+                "message": (
+                    f"Fahrzeugname noch nicht im Katalog aufgelöst ({car_model or car_id}) – "
+                    "Showroom-Bild wird erst erstellt, sobald der echte Modellname bekannt ist."
+                ),
+            }
         existing = self.get_cached_image_path(slug)
         if existing and not force:
             v = int(existing.stat().st_mtime)

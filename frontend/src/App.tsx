@@ -767,6 +767,15 @@ export default function App() {
   useEffect(() => {
     if (!canEdit || !autoGenCars || !comparison || !live?.gemini_configured) return
     const { car_model, car_id, car_class } = comparison.session
+    const trimmedModel = (car_model || '').trim()
+    // Never auto-generate random showroom images for unresolved numeric GT7 car IDs (e.g. "3657")
+    if (
+      !trimmedModel ||
+      /^\d+$/.test(trimmedModel) ||
+      /^(unknown|unknown[_ ]?car|gt7[_ -]?car[_ -]?\d+|n\/a)$/i.test(trimmedModel)
+    ) {
+      return
+    }
     const slug = makeCarSlug(car_model, car_id)
     if (!carGarage[slug] && generatingCarSlug !== slug) {
       handleGenerateCarImage(car_model, car_id, car_class, false)
