@@ -14,7 +14,7 @@ const STORAGE_KEY = 'simcoach_wakelock_v1'
  * Keeps the screen awake during driving sessions (tablets, laptops, Pitwall displays):
  * 1. Primary: Standard Screen Wake Lock API (`navigator.wakeLock.request('screen')`) on localhost/HTTPS.
  * 2. Fallback: Tiny invisible muted 1fps Canvas->Video loop (`playsInline muted loop`) so it ALSO
- *    prevents screen sleep on non-HTTPS LAN URLs like `http://10.10.20.209:8000`!
+ *    prevents screen sleep on non-HTTPS LAN URLs like `http://192.168.1.50:8000`!
  * Automatically re-acquires on tab visibility return and first user interaction.
  */
 export function useScreenWakeLock() {
@@ -140,7 +140,7 @@ export function useScreenWakeLock() {
       }
     }
 
-    // 2. Fallback for plain HTTP LAN (e.g. http://10.10.20.209:8000)
+    // 2. Fallback for plain HTTP LAN (e.g. http://192.168.1.50:8000)
     await startVideoFallback()
   }, [startVideoFallback])
 

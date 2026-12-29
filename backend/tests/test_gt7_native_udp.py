@@ -504,7 +504,7 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
     monkeypatch.setattr(routes_mod, "_find_simhub_exe", lambda: None)
 
     # Enable GT7 native UDP in standby (PS5 not driving on track!)
-    settings.update_gt7_udp_settings(GT7UDPSettingsUpdate(enabled=True, playstation_ip="10.10.30.94"))
+    settings.update_gt7_udp_settings(GT7UDPSettingsUpdate(enabled=True, playstation_ip="192.0.2.50"))
 
     db = Database(db_path=tmp_path / "docker_live.db")
     slicer = LapSlicer(db=db)
@@ -523,7 +523,7 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
             "windows_audio_enabled": False,
         }
     ).encode("utf-8")
-    udp.handle_datagram(hb, ("10.10.10.50", 54321))
+    udp.handle_datagram(hb, ("192.0.2.60", 54321))
 
     # Even if someone else turns on the PS5 and drives GT7 live on track, ACC must NOT be hijacked!
     gt7.handle_raw_datagram(
@@ -531,7 +531,7 @@ def test_docker_remote_simhub_active_game_does_not_fallback_to_gt7(tmp_path: Pat
             _build_synthetic_gt7_plain(size=344, packet_id=501, flags=(1 << 0), speed_mps=60.0),
             packet_type="~",
         ),
-        ("10.10.30.94", 33739),
+        ("192.0.2.50", 33739),
     )
     assert udp._total_packets == 0  # GT7 packet ignored while SimHub is on ACC!
 

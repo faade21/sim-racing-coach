@@ -188,6 +188,8 @@ def parse_gt7_decrypted_packet(dec: bytes) -> Optional[dict]:
     brake_byte = dec[0x92]
     throttle_pct = round(throttle_byte / 2.55, 2)
     brake_pct = round(brake_byte / 2.55, 2)
+    wheel_rps = struct.unpack_from("<4f", dec, 0xA4)
+    tyre_radius = struct.unpack_from("<4f", dec, 0xB4)
     car_id = struct.unpack_from("<i", dec, 0x124)[0]
 
     # Packet B (316B) & ~ (344B) expose wheel rotation in radians at 0x128
@@ -197,18 +199,43 @@ def parse_gt7_decrypted_packet(dec: bytes) -> Optional[dict]:
         if math.isfinite(wheel_rad):
             steer_deg = round(math.degrees(wheel_rad), 2)
 
-    # Packet ~ (344B) exposes unfiltered physical throttle (0x13C) & actuated brake after assists (0x13D):
-    # - Divergence between driver brake (0x92) and actuated brake (0x13D > 0) reveals live ABS modulation!
-    # - Divergence between physical throttle (0x13C) and game throttle (0x91) confirms live TCS intervention!
+    # Compute per-wheel braking slip from Packet A wheel_rps (0xA4, rad/s) & tyre_radius (0xB4, m):
+    # v_wheel = |wheel_rps| * tyre_radius, slip = (v_car - v_wheel) / v_car (positive = braking slip / lockup).
+    max_brake_slip: Optional[float] = None
+    if math.isfinite(speed_mps) and speed_mps >= 5.5:
+        slips: list[float] = []
+        for rps, rad in zip(wheel_rps, tyre_radius):
+            if math.isfinite(rps) and math.isfinite(rad) and 0.12 <= rad <= 0.75:
+                wheel_mps = abs(rps) * rad
+                slips.append(max(0.0, (speed_mps - wheel_mps) / speed_mps))
+        if slips:
+            max_brake_slip = max(slips)
+
+    # Packet ~ (344B) exposes filtered/assisted throttle (0x13C) & brake output (0x13D):
+    # Note: 0x13D also includes GT7's DualSense controller smoothing ramp, so NEVER trigger ABS on
+    # bilateral abs(brake - actuated) differences or release ramps (actuated > brake).
+    # Require one-sided pressure reduction (brake > actuated) confirmed by genuine wheel braking slip,
+    # OR strong wheel braking slip directly (>=14%, which also works on Packet A/B).
     tc_active = bool(flags & (1 << 11))
     abs_active = False
+    brake_cut = 0
     if len(dec) >= 344:
         raw_throttle_byte = dec[0x13C]
         actuated_brake_byte = dec[0x13D]
-        if brake_byte >= 35 and actuated_brake_byte > 0 and abs(brake_byte - actuated_brake_byte) >= 10:
-            abs_active = True
+        if actuated_brake_byte > 0:
+            brake_cut = brake_byte - actuated_brake_byte
         if raw_throttle_byte >= 35 and (raw_throttle_byte - throttle_byte) >= 12 and speed_mps > 3.0:
             tc_active = True
+
+    if math.isfinite(speed_mps) and speed_mps >= 5.5:
+        if max_brake_slip is not None:
+            if (brake_byte >= 51 and max_brake_slip >= 0.14) or (
+                brake_byte >= 76 and brake_cut >= 24 and max_brake_slip >= 0.06
+            ):
+                abs_active = True
+        elif brake_byte >= 76 and brake_cut >= 26:
+            # Fallback when wheel speed/radius channels are unpopulated (e.g. minimal Packet ~ fixtures)
+            abs_active = True
 
     return {
         "packet_id": packet_id,

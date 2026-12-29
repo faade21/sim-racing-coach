@@ -189,9 +189,19 @@ powershell -ExecutionPolicy Bypass -File .\simhub-plugin\build_and_install.ps1
 
 ---
 
-## 🔒 Datenschutz, Sicherheit & Hinweise
-- Lokale Geheimnisse & Nutzerdaten (`.env`, `data/auth.json`, `data/ai_settings.json`, `data/gt7_udp_settings.json`, `data/coach.db`, Telemetrie-Parquets, Audio- & Fahrzeugbild-Cache) sind über `.gitignore` und `.dockerignore` strikt ausgeschlossen.
-- Im LAN-Betrieb schützt der optionale **Beobachter- & Login-Modus** alle Einstellungen und kostenpflichtigen KI-Endpunkte über gehashte Passwörter (PBKDF2-SHA256) und Bearer-Tokens.
-- GT7 Fahrzeug- und Streckensignaturen basieren auf dem Open-Source-Projekt *gt7-datalogger* (MIT-Lizenz).
-- Offizielle Strecken-, Kurven- & Sektordaten realer Rennstrecken werden optional zur Laufzeit von [Lovely-Sim-Racing/lovely-track-data](https://github.com/Lovely-Sim-Racing/lovely-track-data) (Lizenz: **CC BY-NC-SA 4.0**, *Lovely Sim Racing*) geladen und lokal in `data/track_data/` gecacht.
-- *Inoffizielles Community-Projekt – nicht verbunden mit Sony Interactive Entertainment / Polyphony Digital, Kunos Simulazioni, iRacing, Studio 397 oder SimHub.*
+## 🔒 Datenschutz, Sicherheit & Rechtliche Hinweise
+
+### Datenschutz & externe Dienste
+- **Lokale Datenhaltung:** Alle Telemetrie-Aufzeichnungen, Rundenzeiten, SQLite-Datenbanken und Einstellungen bleiben ausschließlich lokal auf deinem PC bzw. Homeserver. Lokale Geheimnisse & Nutzerdaten (`.env`, `data/auth.json`, `data/ai_settings.json`, `data/gt7_udp_settings.json`, `data/coach.db`, Telemetrie-Parquets, Audio- & Bild-Cache) sind über `.gitignore` und `.dockerignore` strikt ausgeschlossen.
+- **KI-Coaching & API-Kosten (optional):** Nur wenn du in den Einstellungen einen **eigenen API-Key** (Google Gemini oder OpenAI-kompatibler Endpunkt) hinterlegst, werden Runden- und Kurven-Zusammenfassungen zur Analyse, Sprachausgabe (TTS) oder optionalen Fahrzeugbild-Generierung an den gewählten Anbieter gesendet. Eventuelle API-Kosten entstehen direkt über deinen eigenen Account beim jeweiligen Anbieter.
+- **Offizielle Streckendaten (optional zur Laufzeit):** Beim Öffnen realer Rennstrecken lädt das Backend optional öffentliche Kurven- & Sektordaten von [Lovely-Sim-Racing/lovely-track-data](https://github.com/Lovely-Sim-Racing/lovely-track-data) (Lizenz: **CC BY-NC-SA 4.0**, *Lovely Sim Racing*) und cached sie lokal in `data/track_data/`. Diese Daten sind nicht Bestandteil des Git-Repositories oder des Docker-Images und dürfen gemäß CC BY-NC-SA 4.0 nur nicht-kommerziell genutzt werden.
+
+### Betrieb & Sicherheit (LAN-Hinweis)
+- Die Anwendung ist für den Betrieb im **eigenen lokalen Netzwerk (LAN)** ausgelegt. Stelle Port `8000` (und insbesondere die UDP-Ports `20777`, `20778`, `33740`) **nicht ungeschützt direkt ins öffentliche Internet**.
+- Für den Zugriff im Heimnetz (z. B. über Tablet/Handy) schützt der integrierte **Beobachter- & Login-Modus** alle Einstellungen und kostenpflichtigen KI-Endpunkte über gehashte Passwörter (PBKDF2-SHA256) und Bearer-Tokens; für externen Zugriff nutze ein VPN (z. B. WireGuard/Tailscale) oder einen Reverse Proxy mit HTTPS und aktiviertem Login-Modus.
+
+### Lizenz, Drittanbieter & Markenrecht
+- **Projektlizenz:** **Apache License 2.0** — siehe [`LICENSE`](./LICENSE) und [`NOTICE`](./NOTICE). Die Software wird *„AS IS“* ohne Gewährleistung oder Haftung bereitgestellt.
+- **Drittanbieter-Lizenzen & Datenquellen:** Vollständige Nachweise (inkl. MIT-Lizenztext für *gt7-datalogger* / *gt7info*, CC BY-NC-SA 4.0 für *Lovely Sim Racing* sowie Open-Source-Bibliotheken) stehen in [`THIRD_PARTY_NOTICES.md`](./THIRD_PARTY_NOTICES.md) und [`backend/app/data/ATTRIBUTION.md`](./backend/app/data/ATTRIBUTION.md).
+- **Keine fremden Binaries oder Spiele-Logos:** Dieses Repository und die Docker-Images enthalten keine SimHub-DLLs und keine urheberrechtlich geschützten Spiele-Logos.
+- **Unabhängiges Community-Projekt:** Inoffizielle Community-Integration (inkl. passivem Auslesen lokaler GT7-UDP-Telemetrie) – nicht verbunden mit, unterstützt oder gesponsert von Sony Interactive Entertainment / Polyphony Digital, Kunos Simulazioni, iRacing.com Motorsport Simulations, Studio 397 oder SimHub. Alle genannten Produktnamen und Marken sind Eigentum ihrer jeweiligen Inhaber.
