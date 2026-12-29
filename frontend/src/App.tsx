@@ -921,11 +921,11 @@ export default function App() {
           </div>
 
           {/* Primary Mode Switcher: ALWAYS 1-tap visible on every screen size */}
-          <div className="inline-flex items-center rounded-lg bg-carbon-950 border border-carbon-700 p-0.5 shrink-0">
+          <div className="inline-flex items-center h-10 rounded-lg bg-carbon-950 border border-carbon-700 p-0.5 shrink-0">
             <button
               type="button"
               onClick={() => switchAppView('analysis')}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs sm:text-[13px] font-bold transition ${
+              className={`inline-flex items-center gap-1.5 h-full px-2.5 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'analysis'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -937,7 +937,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => switchAppView('race')}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-md text-xs sm:text-[13px] font-bold transition ${
+              className={`inline-flex items-center gap-1.5 h-full px-2.5 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'race'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -981,8 +981,8 @@ export default function App() {
           </button>
         </div>
 
-        {/* Right: PROMINENT Fast Driver Switcher + Quick Settings Menu Popover */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        {/* Right: PROMINENT Fast Driver Switcher + Unified Quick Settings Menu (identical h-10 height!) */}
+        <div className="flex items-center gap-2 shrink-0">
           {/* Fast, large-target Stint Driver Switcher (1-tap race-ready!) */}
           <button
             type="button"
@@ -997,7 +997,7 @@ export default function App() {
                 ? 'Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)'
                 : 'Aktueller Fahrer am Lenkrad'
             }
-            className={`inline-flex items-center gap-1.5 sm:gap-2 min-h-[38px] px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-bold border-2 transition shadow-sm ${
+            className={`inline-flex items-center gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-bold border transition shadow-sm ${
               activeRigDriver
                 ? 'bg-cyan-500/20 text-cyan-100 border-cyan-400/60 hover:bg-cyan-500/30'
                 : 'bg-amber-500/15 text-amber-200 border-amber-400/50 hover:bg-amber-500/25'
@@ -1008,61 +1008,12 @@ export default function App() {
             ) : (
               <UserX className="w-4 h-4 text-amber-300 shrink-0" />
             )}
-            <span className="max-w-[84px] sm:max-w-[160px] truncate">
+            <span className="max-w-[90px] sm:max-w-[160px] truncate">
               <span className="hidden md:inline text-cyan-300/80 font-semibold mr-1">Fahrer:</span>
               {activeRigDriver || 'Keiner'}
             </span>
             {canEdit && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
           </button>
-
-          {/* Compact Audio/Radio Status Pills on wide desktop only (all also in Quick Menu!) */}
-          <div className="hidden 2xl:flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={wakeLock.toggle}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
-                wakeLock.enabled
-                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
-                  : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-              }`}
-              title="Bildschirm wach halten"
-            >
-              <Sun className="w-3.5 h-3.5" />
-              Wach: {wakeLock.enabled ? 'EIN' : 'AUS'}
-            </button>
-            <button
-              type="button"
-              onClick={toggleBrowserAudio}
-              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
-                browserAudioEnabled
-                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/25'
-                  : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-              }`}
-              title="Browser-Ton automatisch abspielen"
-            >
-              {browserAudioEnabled ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
-              Ton: {browserAudioEnabled ? 'EIN' : 'AUS'}
-            </button>
-            {canEdit && (
-              <button
-                type="button"
-                onClick={handleToggleRadio}
-                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition ${
-                  live?.radio_enabled && !live?.radio_muted_by_wheel
-                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/40 hover:bg-amber-500/25'
-                    : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                }`}
-                title="Boxenfunk nach jeder Runde"
-              >
-                {live?.radio_enabled && !live?.radio_muted_by_wheel ? (
-                  <Radio className="w-3.5 h-3.5" />
-                ) : (
-                  <VolumeX className="w-3.5 h-3.5" />
-                )}
-                Funk: {live?.radio_muted_by_wheel ? 'MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
-              </button>
-            )}
-          </div>
 
           {/* Unified Quick Menu / Settings Button (holds Design, Wach, Audio, Funk, KI-Settings, Auth) */}
           <button
@@ -1071,7 +1022,7 @@ export default function App() {
               setShowDriverMenu(false)
               setShowQuickMenu((v) => !v)
             }}
-            className={`relative inline-flex items-center gap-1.5 min-h-[38px] px-2.5 sm:px-3 py-1.5 rounded-lg text-xs sm:text-sm font-semibold border transition ${
+            className={`relative inline-flex items-center gap-1.5 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition ${
               showQuickMenu
                 ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
                 : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-slate-500 hover:text-white'
@@ -1081,17 +1032,19 @@ export default function App() {
             <Menu className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">Menü</span>
             {/* Tiny live-status dots so active toggles are visible even when menu is closed */}
-            <span className="flex items-center gap-0.5 ml-0.5">
-              {browserAudioEnabled && (
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Browser-Ton EIN" />
-              )}
-              {wakeLock.enabled && (
-                <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Bildschirm wach EIN" />
-              )}
-              {canEdit && !live?.gemini_configured && (
-                <span className="w-1.5 h-1.5 rounded-full bg-rose-500" title="KI-Key fehlt" />
-              )}
-            </span>
+            {(browserAudioEnabled || wakeLock.enabled || (canEdit && !live?.gemini_configured)) && (
+              <span className="flex items-center gap-0.5 ml-0.5">
+                {browserAudioEnabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Browser-Ton EIN" />
+                )}
+                {wakeLock.enabled && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Bildschirm wach EIN" />
+                )}
+                {canEdit && !live?.gemini_configured && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" title="KI-Key fehlt" />
+                )}
+              </span>
+            )}
           </button>
         </div>
       </header>
