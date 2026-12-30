@@ -1,8 +1,10 @@
+import { getCurrentLanguage } from './i18n'
 import type {
   AISettingsPublic,
   AISettingsUpdate,
   AuthMeResponse,
   CoachDebriefResponse,
+  FirstSetupPayload,
   GT7UDPStatus,
   GT7UDPUpdate,
   ImportedReferenceLap,
@@ -40,6 +42,7 @@ async function req<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getAuthToken()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-App-Language': getCurrentLanguage(),
     ...((options?.headers as Record<string, string>) || {}),
   }
   if (token) {
@@ -87,6 +90,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+
+  authFirstSetup: async (payload: FirstSetupPayload) => {
+    const res = await req<{ token: string | null; auth: AuthMeResponse }>('/api/auth/first-setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    if (res.token) {
+      setAuthToken(res.token)
+    }
+    return res
+  },
 
   authCreateUser: (username: string, password: string, role: 'driver' | 'spectator') =>
     req<AuthMeResponse>('/api/auth/users', {

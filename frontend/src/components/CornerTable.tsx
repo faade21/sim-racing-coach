@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
 import { AlertTriangle, ArrowDownWideNarrow, Gauge, ListOrdered } from 'lucide-react'
+import { useI18n } from '../i18n'
 import type { CornerAnalysis, StraightAnalysis } from '../types'
 
 interface Props {
@@ -21,6 +22,7 @@ export const CornerTable: React.FC<Props> = ({
   onSelectCorner,
   onSelectStraight,
 }) => {
+  const { tr } = useI18n()
   const [sortByLoss, setSortByLoss] = useState(true)
   const [tab, setTab] = useState<'corners' | 'straights'>('corners')
 
@@ -47,7 +49,7 @@ export const CornerTable: React.FC<Props> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Kurven ({corners.length})
+            {tr(`Kurven (${corners.length})`, `Corners (${corners.length})`)}
           </button>
           <button
             type="button"
@@ -59,11 +61,14 @@ export const CornerTable: React.FC<Props> = ({
             }`}
           >
             <Gauge className="w-3 h-3" />
-            Geraden ({straights.length})
+            {tr(`Geraden (${straights.length})`, `Straights (${straights.length})`)}
             {straightIssuesCount > 0 && (
               <span
                 className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0"
-                title={`${straightIssuesCount} Gerade(n) mit Auffälligkeiten`}
+                title={tr(
+                  `${straightIssuesCount} Gerade(n) mit Auffälligkeiten`,
+                  `${straightIssuesCount} straight(s) with findings`
+                )}
               />
             )}
           </button>
@@ -76,12 +81,12 @@ export const CornerTable: React.FC<Props> = ({
           {sortByLoss ? (
             <>
               <ArrowDownWideNarrow className="w-3.5 h-3.5 text-rose-400" />
-              Nach Zeitverlust
+              {tr('Nach Zeitverlust', 'By time loss')}
             </>
           ) : (
             <>
               <ListOrdered className="w-3.5 h-3.5 text-cyan-400" />
-              Nach Streckenfolge
+              {tr('Nach Streckenfolge', 'By track order')}
             </>
           )}
         </button>
@@ -92,13 +97,13 @@ export const CornerTable: React.FC<Props> = ({
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-carbon-800 text-[10px] uppercase tracking-wider text-slate-400">
               <tr>
-                <th className="text-left px-3 py-1.5">Kurve</th>
+                <th className="text-left px-3 py-1.5">{tr('Kurve', 'Corner')}</th>
                 <th className="text-right px-2 py-1.5">Delta</th>
-                <th className="text-right px-2 py-1.5">Bremspunkt</th>
-                <th className="text-right px-2 py-1.5">Gang</th>
+                <th className="text-right px-2 py-1.5">{tr('Bremspunkt', 'Brake Pt.')}</th>
+                <th className="text-right px-2 py-1.5">{tr('Gang', 'Gear')}</th>
                 <th className="text-right px-2 py-1.5">Coasting</th>
                 <th className="text-right px-2 py-1.5">Apex km/h</th>
-                <th className="text-left px-3 py-1.5">Hauptbefund</th>
+                <th className="text-left px-3 py-1.5">{tr('Hauptbefund', 'Key Finding')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-carbon-800">
@@ -129,7 +134,7 @@ export const CornerTable: React.FC<Props> = ({
                         {c.name}
                         {isFocus && (
                           <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                            HEBEL
+                            {tr('HEBEL', 'FOCUS')}
                           </span>
                         )}
                       </span>
@@ -157,7 +162,7 @@ export const CornerTable: React.FC<Props> = ({
                       }`}
                       title={
                         c.min_rpm
-                          ? `Apex-Drehzahl: ${c.min_rpm.toFixed(0)} RPM (Ref: ${(c.ref_min_rpm ?? 0).toFixed(0)} RPM)`
+                          ? `${tr('Apex-Drehzahl', 'Apex RPM')}: ${c.min_rpm.toFixed(0)} RPM (Ref: ${(c.ref_min_rpm ?? 0).toFixed(0)} RPM)`
                           : undefined
                       }
                     >
@@ -196,7 +201,7 @@ export const CornerTable: React.FC<Props> = ({
                           {topIssue.label}
                         </span>
                       ) : (
-                        <span className="text-emerald-400/80">Sauber im Fenster</span>
+                        <span className="text-emerald-400/80">{tr('Sauber im Fenster', 'Clean in window')}</span>
                       )}
                     </td>
                   </tr>
@@ -206,18 +211,21 @@ export const CornerTable: React.FC<Props> = ({
           </table>
         ) : sortedStraights.length === 0 ? (
           <div className="p-6 text-center text-xs text-slate-500">
-            Keine langen Vollgas-Geraden (&ge; 260 m) auf dieser Strecke erkannt.
+            {tr(
+              'Keine langen Vollgas-Geraden (≥ 260 m) auf dieser Strecke erkannt.',
+              'No long full-throttle straights (≥ 260 m) detected on this track.'
+            )}
           </div>
         ) : (
           <table className="w-full text-xs">
             <thead className="sticky top-0 bg-carbon-800 text-[10px] uppercase tracking-wider text-slate-400">
               <tr>
-                <th className="text-left px-3 py-1.5">Gerade (Länge)</th>
+                <th className="text-left px-3 py-1.5">{tr('Gerade (Länge)', 'Straight (Length)')}</th>
                 <th className="text-right px-2 py-1.5">Delta</th>
                 <th className="text-right px-2 py-1.5">Entry km/h</th>
                 <th className="text-right px-2 py-1.5">Vmax km/h</th>
-                <th className="text-right px-2 py-1.5">Schalt-RPM</th>
-                <th className="text-left px-3 py-1.5">Ursache</th>
+                <th className="text-right px-2 py-1.5">{tr('Schalt-RPM', 'Shift RPM')}</th>
+                <th className="text-left px-3 py-1.5">{tr('Ursache', 'Cause')}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-carbon-800">

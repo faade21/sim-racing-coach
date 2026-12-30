@@ -470,8 +470,10 @@ class Database:
         sectors_source: str = "",
         incident_tag: str = "",
         incident_detail: str = "",
+        created_at: Optional[str] = None,
     ) -> int:
         now = _utc_now()
+        lap_created_at = (created_at or "").strip() or now
         with self._connect() as conn:
             cur = conn.execute(
                 """
@@ -501,7 +503,7 @@ class Database:
                     max_tyre_temp_c,
                     fuel_used,
                     parquet_path,
-                    now,
+                    lap_created_at,
                 ),
             )
             conn.execute(

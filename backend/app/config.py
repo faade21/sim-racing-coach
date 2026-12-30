@@ -31,6 +31,7 @@ class AISettingsState(BaseModel):
     radio_beep_enabled: bool = True
     pit_radio_enabled: bool = True
     pit_radio_max_focus_corners: int = 2
+    language: Literal["de", "en"] = "en"
 
     image_model: str = "gemini-3.1-flash-image"
     auto_generate_car_images: bool = False
@@ -55,6 +56,7 @@ class AISettingsPublic(BaseModel):
     radio_beep_enabled: bool
     pit_radio_enabled: bool
     pit_radio_max_focus_corners: int
+    language: Literal["de", "en"]
 
     image_model: str
     auto_generate_car_images: bool
@@ -78,6 +80,7 @@ class AISettingsUpdate(BaseModel):
     radio_beep_enabled: Optional[bool] = None
     pit_radio_enabled: Optional[bool] = None
     pit_radio_max_focus_corners: Optional[int] = None
+    language: Optional[Literal["de", "en"]] = None
 
     image_model: Optional[str] = None
     auto_generate_car_images: Optional[bool] = None
@@ -115,6 +118,17 @@ VOICE_PRESETS: dict[str, dict[str, str]] = {
         "female": "nova",
     },
 }
+
+
+def normalize_language(lang: Optional[str], default: Literal["de", "en"] = "en") -> Literal["de", "en"]:
+    if not lang:
+        return default
+    code = lang.strip().lower().split("-")[0].split("_")[0]
+    if code == "de":
+        return "de"
+    if code == "en":
+        return "en"
+    return default
 
 
 def resolve_voice_name(provider: str, gender: str, custom_name: str) -> str:
@@ -158,7 +172,7 @@ class Settings(BaseSettings):
 
     # Post-lap pit radio
     pit_radio_enabled: bool = True
-    pit_radio_language: str = "de"
+    pit_radio_language: str = "en"
     pit_radio_max_focus_corners: int = 2
 
     # Local storage
@@ -253,6 +267,7 @@ class Settings(BaseSettings):
             radio_beep_enabled=True,
             pit_radio_enabled=self.pit_radio_enabled,
             pit_radio_max_focus_corners=self.pit_radio_max_focus_corners,
+            language=normalize_language(self.pit_radio_language, default="en"),
         )
 
         if self.ai_settings_path.exists():
@@ -297,6 +312,7 @@ class Settings(BaseSettings):
         self.gemini_tts_voice = new_state.tts_voice_name
         self.pit_radio_enabled = new_state.pit_radio_enabled
         self.pit_radio_max_focus_corners = new_state.pit_radio_max_focus_corners
+        self.pit_radio_language = new_state.language
 
         self.ai_settings_path.parent.mkdir(parents=True, exist_ok=True)
         self.ai_settings_path.write_text(
@@ -324,9 +340,15 @@ class Settings(BaseSettings):
             radio_beep_enabled=st.radio_beep_enabled,
             pit_radio_enabled=st.pit_radio_enabled,
             pit_radio_max_focus_corners=st.pit_radio_max_focus_corners,
+            language=st.language,
             image_model=st.image_model,
             auto_generate_car_images=st.auto_generate_car_images,
         )
+
+    def get_language(self, override: Optional[str] = None) -> Literal["de", "en"]:
+        if override:
+            return normalize_language(override, default=self.get_ai_settings().language)
+        return self.get_ai_settings().language
 
     def has_valid_ai_key(self) -> bool:
         st = self.get_ai_settings()

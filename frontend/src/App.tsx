@@ -12,6 +12,7 @@ import {
   Eye,
   Flag,
   Gamepad2,
+  Globe,
   LayoutDashboard,
   List,
   LogIn,
@@ -37,10 +38,12 @@ import {
 } from 'lucide-react'
 import pkg from '../package.json'
 import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
+import { useI18n, type Language } from './i18n'
 import { useScreenWakeLock } from './hooks/useScreenWakeLock'
 import { CoachPanel } from './components/CoachPanel'
 import { CornerTable } from './components/CornerTable'
 import { GameSwitcherModal } from './components/GameSwitcherModal'
+import { SetupWizardModal } from './components/SetupWizardModal'
 import { LiveBoard } from './components/LiveBoard'
 import { LoginModal } from './components/LoginModal'
 import { RaceModeView } from './components/RaceModeView'
@@ -196,6 +199,7 @@ function loadUiState(): SavedUiState {
 }
 
 export default function App() {
+  const { lang, setLang, tr } = useI18n()
   const initialUi = useMemo(() => loadUiState(), [])
   const [live, setLive] = useState<LiveStatus | null>(null)
   const [sessions, setSessions] = useState<SessionSummary[]>([])
@@ -319,6 +323,7 @@ export default function App() {
   const wakeLock = useScreenWakeLock()
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
+  const [showSetupWizard, setShowSetupWizard] = useState(false)
   const [wheelToast, setWheelToast] = useState<{ kind: string; message: string } | null>(null)
   const lastWheelEventIdRef = useRef<number | null>(null)
   const lastLiveLapIdRef = useRef<number | null>(null)
@@ -358,6 +363,7 @@ export default function App() {
 
   const canEdit = auth ? auth.can_edit : true
   const isLocked = Boolean(auth && auth.role === 'anonymous')
+  const showFirstRunWizard = Boolean(auth?.setup_required || showSetupWizard)
   const activeRigDriver =
     (typeof live?.active_rig_driver === 'string' ? live.active_rig_driver : auth?.active_rig_driver) || ''
   const activeDriverUsername =
@@ -652,11 +658,25 @@ export default function App() {
     return () => {
       cancelled = true
     }
-  }, [selectedLapId, referenceMode, referenceLapId, fetchDebrief])
+  }, [selectedLapId, referenceMode, referenceLapId, fetchDebrief, lang])
 
   const focusCornerIndices = useMemo(
     () => new Set((comparison?.top_focus_corners ?? []).map((c) => c.corner_index)),
     [comparison]
+  )
+
+  const handleSwitchLanguage = useCallback(
+    async (next: Language) => {
+      setLang(next)
+      if (canEdit) {
+        try {
+          await api.updateAISettings({ language: next })
+        } catch {
+          // ignore offline/spectator errors
+        }
+      }
+    },
+    [setLang, canEdit]
   )
 
   const handleToggleRadio = async () => {
@@ -930,7 +950,41 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
       }}
       onSelectSession={(sid) => {
         setSelectedSessionId(sid)
-        setReferenceLapId(null)
+        if (referenceLapId !== null) {
+          const activeLibRef = importedReferences.find((r) => r.lap_id === referenceLapId)
+          const nextSess = sessions.find((s) => s.id === sid)
+          if (activeLibRef && nextSess) {
+            const trackMatches =
+              (activeLibRef.track_id
+                ? activeLibRef.track_id.toLowerCase() === (nextSess.track_id || '').toLowerCase()
+                : false) ||
+              (activeLibRef.track_name
+                ? activeLibRef.track_name.toLowerCase() === (nextSess.track_name || '').toLowerCase()
+                : false)
+            const carMatches =
+              (activeLibRef.car_id
+                ? activeLibRef.car_id.toLowerCase() === (nextSess.car_id || '').toLowerCase()
+                : false) ||
+              (activeLibRef.car_model
+                ? activeLibRef.car_model.toLowerCase() === (nextSess.car_model || '').toLowerCase()
+                : false)
+            if (!trackMatches || !carMatches) {
+              setReferenceLapId(null)
+              setReferenceMode('session_best')
+              const msg = tr(
+                `Referenzrunde automatisch entladen — passt nicht zu ${nextSess.track_name || nextSess.track_id} / ${nextSess.car_model} (zurück auf Session PB).`,
+                `Reference lap unloaded automatically — does not match ${nextSess.track_name || nextSess.track_id} / ${nextSess.car_model} (reverted to Session PB).`
+              )
+              setWheelToast({ kind: 'ref_unloaded', message: msg })
+              if (wheelToastTimerRef.current !== null) {
+                window.clearTimeout(wheelToastTimerRef.current)
+              }
+              wheelToastTimerRef.current = window.setTimeout(() => setWheelToast(null), 5000)
+            }
+          } else {
+            setReferenceLapId(null)
+          }
+        }
       }}
       onAssignSessionDriver={handleAssignSessionDriver}
       onDeleteSession={handleDeleteSession}
@@ -1012,7 +1066,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               }`}
             >
               <BarChart3 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Analyse</span>
+              <span>{tr('Analyse', 'Analysis')}</span>
             </button>
             <button
               type="button"
@@ -1024,7 +1078,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               }`}
             >
               <Flag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span>Rennen</span>
+              <span>{tr('Rennen', 'Race')}</span>
             </button>
           </div>
 
@@ -1041,13 +1095,28 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             title={
               simhubReady
                 ? showingGt7Direct
-                  ? `GT7 Direkt-UDP Live (${live?.packets_per_sec ?? 0} Hz${live?.gt7_relay_active ? ' • Relay aktiv' : ''}) — Klicken zum Simulator wechseln`
+                  ? tr(
+                      `GT7 Direkt-UDP Live (${live?.packets_per_sec ?? 0} Hz${live?.gt7_relay_active ? ' • Relay aktiv' : ''}) — Klicken zum Simulator wechseln`,
+                      `GT7 Direct UDP Live (${live?.packets_per_sec ?? 0} Hz${live?.gt7_relay_active ? ' • Relay active' : ''}) — Click to switch simulator`
+                    )
                   : live?.simhub_connected
-                    ? `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`
+                    ? tr(
+                        `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Klicken zum Simulator wechseln`,
+                        `SimHub Live (${live.packets_per_sec} Hz) • ${activeSimHubGameLabel.full || live.game} — Click to switch simulator`
+                      )
                     : gt7DirectReady && !live?.simhub_running
-                      ? 'GT7 Direkt-UDP bereit (wartet auf PlayStation) — Klicken zum Simulator wechseln'
-                      : `SimHub bereit • ${activeSimHubGameLabel.full || 'Kein Spiel gewählt'} — Klicken zum Simulator wechseln`
-                : 'SimHub nicht bereit (nicht gestartet oder Plugin nicht aktiv)'
+                      ? tr(
+                          'GT7 Direkt-UDP bereit (wartet auf PlayStation) — Klicken zum Simulator wechseln',
+                          'GT7 Direct UDP ready (waiting for PlayStation) — Click to switch simulator'
+                        )
+                      : tr(
+                          `SimHub bereit • ${activeSimHubGameLabel.full || 'Kein Spiel gewählt'} — Klicken zum Simulator wechseln`,
+                          `SimHub ready • ${activeSimHubGameLabel.full || 'No game selected'} — Click to switch simulator`
+                        )
+                : tr(
+                    'SimHub nicht bereit (nicht gestartet oder Plugin nicht aktiv)',
+                    'SimHub not ready (not running or plugin inactive)'
+                  )
             }
           >
             <span
@@ -1063,22 +1132,24 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               <>
                 <span className="hidden lg:inline truncate max-w-[240px]">
                   {showingGt7Direct
-                    ? `Gran Turismo 7 (Direkt)${live?.simhub_connected ? ' • Live' : ''}`
+                    ? `${tr('Gran Turismo 7 (Direkt)', 'Gran Turismo 7 (Direct)')}${live?.simhub_connected ? ' • Live' : ''}`
                     : gt7DirectReady && !live?.simhub_running && !live?.simhub_connected
-                      ? 'GT7 Direkt (Bereit)'
-                      : `${activeSimHubGameLabel.full || 'SimHub bereit'}${live?.simhub_connected ? ' • Live' : ''}`}
+                      ? tr('GT7 Direkt (Bereit)', 'GT7 Direct (Ready)')
+                      : `${activeSimHubGameLabel.full || tr('SimHub bereit', 'SimHub ready')}${live?.simhub_connected ? ' • Live' : ''}`}
                 </span>
                 <span className="lg:hidden truncate max-w-[84px]">
                   {showingGt7Direct
                     ? live?.simhub_connected
                       ? 'GT7 Live'
                       : 'GT7'
-                    : activeSimHubGameLabel.short || 'Bereit'}
+                    : activeSimHubGameLabel.short || tr('Bereit', 'Ready')}
                 </span>
               </>
             ) : (
               <>
-                <span className="hidden sm:inline whitespace-nowrap">SimHub nicht bereit</span>
+                <span className="hidden sm:inline whitespace-nowrap">
+                  {tr('SimHub nicht bereit', 'SimHub not ready')}
+                </span>
                 <span className="sm:hidden whitespace-nowrap">Offline</span>
               </>
             )}
@@ -1098,8 +1169,8 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             disabled={!canEdit}
             title={
               canEdit
-                ? 'Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)'
-                : 'Aktueller Fahrer am Lenkrad'
+                ? tr('Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)', 'Quick stint driver swap')
+                : tr('Aktueller Fahrer am Lenkrad', 'Current active driver')
             }
             className={`inline-flex items-center gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition shadow-sm ${
               activeRigDriver
@@ -1113,8 +1184,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               <UserX className="w-4 h-4 text-amber-300 shrink-0" />
             )}
             <span className="max-w-[90px] sm:max-w-[160px] truncate">
-              <span className="hidden md:inline text-slate-400 font-medium mr-1">Fahrer:</span>
-              <strong className="font-bold">{activeRigDriver || 'Keiner'}</strong>
+              <span className="hidden md:inline text-slate-400 font-medium mr-1">
+                {tr('Fahrer', 'Driver')}:
+              </span>
+              <strong className="font-bold">{activeRigDriver || tr('Keiner', 'None')}</strong>
             </span>
             {canEdit && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
           </button>
@@ -1131,21 +1204,48 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
                 : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-slate-500 hover:text-white'
             }`}
-            title="Schnell-Menü: Funk, Ton, Bildschirm wach, Design, KI & Login"
+            title={tr(
+              'Schnell-Menü: Funk, Ton, Bildschirm wach, Design, Sprache, KI & Login',
+              'Quick Menu: Radio, Audio, Wake Lock, Theme, Language, AI & Login'
+            )}
           >
             <Menu className="w-4 h-4 shrink-0" />
-            <span className="hidden sm:inline">Menü</span>
-            {/* Tiny live-status dots so active toggles are visible even when menu is closed */}
-            {(browserAudioEnabled || wakeLock.enabled || (canEdit && !live?.gemini_configured)) && (
+            <span className="hidden sm:inline">{tr('Menü', 'Menu')}</span>
+            {/* Live-status dots for all 3 Live & Audio toggles (+ missing AI key alert) */}
+            {(wakeLock.enabled ||
+              browserAudioEnabled ||
+              (canEdit && Boolean(live?.radio_enabled)) ||
+              (canEdit && !live?.gemini_configured)) && (
               <span className="flex items-center gap-0.5 ml-0.5">
-                {browserAudioEnabled && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" title="Browser-Ton EIN" />
-                )}
                 {wakeLock.enabled && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Bildschirm wach EIN" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400"
+                    title={tr('Bildschirm wach halten: EIN', 'Keep screen awake: ON')}
+                  />
+                )}
+                {browserAudioEnabled && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400"
+                    title={tr('Browser-Ton (Live-Funk): EIN', 'Browser Audio (Live Radio): ON')}
+                  />
+                )}
+                {canEdit && live?.radio_enabled && (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      live.radio_muted_by_wheel ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                    title={
+                      live.radio_muted_by_wheel
+                        ? tr('Boxenfunk nach Runde: STUMM (Lenkrad)', 'Post-Lap Pit Radio: MUTED (Wheel)')
+                        : tr('Boxenfunk nach Runde: EIN', 'Post-Lap Pit Radio: ON')
+                    }
+                  />
                 )}
                 {canEdit && !live?.gemini_configured && (
-                  <span className="w-1.5 h-1.5 rounded-full bg-rose-500" title="KI-Key fehlt" />
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-rose-500"
+                    title={tr('KI-API-Key fehlt', 'AI API key missing')}
+                  />
                 )}
               </span>
             )}
@@ -1167,10 +1267,13 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               <div>
                 <div className="text-xs font-extrabold uppercase tracking-wider text-cyan-300 flex items-center gap-1.5">
                   <User className="w-4 h-4" />
-                  Schneller Fahrerwechsel
+                  {tr('Schneller Fahrerwechsel', 'Quick Driver Swap')}
                 </div>
                 <div className="text-[11px] text-slate-400 mt-0.5 leading-snug">
-                  1-Tap Stint-Wechsel — neue Runden &amp; Sessions laufen sofort unter dem gewählten Fahrer.
+                  {tr(
+                    '1-Tap Stint-Wechsel — neue Runden & Sessions laufen sofort unter dem gewählten Fahrer.',
+                    '1-tap stint swap — new laps & sessions immediately record under the selected driver.'
+                  )}
                 </div>
               </div>
               <button
@@ -1205,7 +1308,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       </span>
                       {isActive && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-cyan-500/25 text-cyan-200">
-                          AM LENKRAD
+                          {tr('AM LENKRAD', 'DRIVING')}
                         </span>
                       )}
                     </button>
@@ -1213,7 +1316,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       <button
                         type="button"
                         onClick={() => handleRemoveRigDriver(drv)}
-                        title={`${drv} aus Team-Liste entfernen`}
+                        title={tr(`${drv} aus Team-Liste entfernen`, `Remove ${drv} from team roster`)}
                         className="p-2.5 text-slate-500 hover:text-rose-400 hover:bg-carbon-800 rounded-xl border border-transparent hover:border-rose-500/30"
                       >
                         <X className="w-4 h-4" />
@@ -1234,9 +1337,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               >
                 <span className="flex items-center gap-2">
                   <UserX className="w-4 h-4 shrink-0" />
-                  Ohne Fahrer (Nicht angemeldet)
+                  {tr('Ohne Fahrer (Nicht angemeldet)', 'No Driver (Unassigned)')}
                 </span>
-                {!activeRigDriver && <span className="text-[10px] font-bold">AKTIV</span>}
+                {!activeRigDriver && <span className="text-[10px] font-bold">{tr('AKTIV', 'ACTIVE')}</span>}
               </button>
             </div>
 
@@ -1245,13 +1348,13 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 type="text"
                 value={newRigDriverName}
                 onChange={(e) => setNewRigDriverName(e.target.value)}
-                placeholder="Neuer Team-Fahrer (z. B. Alex)"
+                placeholder={tr('Neuer Team-Fahrer (z. B. Alex)', 'New team driver (e.g. Alex)')}
                 className="flex-1 min-w-0 bg-carbon-950 border border-carbon-700 rounded-xl px-3 py-2 text-sm text-slate-100 focus:outline-none focus:border-cyan-400"
               />
               <button
                 type="submit"
                 disabled={!newRigDriverName.trim()}
-                title="Fahrer hinzufügen & aktivieren"
+                title={tr('Fahrer hinzufügen & aktivieren', 'Add & activate driver')}
                 className="px-3.5 py-2 rounded-xl bg-cyan-500 text-carbon-950 font-bold hover:bg-cyan-400 disabled:opacity-40 transition flex items-center gap-1"
               >
                 <UserPlus className="w-4 h-4" />
@@ -1274,7 +1377,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             <div className="flex items-center justify-between pb-2 border-b border-carbon-700">
               <div className="flex items-center gap-2">
                 <img src="/icons/icon-192.png" alt="" className="w-5 h-5 rounded" />
-                <span className="text-xs font-bold text-slate-100">Steuerung &amp; Einstellungen</span>
+                <span className="text-xs font-bold text-slate-100">
+                  {tr('Steuerung & Einstellungen', 'Controls & Settings')}
+                </span>
                 <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
                   v{pkg.version}
                 </span>
@@ -1300,7 +1405,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               >
                 <span className="flex items-center gap-2 min-w-0">
                   <Gamepad2 className="w-4 h-4 text-slate-400 shrink-0" />
-                  <span className="truncate">Simulator wechseln</span>
+                  <span className="truncate">{tr('Simulator wechseln', 'Switch Simulator')}</span>
                 </span>
                 <span
                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
@@ -1309,7 +1414,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       : 'bg-rose-500/15 text-rose-300 border-rose-500/40'
                   }`}
                 >
-                  {simhubReady ? activeSimHubGameLabel.short || 'Bereit' : 'Offline'}
+                  {simhubReady ? activeSimHubGameLabel.short || tr('Bereit', 'Ready') : 'Offline'}
                   <ChevronRight className="w-3 h-3 opacity-80" />
                 </span>
               </button>
@@ -1328,7 +1433,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               >
                 <span className="flex items-center gap-2">
                   <Sun className="w-4 h-4 text-slate-400 shrink-0" />
-                  Bildschirm wach halten
+                  {tr('Bildschirm wach halten', 'Keep screen awake')}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
@@ -1337,7 +1442,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       : 'bg-carbon-950 text-slate-400 border-carbon-700'
                   }`}
                 >
-                  {wakeLock.enabled ? 'EIN' : 'AUS'}
+                  {wakeLock.enabled ? tr('EIN', 'ON') : tr('AUS', 'OFF')}
                 </span>
               </button>
 
@@ -1352,7 +1457,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   ) : (
                     <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
                   )}
-                  Browser-Ton (Live-Funk)
+                  {tr('Browser-Ton (Live-Funk)', 'Browser Audio (Live Radio)')}
                 </span>
                 <span
                   className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
@@ -1361,7 +1466,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       : 'bg-carbon-950 text-slate-400 border-carbon-700'
                   }`}
                 >
-                  {browserAudioEnabled ? 'EIN' : 'AUS'}
+                  {browserAudioEnabled ? tr('EIN', 'ON') : tr('AUS', 'OFF')}
                 </span>
               </button>
 
@@ -1377,7 +1482,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     ) : (
                       <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
-                    Boxenfunk nach Runde
+                    {tr('Boxenfunk (Training & Rennen)', 'Pit Radio (Practice & Race)')}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
@@ -1388,7 +1493,11 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                           : 'bg-carbon-950 text-slate-400 border-carbon-700'
                     }`}
                   >
-                    {live?.radio_muted_by_wheel ? 'MUTE' : live?.radio_enabled ? 'EIN' : 'AUS'}
+                    {live?.radio_muted_by_wheel
+                      ? 'MUTE'
+                      : live?.radio_enabled
+                        ? tr('EIN', 'ON')
+                        : tr('AUS', 'OFF')}
                   </span>
                 </button>
               )}
@@ -1398,7 +1507,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             {canEdit && (
               <div className="space-y-1.5 pt-2 border-t border-carbon-800">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5">
-                  System &amp; KI
+                  {tr('System & KI', 'System & AI')}
                 </div>
                 <button
                   type="button"
@@ -1415,15 +1524,15 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   <span className="flex items-center gap-2">
                     <Settings className={`w-4 h-4 shrink-0 ${live?.gemini_configured ? 'text-slate-400' : 'text-rose-400'}`} />
                     {live?.gemini_configured
-                      ? `KI & Funk (${live.active_voice || 'OK'})`
-                      : 'KI & Funk einrichten'}
+                      ? `${tr('KI & Funk', 'AI & Radio')} (${live.active_voice || 'OK'})`
+                      : tr('KI & Funk einrichten', 'Configure AI & Radio')}
                   </span>
                   <span
                     className={`inline-flex items-center gap-0.5 text-[10px] font-bold ${
                       live?.gemini_configured ? 'text-emerald-400' : 'text-rose-300'
                     }`}
                   >
-                    {live?.gemini_configured ? 'OK' : 'Key fehlt'}
+                    {live?.gemini_configured ? 'OK' : tr('Key fehlt', 'No key')}
                     <ChevronRight className="w-3.5 h-3.5 opacity-70" />
                   </span>
                 </button>
@@ -1440,10 +1549,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     <Activity className="w-4 h-4 text-slate-400 shrink-0" />
                     <span className="truncate">
                       {gt7DirectLive
-                        ? `GT7 Direkt-UDP (${live?.packets_per_sec ?? 0} Hz)`
+                        ? `GT7 ${tr('Direkt-UDP', 'Direct UDP')} (${live?.packets_per_sec ?? 0} Hz)`
                         : live?.simhub_connected
                           ? `SimHub Live (${live.packets_per_sec} Hz)`
-                          : 'SimHub & GT7 Direkt-UDP'}
+                          : tr('SimHub & GT7 Direkt-UDP', 'SimHub & GT7 Direct UDP')}
                     </span>
                   </span>
                   <span
@@ -1451,12 +1560,39 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       simhubReady ? 'text-emerald-400' : 'text-rose-400'
                     }`}
                   >
-                    {simhubReady ? 'Bereit' : 'Offline'}
+                    {simhubReady ? tr('Bereit', 'Ready') : 'Offline'}
                     <ChevronRight className="w-3.5 h-3.5 opacity-70" />
                   </span>
                 </button>
               </div>
             )}
+
+            {/* Quick Language Switcher (DE / EN) */}
+            <div className="space-y-1.5 pt-2 border-t border-carbon-800">
+              <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5 flex items-center gap-1.5">
+                <Globe className="w-3.5 h-3.5" />
+                {tr('Sprache / Language', 'Language / Sprache')}
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {[
+                  { id: 'en' as Language, label: 'English (EN)' },
+                  { id: 'de' as Language, label: 'Deutsch (DE)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => handleSwitchLanguage(opt.id)}
+                    className={`px-2.5 py-2 rounded-lg text-[11px] border transition font-semibold ${
+                      lang === opt.id
+                        ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50 font-bold'
+                        : 'bg-carbon-800 text-slate-300 border-carbon-600 hover:border-cyan-400/50'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
 
             {/* PWA App Install Button / Status */}
             <div className="space-y-1.5 pt-2 border-t border-carbon-800">
@@ -1466,7 +1602,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               {pwaStandalone ? (
                 <div className="px-1 py-0.5 text-[11px] font-medium text-emerald-400 flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                  Läuft im App-Vollbildmodus (PWA aktiv)
+                  {tr('Läuft im App-Vollbildmodus (PWA aktiv)', 'Running in standalone app mode (PWA active)')}
                 </div>
               ) : pwaPrompt ? (
                 <button
@@ -1476,17 +1612,26 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 >
                   <span className="flex items-center gap-2">
                     <Download className="w-4 h-4 shrink-0" />
-                    Als App installieren
+                    {tr('Als App installieren', 'Install as App')}
                   </span>
                   <span className="text-[10px] font-mono text-cyan-300">PWA</span>
                 </button>
               ) : (
                 <div className="px-3 py-2 rounded-xl bg-carbon-950 border border-carbon-800 text-[11px] text-slate-400 leading-snug">
                   {!window.isSecureContext
-                    ? 'Für App-Installation bitte über deine HTTPS-URL (LAN-Proxy) öffnen.'
+                    ? tr(
+                        'Für App-Installation bitte über deine HTTPS-URL (LAN-Proxy) öffnen.',
+                        'Open via your HTTPS URL (LAN reverse proxy) to install as a PWA.'
+                      )
                     : pwaSwReady
-                      ? 'PWA bereit (HTTPS & SW aktiv) — im Browser-Menü (⋮) „Zum Startbildschirm hinzufügen“ wählen.'
-                      : 'PWA-Status: HTTPS aktiv, Service Worker lädt (ggf. einmal neu laden).'}
+                      ? tr(
+                          'PWA bereit (HTTPS & SW aktiv) — im Browser-Menü (⋮) „Zum Startbildschirm hinzufügen“ wählen.',
+                          'PWA ready (HTTPS & SW active) — choose "Add to Home Screen" in your browser menu (⋮).'
+                        )
+                      : tr(
+                          'PWA-Status: HTTPS aktiv, Service Worker lädt (ggf. einmal neu laden).',
+                          'PWA status: HTTPS active, Service Worker loading (reload once if needed).'
+                        )}
                 </div>
               )}
             </div>
@@ -1495,7 +1640,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             <div className="space-y-1.5 pt-2 border-t border-carbon-800">
               <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-0.5 flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5" />
-                Farbdesign
+                {tr('Farbdesign', 'Color Theme')}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 {THEMES.map((t) => (
@@ -1530,7 +1675,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       ) : (
                         <Eye className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                       )}
-                      {auth.role === 'driver' ? `Fahrer: ${auth.username}` : `Beobachter: ${auth.username}`}
+                      {auth.role === 'driver'
+                        ? `${tr('Fahrer', 'Driver')}: ${auth.username}`
+                        : `${tr('Beobachter', 'Spectator')}: ${auth.username}`}
                     </span>
                     <button
                       type="button"
@@ -1541,14 +1688,14 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-rose-300 hover:border-rose-500/40 transition shrink-0"
                     >
                       <LogOut className="w-3.5 h-3.5" />
-                      Abmelden
+                      {tr('Abmelden', 'Sign Out')}
                     </button>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30">
                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-200">
                       <Eye className="w-3.5 h-3.5 shrink-0" />
-                      Beobachter (Nur Lesen)
+                      {tr('Beobachter (Nur Lesen)', 'Spectator (Read-Only)')}
                     </span>
                     <button
                       type="button"
@@ -1559,7 +1706,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-bold bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 hover:bg-cyan-500/30 transition shrink-0"
                     >
                       <LogIn className="w-3.5 h-3.5" />
-                      Anmelden
+                      {tr('Anmelden', 'Sign In')}
                     </button>
                   </div>
                 )}
@@ -1576,6 +1723,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             geminiConfigured={Boolean(live?.gemini_configured)}
             canEdit={canEdit}
             activeRigDriver={activeRigDriver}
+            radioEnabled={Boolean(live?.radio_enabled)}
+            radioMutedByWheel={Boolean(live?.radio_muted_by_wheel)}
+            onToggleRadio={handleToggleRadio}
             onOpenDriverSwitcher={() => canEdit && setShowDriverMenu(true)}
           />
         </div>
@@ -1590,7 +1740,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   type="button"
                   onClick={() => stepLap(-1)}
                   disabled={!canPrevLap}
-                  title="Vorherige Runde"
+                  title={tr('Vorherige Runde', 'Previous lap')}
                   className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
                 >
                   <ChevronLeft className="w-4 h-4" />
@@ -1598,7 +1748,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 <select
                   value={selectedLapId ?? ''}
                   onChange={(e) => setSelectedLapId(Number(e.target.value))}
-                  aria-label="Runde wählen"
+                  aria-label={tr('Runde wählen', 'Select lap')}
                   className="flex-1 min-w-0 bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none truncate"
                 >
                   {laps.map((l) => {
@@ -1606,7 +1756,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
                     return (
                       <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
-                        R#{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
+                        {tr('R', 'L')}#{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
                         {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
                       </option>
                     )
@@ -1616,7 +1766,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   type="button"
                   onClick={() => stepLap(1)}
                   disabled={!canNextLap}
-                  title="Nächste Runde"
+                  title={tr('Nächste Runde', 'Next lap')}
                   className="p-1.5 rounded text-slate-300 hover:text-cyan-300 disabled:opacity-30 shrink-0"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -1631,7 +1781,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     : 'bg-carbon-800 text-slate-400 border-carbon-700'
                 }`}
               >
-                Live {autoFollowLive ? 'AN' : 'AUS'}
+                Live {autoFollowLive ? tr('AN', 'ON') : tr('AUS', 'OFF')}
               </button>
             </div>
           )}
@@ -1654,14 +1804,14 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 {!comparison ? (
                   <div className="py-12 px-4 text-center space-y-3">
                     <p className="text-sm text-slate-400">
-                      Wähle zuerst eine Session und Runde aus.
+                      {tr('Wähle zuerst eine Session und Runde aus.', 'Select a session and lap first.')}
                     </p>
                     <button
                       type="button"
                       onClick={() => setMobileAnalysisTab('sessions')}
                       className="px-4 py-2.5 rounded-xl bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 text-xs font-bold"
                     >
-                      Zu den Sessions wechseln
+                      {tr('Zu den Sessions wechseln', 'Go to Sessions')}
                     </button>
                   </div>
                 ) : (
@@ -1689,7 +1839,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                                 </div>
                               </div>
                               <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-black/60 text-cyan-300 shrink-0">
-                                {comparison.session.driver_label || 'Ohne Fahrer'}
+                                {comparison.session.driver_label || tr('Ohne Fahrer', 'No driver')}
                               </span>
                             </div>
                           </>
@@ -1718,7 +1868,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 disabled:opacity-40 shrink-0"
                               >
                                 <Sparkles className="w-3.5 h-3.5" />
-                                Bild
+                                {tr('Bild', 'Photo')}
                               </button>
                             )}
                           </div>
@@ -1729,7 +1879,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       <div className="grid grid-cols-2 gap-2">
                         <div className="bg-carbon-950 border border-carbon-800 rounded-lg p-2.5">
                           <div className="text-[10px] uppercase text-slate-400">
-                            Runde #{comparison.lap.lap_number}
+                            {tr('Runde', 'Lap')} #{comparison.lap.lap_number}
                           </div>
                           <div className="text-lg font-bold font-mono tabular-nums text-cyan-300">
                             {formatLapTime(comparison.lap.lap_time_s)}
@@ -1779,7 +1929,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
 
                       {comparison.lap.incident_tag && (
                         <div className="px-3 py-1.5 rounded-lg text-xs font-medium bg-amber-500/15 text-amber-200 border border-amber-500/40">
-                          {comparison.lap.incident_detail || `Vorfall: ${comparison.lap.incident_tag}`}
+                          {comparison.lap.incident_detail || `${tr('Vorfall', 'Incident')}: ${comparison.lap.incident_tag}`}
                         </div>
                       )}
 
@@ -1787,7 +1937,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       {comparison.top_focus_corners.length > 0 && (
                         <div className="bg-carbon-950 border border-rose-500/30 rounded-lg p-2.5 space-y-1.5">
                           <div className="text-[10px] uppercase tracking-wider text-rose-300 font-bold">
-                            Top Hebel (Tippen → Telemetrie)
+                            {tr('Top Hebel (Tippen → Telemetrie)', 'Top Focus Corners (Tap → Telemetry)')}
                           </div>
                           <div className="flex flex-wrap gap-1.5">
                             {comparison.top_focus_corners.map((c) => (
@@ -1832,7 +1982,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               <div className="p-2.5 space-y-2.5">
                 {!comparison ? (
                   <div className="py-12 text-center text-sm text-slate-400">
-                    Bitte zuerst im Tab „Sessions“ eine Runde wählen.
+                    {tr('Bitte zuerst im Tab „Sessions“ eine Runde wählen.', 'Please select a lap in the Sessions tab first.')}
                   </div>
                 ) : (
                   <>
@@ -1874,7 +2024,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       traces={comparison.traces}
                       selectedCorner={selectedCorner}
                       selectedStraight={selectedStraight}
-                      lapLabel={`R#${comparison.lap.lap_number}`}
+                      lapLabel={`${tr('R', 'L')}#${comparison.lap.lap_number}`}
                       refLabel={`Ref #${comparison.reference_lap.lap_number}`}
                       collapsed={false}
                       onToggleCollapse={() => {}}
@@ -1899,7 +2049,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   />
                 ) : (
                   <div className="py-12 text-center text-sm text-slate-400">
-                    Wähle zuerst im Tab „Sessions“ eine Runde aus.
+                    {tr('Wähle zuerst im Tab „Sessions“ eine Runde aus.', 'Select a lap in the Sessions tab first.')}
                   </div>
                 )}
               </div>
@@ -1910,9 +2060,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           <nav className="fixed bottom-0 inset-x-0 z-30 h-16 bg-carbon-900/95 backdrop-blur border-t border-carbon-700 grid grid-cols-4 px-1">
             {[
               { id: 'sessions' as const, label: 'Sessions', icon: List },
-              { id: 'overview' as const, label: 'Überblick', icon: LayoutDashboard },
-              { id: 'telemetry' as const, label: 'Telemetrie', icon: BarChart3 },
-              { id: 'coach' as const, label: 'KI-Coach', icon: Bot },
+              { id: 'overview' as const, label: tr('Überblick', 'Overview'), icon: LayoutDashboard },
+              { id: 'telemetry' as const, label: tr('Telemetrie', 'Telemetry'), icon: BarChart3 },
+              { id: 'coach' as const, label: tr('KI-Coach', 'AI Coach'), icon: Bot },
             ].map((t) => {
               const Icon = t.icon
               const active = mobileAnalysisTab === t.id
@@ -1953,7 +2103,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             ) : (
               <button
                 onClick={() => togglePanel('leftOpen')}
-                title="Sessions & Runden ausschieben"
+                title={tr('Sessions & Runden ausschieben', 'Expand Sessions & Laps')}
                 className="w-8 h-full border-r border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
               >
                 <PanelLeftOpen className="w-4 h-4 shrink-0" />
@@ -2022,7 +2172,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
               >
                 <PanelLeftOpen className="w-4 h-4 text-cyan-400" />
-                Sessions &amp; Runden ({sessions.length})
+                {tr(`Sessions & Runden (${sessions.length})`, `Sessions & Laps (${sessions.length})`)}
               </button>
               {comparison && (
                 <button
@@ -2031,7 +2181,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
                 >
                   <Bot className="w-4 h-4 text-cyan-400" />
-                  KI-Coach &amp; Boxenfunk
+                  {tr('KI-Coach & Boxenfunk', 'AI Coach & Radio')}
                 </button>
               )}
             </div>
@@ -2045,7 +2195,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
 
           {!comparison ? (
             <div className="h-64 flex items-center justify-center text-sm text-slate-500">
-              Wähle links eine Session und Runde aus, um die Telemetrie zu analysieren.
+              {tr(
+                'Wähle links eine Session und Runde aus, um die Telemetrie zu analysieren.',
+                'Select a session and lap on the left to inspect telemetry.'
+              )}
             </div>
           ) : (
             <>
@@ -2058,7 +2211,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       onClick={() => togglePanel('kpiCollapsed')}
                       className="text-xs font-semibold text-slate-200 hover:text-cyan-300 transition shrink-0"
                     >
-                      Runden-Überblick
+                      {tr('Runden-Überblick', 'Lap Overview')}
                     </button>
 
                     {/* Compact Lap Stepper (works even when left sidebar is collapsed!) */}
@@ -2068,7 +2221,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                           type="button"
                           onClick={() => stepLap(-1)}
                           disabled={!canPrevLap}
-                          title="Vorherige Runde (Pfeiltaste links)"
+                          title={tr('Vorherige Runde (Pfeiltaste links)', 'Previous lap (Left arrow)')}
                           className="p-0.5 rounded text-slate-300 hover:text-cyan-300 hover:bg-carbon-800 disabled:opacity-30 transition"
                         >
                           <ChevronLeft className="w-3.5 h-3.5" />
@@ -2077,14 +2230,14 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                           value={selectedLapId ?? ''}
                           onChange={(e) => setSelectedLapId(Number(e.target.value))}
                           className="bg-transparent text-xs font-mono tabular-nums text-cyan-300 focus:outline-none cursor-pointer px-1"
-                          title="Runde direkt wählen"
+                          title={tr('Runde direkt wählen', 'Select lap')}
                         >
                           {laps.map((l) => {
                             const isPb =
                               l.delta_to_best_s !== null && Math.abs(l.delta_to_best_s) < 0.001 && l.is_valid
                             return (
                               <option key={l.id} value={l.id} className="bg-carbon-900 text-slate-100">
-                                Runde #{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
+                                {tr('Runde', 'Lap')} #{l.lap_number} — {formatLapTime(l.lap_time_s)}{' '}
                                 {isPb ? '(PB)' : `(${formatDelta(l.delta_to_best_s)})`}
                               </option>
                             )
@@ -2094,7 +2247,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                           type="button"
                           onClick={() => stepLap(1)}
                           disabled={!canNextLap}
-                          title="Nächste Runde (Pfeiltaste rechts)"
+                          title={tr('Nächste Runde (Pfeiltaste rechts)', 'Next lap (Right arrow)')}
                           className="p-0.5 rounded text-slate-300 hover:text-cyan-300 hover:bg-carbon-800 disabled:opacity-30 transition"
                         >
                           <ChevronRight className="w-3.5 h-3.5" />
@@ -2122,7 +2275,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     ) : (
                       <span className="inline-flex items-center gap-1 text-xs text-amber-300">
                         <UserX className="w-3 h-3 shrink-0" />
-                        Nicht angemeldet
+                        {tr('Nicht angemeldet', 'Unassigned')}
                       </span>
                     )}
                   </div>
@@ -2131,7 +2284,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     <button
                       type="button"
                       onClick={() => setAutoFollowLive((v) => !v)}
-                      title="Springt nach jeder abgeschlossenen Live-Runde automatisch auf die neue Runde"
+                      title={tr(
+                        'Springt nach jeder abgeschlossenen Live-Runde automatisch auf die neue Runde',
+                        'Automatically jumps to each newly completed live lap'
+                      )}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-200 border border-carbon-600 hover:border-cyan-400/70 transition"
                     >
                       <Activity className="w-3 h-3 text-slate-400" />
@@ -2143,13 +2299,17 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                             : 'bg-carbon-950 text-slate-400'
                         }`}
                       >
-                        {autoFollowLive ? 'AN' : 'AUS'}
+                        {autoFollowLive ? tr('AN', 'ON') : tr('AUS', 'OFF')}
                       </span>
                     </button>
                     <button
                       type="button"
                       onClick={() => togglePanel('kpiCollapsed')}
-                      title={panels.kpiCollapsed ? 'Überblick aufklappen' : 'Überblick einklappen'}
+                      title={
+                        panels.kpiCollapsed
+                          ? tr('Überblick aufklappen', 'Expand overview')
+                          : tr('Überblick einklappen', 'Collapse overview')
+                      }
                       className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
                     >
                       {panels.kpiCollapsed ? (
@@ -2185,7 +2345,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                                   true
                                 )
                               }
-                              title="Showroom-Bild neu generieren"
+                              title={tr('Showroom-Bild neu generieren', 'Regenerate showroom photo')}
                               className="absolute top-1.5 right-1.5 p-1 rounded bg-black/60 text-slate-200 hover:text-cyan-300 opacity-0 group-hover:opacity-100 transition disabled:opacity-50"
                             >
                               <RefreshCw
@@ -2226,13 +2386,15 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                               }
                               title={
                                 live?.gemini_configured
-                                  ? 'Einmalig ein Showroom-Bild für dieses Auto erzeugen'
-                                  : 'Bitte zuerst Gemini API-Key eintragen'
+                                  ? tr('Einmalig ein Showroom-Bild für dieses Auto erzeugen', 'Generate a showroom photo for this car once')
+                                  : tr('Bitte zuerst Gemini API-Key eintragen', 'Please configure Gemini API key first')
                               }
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-semibold bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/30 disabled:opacity-40 transition"
                             >
                               <Sparkles className="w-3 h-3" />
-                              {generatingCarSlug === activeCarSlug ? 'Generiere...' : 'Auto-Bild'}
+                              {generatingCarSlug === activeCarSlug
+                                ? tr('Generiere...', 'Generating...')
+                                : tr('Auto-Bild', 'Car Photo')}
                             </button>
                           )}
                           {carImgError && (
@@ -2246,7 +2408,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
 
                     <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
                       <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                        Gewählte Runde #{comparison.lap.lap_number}
+                        {tr('Gewählte Runde', 'Selected Lap')} #{comparison.lap.lap_number}
                       </div>
                       <div className="text-xl font-bold font-mono tabular-nums text-cyan-300 mt-0.5">
                         {formatLapTime(comparison.lap.lap_time_s)}
@@ -2259,22 +2421,22 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
                       <div className="text-[10px] uppercase tracking-wider text-slate-400">
                         {isSelfCheck
-                          ? 'PB-Selbstcheck (Technik-Modus)'
-                          : `Referenz Runde #${comparison.reference_lap.lap_number}`}
+                          ? tr('PB-Selbstcheck (Technik-Modus)', 'PB Self-Check (Technique Mode)')
+                          : `${tr('Referenz Runde', 'Reference Lap')} #${comparison.reference_lap.lap_number}`}
                       </div>
                       <div className="text-xl font-bold font-mono tabular-nums text-amber-300 mt-0.5">
                         {formatLapTime(comparison.reference_lap.lap_time_s)}
                       </div>
                       <div className="text-[11px] text-slate-400 mt-0.5 truncate">
                         {isSelfCheck
-                          ? 'Prüft absolutes Coasting, Trail-Braking & ABS/TC'
+                          ? tr('Prüft absolutes Coasting, Trail-Braking & ABS/TC', 'Checks absolute coasting, trail-braking & ABS/TC')
                           : comparison.session.car_model}
                       </div>
                     </div>
 
                     <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
                       <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                        Gesamt-Delta
+                        {tr('Gesamt-Delta', 'Total Delta')}
                       </div>
                       <div
                         className={`text-xl font-bold font-mono tabular-nums mt-0.5 ${
@@ -2294,7 +2456,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
 
                     <div className="bg-carbon-950/70 border border-carbon-800 rounded-lg p-2.5">
                       <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                        {isSelfCheck ? 'Technik-Potenzial' : 'Top Hebel (Klick zum Zoomen)'}
+                        {isSelfCheck
+                          ? tr('Technik-Potenzial', 'Technique Potential')
+                          : tr('Top Hebel (Klick zum Zoomen)', 'Top Gains (Click to Zoom)')}
                       </div>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {comparison.top_focus_corners.map((c) => (
@@ -2331,7 +2495,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     {comparison.sector_summary && (
                       <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
                         <span className="text-[10px] font-sans uppercase tracking-wider text-slate-400">
-                          Sektoren
+                          {tr('Sektoren', 'Sectors')}
                         </span>
                         {comparison.sector_summary.sectors.map((sec) => {
                           const badgeCls =
@@ -2347,10 +2511,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                               key={sec.sector}
                               title={
                                 sec.best_s !== null
-                                  ? `Sektor ${sec.sector} • Session-Best: ${sec.best_s.toFixed(3)}s${
+                                  ? `${tr('Sektor', 'Sector')} ${sec.sector} • Session-Best: ${sec.best_s.toFixed(3)}s${
                                       sec.ref_s !== null ? ` • Ref: ${sec.ref_s.toFixed(3)}s` : ''
                                     }`
-                                  : `Sektor ${sec.sector}`
+                                  : `${tr('Sektor', 'Sector')} ${sec.sector}`
                               }
                               className={`px-2 py-0.5 rounded border text-xs flex items-center gap-1.5 ${badgeCls}`}
                             >
@@ -2387,7 +2551,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                             {comparison.sector_summary.theoretical_gain_s !== null &&
                               comparison.sector_summary.theoretical_gain_s >= 0.01 && (
                                 <span className="text-[10px] text-emerald-300">
-                                  (−{comparison.sector_summary.theoretical_gain_s.toFixed(2)}s Potenzial)
+                                  (−{comparison.sector_summary.theoretical_gain_s.toFixed(2)}s {tr('Potenzial', 'potential')})
                                 </span>
                               )}
                           </div>
@@ -2395,8 +2559,8 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
 
                         <span className="text-[10px] font-sans text-slate-500">
                           {comparison.sector_summary.sectors_source === 'trace'
-                            ? '2m-Trace Sektoren'
-                            : 'Sim-Sektoren'}
+                            ? tr('2m-Trace Sektoren', '2m Trace Sectors')
+                            : tr('Sim-Sektoren', 'Sim Sectors')}
                         </span>
                       </div>
                     )}
@@ -2404,7 +2568,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     {comparison.lap.incident_tag && (
                       <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-amber-300">
                         <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />
-                        {comparison.lap.incident_detail || `Vorfall erkannt: ${comparison.lap.incident_tag}`}
+                        {comparison.lap.incident_detail || `${tr('Vorfall erkannt', 'Incident detected')}: ${comparison.lap.incident_tag}`}
                       </div>
                     )}
                   </div>
@@ -2420,7 +2584,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       onClick={() => togglePanel('trackSectionCollapsed')}
                       className="text-xs font-semibold text-slate-200 hover:text-cyan-300 transition"
                     >
-                      Strecke, Kurven ({comparison.corners.length}) &amp; Geraden ({comparison.straights?.length ?? 0})
+                      {tr(
+                        `Strecke, Kurven (${comparison.corners.length}) & Geraden (${comparison.straights?.length ?? 0})`,
+                        `Track, Corners (${comparison.corners.length}) & Straights (${comparison.straights?.length ?? 0})`
+                      )}
                     </button>
                     {(selectedCorner || selectedStraight) && (
                       <button
@@ -2442,10 +2609,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                         type="button"
                         onClick={() => togglePanel('showTrackMap')}
                         className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-200 border border-carbon-600 hover:border-cyan-400/70 transition"
-                        title="2D-Streckenkarte separat ein- oder ausblenden"
+                        title={tr('2D-Streckenkarte separat ein- oder ausblenden', 'Toggle 2D track map visibility')}
                       >
                         <Map className="w-3 h-3 text-slate-400" />
-                        <span>Karte</span>
+                        <span>{tr('Karte', 'Map')}</span>
                         <span
                           className={`px-1.5 py-0.2 rounded font-mono text-[10px] font-bold ${
                             panels.showTrackMap
@@ -2453,7 +2620,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                               : 'bg-carbon-950 text-slate-400'
                           }`}
                         >
-                          {panels.showTrackMap ? 'AN' : 'AUS'}
+                          {panels.showTrackMap ? tr('AN', 'ON') : tr('AUS', 'OFF')}
                         </span>
                       </button>
                     )}
@@ -2462,8 +2629,8 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       onClick={() => togglePanel('trackSectionCollapsed')}
                       title={
                         panels.trackSectionCollapsed
-                          ? 'Strecke & Kurven-Analyse aufklappen'
-                          : 'Strecke & Kurven-Analyse komplett einklappen'
+                          ? tr('Strecke & Kurven-Analyse aufklappen', 'Expand track & corner analysis')
+                          : tr('Strecke & Kurven-Analyse komplett einklappen', 'Collapse track & corner analysis')
                       }
                       className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
                     >
@@ -2515,7 +2682,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 traces={comparison.traces}
                 selectedCorner={selectedCorner}
                 selectedStraight={selectedStraight}
-                lapLabel={`Runde #${comparison.lap.lap_number}`}
+                lapLabel={`${tr('Runde', 'Lap')} #${comparison.lap.lap_number}`}
                 refLabel={`Ref #${comparison.reference_lap.lap_number}`}
                 collapsed={panels.telemetryCollapsed}
                 onToggleCollapse={() => togglePanel('telemetryCollapsed')}
@@ -2545,7 +2712,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             ) : (
               <button
                 onClick={() => togglePanel('rightOpen')}
-                title="KI-Renningenieur ausschieben"
+                title={tr('KI-Renningenieur ausschieben', 'Expand AI Race Engineer')}
                 className="w-8 h-full border-l border-carbon-700 bg-carbon-900 hover:bg-carbon-800 flex flex-col items-center pt-3 gap-3 text-slate-400 hover:text-cyan-300 transition"
               >
                 <PanelRightOpen className="w-4 h-4 shrink-0" />
@@ -2553,7 +2720,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                   className="text-[10px] font-bold tracking-widest uppercase"
                   style={{ writingMode: 'vertical-rl' }}
                 >
-                  KI-Coach
+                  {tr('KI-Coach', 'AI Coach')}
                 </span>
               </button>
             )}
@@ -2569,6 +2736,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           live={live}
           onClose={() => setSettingsTab(null)}
           onSaved={handleSettingsSaved}
+          onOpenSetupWizard={() => setShowSetupWizard(true)}
         />
       )}
 
@@ -2584,7 +2752,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             setShowRefLibrary(false)
             setPromoteLapTarget(null)
           }}
-          onSelectReference={(lapId) => setReferenceLapId(lapId)}
+          onSelectReference={(lapId) => {
+            setReferenceLapId(lapId)
+            if (lapId === null) setReferenceMode('session_best')
+          }}
           onChanged={async (selectLapId) => {
             await loadSessionsAndRefs()
             if (selectLapId) setReferenceLapId(selectLapId)
@@ -2593,8 +2764,22 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
         />
       )}
 
+      {/* First-Run Setup Wizard (automatic on fresh installation, or re-opened via Expert Settings) */}
+      {showFirstRunWizard && (
+        <SetupWizardModal
+          allowClose={!auth?.setup_required}
+          initialAuth={auth}
+          onClose={auth?.setup_required ? undefined : () => setShowSetupWizard(false)}
+          onCompleted={async () => {
+            setShowSetupWizard(false)
+            await handleAuthChanged()
+            await handleSettingsSaved()
+          }}
+        />
+      )}
+
       {/* Login Modal (mandatory lock-screen when public spectator is off, or on-demand) */}
-      {(isLocked || showLoginModal) && (
+      {!showFirstRunWizard && (isLocked || showLoginModal) && (
         <LoginModal
           mandatory={isLocked}
           onClose={isLocked ? undefined : () => setShowLoginModal(false)}
@@ -2621,19 +2806,27 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
         />
       )}
 
-      {/* Instant Steering-Wheel Command Toast Feedback */}
+      {/* Contextual Action Toast (Simulator Switch, Reference Unload & SimHub Wheel Commands) */}
       {wheelToast && (
         <div className="fixed bottom-20 md:bottom-4 right-3 sm:right-4 left-3 sm:left-auto z-50 sm:max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
           <div
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-              wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset'
+              wheelToast.kind === 'confirm_pit_stop' ||
+              wheelToast.kind === 'pit_exit_reset' ||
+              wheelToast.kind === 'simhub_switch'
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                : wheelToast.kind === 'request_strategy_update'
-                  ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : wheelToast.kind === 'simhub_switch_err'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : wheelToast.kind === 'request_strategy_update' || wheelToast.kind === 'ref_unloaded'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
             }`}
           >
-            {wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset' ? (
+            {wheelToast.kind === 'simhub_switch' || wheelToast.kind === 'simhub_switch_err' ? (
+              <Gamepad2 className="w-4 h-4" />
+            ) : wheelToast.kind === 'ref_unloaded' ? (
+              <RotateCcw className="w-4 h-4" />
+            ) : wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset' ? (
               <Flag className="w-4 h-4" />
             ) : wheelToast.kind === 'request_strategy_update' ? (
               <Sparkles className="w-4 h-4" />
@@ -2645,7 +2838,11 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[10px] uppercase tracking-wider font-bold text-cyan-300">
-              SimHub Lenkrad-Befehl
+              {wheelToast.kind === 'simhub_switch' || wheelToast.kind === 'simhub_switch_err'
+                ? tr('Simulator-Wechsel', 'Simulator Switch')
+                : wheelToast.kind === 'ref_unloaded'
+                  ? tr('Referenzrunde', 'Reference Lap')
+                  : tr('SimHub Lenkrad-Befehl', 'SimHub Wheel Command')}
             </div>
             <div className="text-xs font-semibold text-slate-100 mt-0.5">
               {wheelToast.message}
@@ -2655,7 +2852,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             type="button"
             onClick={() => setWheelToast(null)}
             className="text-slate-400 hover:text-slate-200 p-1 shrink-0"
-            title="Schließen"
+            title={tr('Schließen', 'Close')}
           >
             <X className="w-3.5 h-3.5" />
           </button>

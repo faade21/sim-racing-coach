@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
+from app.analysis.lap_integrity import compute_lap_data_hash, verify_lap_import_integrity
 from app.analysis.gt7_catalog import get_gt7_catalog_status, refresh_gt7_catalog
 from app.analysis.lovely_track_data import get_lovely_track_data_status, refresh_lovely_track_data
 from app.auth import (
@@ -22,6 +23,7 @@ from app.auth import (
     AuthMeResponse,
     AuthSetupRequest,
     CreateUserRequest,
+    FirstSetupRequest,
     LoginRequest,
     RenameUserRequest,
     RigDriverNameRequest,
@@ -66,11 +68,9 @@ class ApiKeyUpdateRequest(BaseModel):
 
 
 class RadioTestRequest(BaseModel):
-    sample_text: str = (
-        "Boxenfunk Check. Runde sechs war acht Zehntel langsamer. "
-        "Fokus nur auf La Source und Bruxelles: zwölf Meter später bremsen und ohne Rollen in den Scheitel. Ende."
-    )
+    sample_text: str = ""
     play_locally: bool = False
+    lang: Optional[str] = None
 
 
 class DebriefRequest(BaseModel):
@@ -82,7 +82,9 @@ class DebriefRequest(BaseModel):
 
 
 class LapImportPayload(BaseModel):
-    format_version: int = 1
+    format_version: int = 2
+    data_hash: Optional[str] = None
+    recorded_at: str = ""
     driver_label: str = "Importierte Referenz"
     reference_notes: str = ""
     game: str = "Unknown"
@@ -181,10 +183,15 @@ def build_api_router(
     tactical_advisor = TacticalAdvisorService(coach)
     auth = auth_manager or AuthManager()
 
+    def _resolve_req_lang(request: Request, explicit: Optional[str] = None) -> str:
+        raw = explicit or request.query_params.get("lang") or request.headers.get("x-app-language")
+        return settings.get_language(raw)
+
     def _resolve_comparison(
         lap_id: int,
         reference_lap_id: Optional[int] = None,
         reference_mode: str = "session_best",
+        lang: Optional[str] = None,
     ) -> LapComparisonResponse:
         lap_row = db.get_lap_row(lap_id)
         if not lap_row:
@@ -230,6 +237,7 @@ def build_api_router(
             ref_df=ref_df,
             max_focus_corners=settings.get_ai_settings().pit_radio_max_focus_corners,
             session_laps=laps,
+            lang=lang,
         )
 
     @router.get("/health")
@@ -435,6 +443,60 @@ def build_api_router(
     def auth_configure(req: AuthSetupRequest, request: Request) -> AuthMeResponse:
         return auth.configure(req, request)
 
+    @router.post("/auth/first-setup")
+    async def auth_first_setup(req: FirstSetupRequest, request: Request) -> dict:
+        # Validate GT7 IPs before mutating anything if GT7 Direct UDP was requested
+        ps_ip = req.gt7_playstation_ip.strip()
+        relay_host = req.gt7_relay_target_host.strip()
+        if req.gt7_udp_enabled and not ps_ip:
+            raise HTTPException(
+                status_code=400,
+                detail="Bitte die PlayStation-IP-Adresse angeben, wenn GT7 Direkt-UDP aktiviert ist.",
+            )
+        if req.gt7_udp_enabled and req.gt7_relay_enabled and not relay_host:
+            raise HTTPException(
+                status_code=400,
+                detail="Bitte die Ziel-IP für das 1:1 UDP-Relay angeben.",
+            )
+
+        me, token = auth.complete_first_setup(req, request)
+
+        # Apply language + AI provider & optional token with sensible pre-filled defaults
+        ai_update_kwargs: dict = {
+            "language": req.language,
+            "ai_provider": req.ai_provider,
+            "ai_model": "gemini-3.8-flash" if req.ai_provider == "gemini" else "gpt-4o-mini",
+            "ai_base_url": "" if req.ai_provider == "gemini" else "https://api.openai.com/v1",
+            "tts_provider": req.ai_provider,
+            "tts_model": "gemini-2.5-flash-preview-tts" if req.ai_provider == "gemini" else "tts-1",
+            "tts_voice_name": "Charon" if req.ai_provider == "gemini" else "onyx",
+        }
+        if req.ai_api_key.strip():
+            ai_update_kwargs["ai_api_key"] = req.ai_api_key.strip()
+        settings.update_ai_settings(AISettingsUpdate(**ai_update_kwargs))
+
+        # Apply GT7 Direct UDP settings when chosen during setup
+        if req.gt7_udp_enabled:
+            updated_gt7 = settings.update_gt7_udp_settings(
+                GT7UDPSettingsUpdate(
+                    enabled=True,
+                    playstation_ip=ps_ip,
+                    heartbeat_port=33739,
+                    listen_port=33740,
+                    packet_type="~",
+                    forward_enabled=bool(req.gt7_relay_enabled),
+                    forward_host=relay_host if req.gt7_relay_enabled else "127.0.0.1",
+                    forward_port=33741,
+                )
+            )
+            if gt7_udp is not None:
+                try:
+                    await gt7_udp.reconfigure(updated_gt7)
+                except Exception as exc:
+                    logger.warning("GT7 UDP reconfigure during first-setup failed: %s", exc)
+
+        return {"token": token, "auth": me.model_dump()}
+
     @router.post("/auth/users", response_model=AuthMeResponse)
     def auth_add_user(req: CreateUserRequest, request: Request) -> AuthMeResponse:
         return auth.add_user(req, request)
@@ -575,22 +637,37 @@ def build_api_router(
     @router.post("/settings/test-llm")
     def test_llm_connection(request: Request) -> dict:
         auth.require_driver(request)
-        return coach.test_connection()
+        return coach.test_connection(lang=_resolve_req_lang(request))
 
     @router.post("/settings/test-radio")
     def test_pit_radio(req: RadioTestRequest, request: Request) -> dict:
         auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request, req.lang)
+        is_de = eff_lang == "de"
         st = settings.get_ai_settings()
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
-        stem = f"radio_test_{int(time.time())}"
-        wav_path = radio.synthesize_radio_wav(req.sample_text, filename_stem=stem)
+        sample = req.sample_text.strip()
+        if not sample:
+            sample = (
+                "Boxenfunk Check. Runde sechs war acht Zehntel langsamer. "
+                "Fokus nur auf La Source und Bruxelles: zwölf Meter später bremsen und ohne Rollen in den Scheitel. Ende."
+                if is_de
+                else "Radio check. Lap six was eight tenths off reference. "
+                "Focus only on La Source and Bruxelles: brake twelve meters later and eliminate coasting into the apex. Copy."
+            )
+        stem = f"radio_test_{eff_lang}_{int(time.time())}"
+        wav_path = radio.synthesize_radio_wav(sample, filename_stem=stem, lang=eff_lang)
         if not wav_path:
             return {
                 "ok": False,
                 "audio_url": None,
                 "voice_name": voice,
                 "preset": st.radio_effect_preset,
-                "message": "TTS-Synthese fehlgeschlagen. Prüfe API-Key, TTS-Modell und Endpunkt.",
+                "message": (
+                    "TTS-Synthese fehlgeschlagen. Prüfe API-Key, TTS-Modell und Endpunkt."
+                    if is_de
+                    else "TTS synthesis failed. Check API key, TTS model, and endpoint."
+                ),
             }
         if req.play_locally:
             radio.play_wav_locally(wav_path)
@@ -599,7 +676,11 @@ def build_api_router(
             "audio_url": f"/api/audio/{wav_path.name}",
             "voice_name": voice,
             "preset": st.radio_effect_preset,
-            "message": f"Boxenfunk-Test erfolgreich ({voice} • Preset: {st.radio_effect_preset}).",
+            "message": (
+                f"Boxenfunk-Test erfolgreich ({voice} • Preset: {st.radio_effect_preset})."
+                if is_de
+                else f"Pit radio test succeeded ({voice} • Preset: {st.radio_effect_preset})."
+            ),
         }
 
     @router.post("/settings/gemini-key")
@@ -752,6 +833,7 @@ def build_api_router(
             max_tyre_temp_c=float(lap_row.get("max_tyre_temp_c") or 0.0),
             fuel_used=float(lap_row.get("fuel_used") or 0.0),
             parquet_path=str(parquet_path),
+            created_at=str(lap_row.get("created_at") or src_session.started_at or ""),
         )
         return {
             "session_id": sid,
@@ -814,7 +896,8 @@ def build_api_router(
                 trace_dict[col] = [round(float(v), 4) for v in df[col].tolist()]
 
         payload = {
-            "format_version": 1,
+            "format_version": 2,
+            "recorded_at": str(lap_row.get("created_at") or session.started_at or ""),
             "driver_label": driver_label.strip() or session.driver_label or "Geteilte Runde",
             "reference_notes": session.reference_notes or "",
             "game": session.game,
@@ -834,6 +917,7 @@ def build_api_router(
             "max_tyre_temp_c": float(lap_row["max_tyre_temp_c"]),
             "trace": trace_dict,
         }
+        payload["data_hash"] = compute_lap_data_hash(payload)
 
         safe_track = re.sub(r"[^A-Za-z0-9_-]+", "_", session.track_name or session.track_id or "track").strip("_")
         mins = int(lap_row["lap_time_s"] // 60)
@@ -847,10 +931,16 @@ def build_api_router(
     @router.post("/laps/import")
     def import_lap(payload: LapImportPayload, request: Request) -> dict:
         auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request)
         required_cols = ("dist_m", "lap_time_s", "speed_kmh", "throttle", "brake")
         for col in required_cols:
             if col not in payload.trace or len(payload.trace[col]) < 20:
                 raise HTTPException(status_code=400, detail=f"Ungültige Lap-Datei: Spalte '{col}' fehlt oder zu kurz.")
+
+        try:
+            verify_lap_import_integrity(payload.model_dump(), lang=eff_lang)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         n = len(payload.trace["dist_m"])
         df_data: dict[str, list] = {}
@@ -929,6 +1019,7 @@ def build_api_router(
             max_tyre_temp_c=payload.max_tyre_temp_c,
             fuel_used=0.0,
             parquet_path=str(parquet_path),
+            created_at=payload.recorded_at.strip() or None,
         )
         return {
             "session_id": sid,
@@ -966,19 +1057,21 @@ def build_api_router(
         request: Request,
         reference_lap_id: Optional[int] = Query(default=None),
         reference_mode: str = Query(default="session_best"),
+        lang: Optional[str] = Query(default=None),
     ) -> LapComparisonResponse:
         auth.require_read_access(request)
-        return _resolve_comparison(lap_id, reference_lap_id, reference_mode)
+        return _resolve_comparison(lap_id, reference_lap_id, reference_mode, lang=_resolve_req_lang(request, lang))
 
     @router.post("/laps/{lap_id}/debrief", response_model=CoachDebriefResponse)
     def generate_debrief(lap_id: int, req: DebriefRequest, request: Request) -> CoachDebriefResponse:
         role = auth.require_read_access(request)
-        comp = _resolve_comparison(lap_id, req.reference_lap_id, req.reference_mode)
+        eff_lang = _resolve_req_lang(request)
+        comp = _resolve_comparison(lap_id, req.reference_lap_id, req.reference_mode, lang=eff_lang)
         ref_id = comp.reference_lap.id
 
         st = settings.get_ai_settings()
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
-        audio_stem = f"lap_{lap_id}_ref_{ref_id}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+        audio_stem = f"lap_{lap_id}_ref_{ref_id}_{eff_lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
 
         cached = db.get_debrief(lap_id, ref_id)
         # Spectators can read cached debriefs/audio, but cannot force new paid Gemini/TTS generations
@@ -998,7 +1091,7 @@ def build_api_router(
                     generated_at=cached["created_at"],
                 )
             from app.coach.gemini_coach import _deterministic_fallback
-            fb = _deterministic_fallback(comp)
+            fb = _deterministic_fallback(comp, eff_lang)
             return CoachDebriefResponse(
                 lap_id=lap_id,
                 reference_lap_id=ref_id,
@@ -1032,7 +1125,7 @@ def build_api_router(
                     generated_at=cached["created_at"],
                 )
             elif cached["radio_script"]:
-                wav_path = radio.synthesize_radio_wav(cached["radio_script"], filename_stem=audio_stem)
+                wav_path = radio.synthesize_radio_wav(cached["radio_script"], filename_stem=audio_stem, lang=eff_lang)
                 if wav_path:
                     if req.play_locally:
                         radio.play_wav_locally(wav_path)
@@ -1058,10 +1151,10 @@ def build_api_router(
                         generated_at=cached["created_at"],
                     )
 
-        result = coach.generate_lap_debrief(comp)
+        result = coach.generate_lap_debrief(comp, lang=eff_lang)
         audio_path_str: Optional[str] = None
         if req.generate_audio and result["radio_script"]:
-            wav_path = radio.synthesize_radio_wav(result["radio_script"], filename_stem=audio_stem)
+            wav_path = radio.synthesize_radio_wav(result["radio_script"], filename_stem=audio_stem, lang=eff_lang)
             if wav_path:
                 audio_path_str = str(wav_path)
                 if req.play_locally:
@@ -1096,8 +1189,9 @@ def build_api_router(
     @router.post("/coach/chat", response_model=ChatResponse)
     def coach_chat(req: ChatRequest, request: Request) -> ChatResponse:
         auth.require_driver(request)
-        comp = _resolve_comparison(req.lap_id, req.reference_lap_id)
-        answer, model_used = coach.answer_question(comp, req.question, req.history)
+        eff_lang = _resolve_req_lang(request)
+        comp = _resolve_comparison(req.lap_id, req.reference_lap_id, lang=eff_lang)
+        answer, model_used = coach.answer_question(comp, req.question, req.history, lang=eff_lang)
         return ChatResponse(answer=answer, model_used=model_used)
 
     @router.get("/audio/{filename}")
@@ -1139,65 +1233,71 @@ def build_api_router(
     @router.get("/race/state", response_model=RaceStrategyState)
     def get_race_state(request: Request) -> RaceStrategyState:
         auth.require_read_access(request)
-        return race.get_state()
+        return race.get_state(lang=_resolve_req_lang(request))
 
     @router.put("/race/config", response_model=RaceStrategyState)
     def update_race_config(req: RaceConfigUpdate, request: Request) -> RaceStrategyState:
         auth.require_driver(request)
         race.update_config(req)
-        return race.get_state()
+        return race.get_state(lang=_resolve_req_lang(request))
 
     @router.post("/race/pit-confirm")
     def set_pit_confirm(req: PitConfirmRequest, request: Request) -> dict:
         auth.require_driver(request)
-        alert = race.set_pit_confirmed(req.confirmed)
+        eff_lang = _resolve_req_lang(request)
+        alert = race.set_pit_confirmed(req.confirmed, lang=eff_lang)
         audio_url: Optional[str] = None
         if req.generate_audio and alert.radio_script:
             wav_path = radio.synthesize_radio_wav(
                 alert.radio_script,
-                filename_stem=f"pit_confirm_{int(req.confirmed)}_{int(time.time())}",
+                filename_stem=f"pit_confirm_{eff_lang}_{int(req.confirmed)}_{int(time.time())}",
+                lang=eff_lang,
             )
             if wav_path:
                 audio_url = f"/api/audio/{wav_path.name}"
         return {
             "alert": alert.model_dump(),
             "audio_url": audio_url,
-            "state": race.get_state().model_dump(),
+            "state": race.get_state(lang=eff_lang).model_dump(),
         }
 
     @router.post("/race/simulate")
     def simulate_race_scenario(req: RaceSimulateRequest, request: Request) -> dict:
         auth.require_driver(request)
-        alert = race.simulate_demo_scenario(req.scenario)
+        eff_lang = _resolve_req_lang(request)
+        alert = race.simulate_demo_scenario(req.scenario, lang=eff_lang)
         audio_url: Optional[str] = None
         if req.generate_audio and alert.radio_script:
             wav_path = radio.synthesize_radio_wav(
                 alert.radio_script,
-                filename_stem=f"race_demo_{req.scenario}_{int(time.time())}",
+                filename_stem=f"race_demo_{eff_lang}_{req.scenario}_{int(time.time())}",
+                lang=eff_lang,
             )
             if wav_path:
                 audio_url = f"/api/audio/{wav_path.name}"
         return {
             "alert": alert.model_dump(),
             "audio_url": audio_url,
-            "state": race.get_state().model_dump(),
+            "state": race.get_state(lang=eff_lang).model_dump(),
         }
 
     @router.post("/race/tactics", response_model=TacticalPlanResponse)
     def generate_tactical_plans(req: TacticalPlanRequest, request: Request) -> TacticalPlanResponse:
         auth.require_driver(request)
-        st = race.get_state()
-        plan = tactical_advisor.generate_tactical_plans(st, focus_note=req.focus_note)
+        eff_lang = _resolve_req_lang(request)
+        st = race.get_state(lang=eff_lang)
+        plan = tactical_advisor.generate_tactical_plans(st, focus_note=req.focus_note, lang=eff_lang)
         if req.generate_audio and plan.radio_summary:
             wav_path = radio.synthesize_radio_wav(
                 plan.radio_summary,
-                filename_stem=f"tactics_{int(time.time())}",
+                filename_stem=f"tactics_{eff_lang}_{int(time.time())}",
+                lang=eff_lang,
             )
             if wav_path:
                 plan.audio_url = f"/api/audio/{wav_path.name}"
         race.set_tactical_plan(
             plan.model_dump(),
-            trigger_reason=req.focus_note.strip() or "Manuell / Co-Pilot abgefragt",
+            trigger_reason=req.focus_note.strip() or ("Manuell / Co-Pilot abgefragt" if eff_lang == "de" else "Manual / Co-Pilot request"),
         )
         return plan
 
@@ -1206,10 +1306,11 @@ def build_api_router(
         if not auth.can_access_websocket(ws.query_params.get("token", "")):
             await ws.close(code=1008)
             return
+        ws_lang = ws.query_params.get("lang") or None
         await ws.accept()
         try:
             while True:
-                st = race.get_state()
+                st = race.get_state(lang=ws_lang)
                 await ws.send_text(st.model_dump_json())
                 await asyncio.sleep(0.25 if st.simhub_connected else 1.0)
         except WebSocketDisconnect:

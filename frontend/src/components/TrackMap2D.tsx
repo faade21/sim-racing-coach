@@ -1,4 +1,5 @@
 import React, { useMemo } from 'react'
+import { useI18n } from '../i18n'
 import type { CornerAnalysis, TraceSeries } from '../types'
 
 interface Props {
@@ -16,6 +17,7 @@ export const TrackMap2D: React.FC<Props> = ({
   hoverDistM,
   onSelectCorner,
 }) => {
+  const { tr } = useI18n()
   const layout = useMemo(() => {
     const xs = traces.track_x
     const ys = traces.track_y
@@ -100,7 +102,7 @@ export const TrackMap2D: React.FC<Props> = ({
   if (!layout) {
     return (
       <div className="h-56 flex items-center justify-center text-xs text-slate-500">
-        Keine Koordinaten für 2D-Streckenkarte vorhanden.
+        {tr('Keine Koordinaten für 2D-Streckenkarte vorhanden.', 'No coordinates available for 2D track map.')}
       </div>
     )
   }
@@ -108,16 +110,16 @@ export const TrackMap2D: React.FC<Props> = ({
   return (
     <div className="bg-carbon-950/60 border border-carbon-800 rounded-lg p-2.5 flex flex-col h-full">
       <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-[11px] font-semibold text-slate-300">2D-Streckenkarte</span>
+        <span className="text-[11px] font-semibold text-slate-300">{tr('2D-Streckenkarte', '2D Track Map')}</span>
         <div className="flex items-center gap-2 text-[10px] text-slate-400">
           <span className="flex items-center gap-1">
             <span className="w-2 h-2 rounded-full bg-rose-500" /> &gt;0.18s
           </span>
           <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-amber-400" /> leicht
+            <span className="w-2 h-2 rounded-full bg-amber-400" /> {tr('leicht', 'minor')}
           </span>
           <span className="flex items-center gap-1">
-            <span className="w-2 h-2 rounded-full bg-emerald-400" /> gut
+            <span className="w-2 h-2 rounded-full bg-emerald-400" /> {tr('gut', 'good')}
           </span>
         </div>
       </div>
@@ -205,7 +207,7 @@ export const TrackMap2D: React.FC<Props> = ({
         )}
       </svg>
       <p className="text-[10px] text-slate-500 text-center">
-        Kurvennummer anklicken zum Zoomen in die Telemetrie-Graphen
+        {tr('Kurvennummer anklicken zum Zoomen in die Telemetrie-Graphen', 'Click a corner number to zoom telemetry charts')}
       </p>
     </div>
   )

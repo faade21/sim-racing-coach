@@ -9,6 +9,7 @@ from app.analysis.corner_detector import CornerSegment, detect_corners
 from app.analysis.lovely_track_data import LovelyTrackData, lookup_lovely_track_data
 from app.analysis.sector_incident_analyzer import build_sector_summary
 from app.analysis.trace_alignment import align_lap_spatially_to_reference
+from app.config import settings
 from app.models import (
     CornerAnalysis,
     CornerIssue,
@@ -95,7 +96,9 @@ def _diagnose_corner_issues(
     ref_apex_gear: int = 0,
     exit_speed: float = 0.0,
     ref_exit_speed: float = 0.0,
+    lang: str = "en",
 ) -> list[CornerIssue]:
+    is_de = lang == "de"
     issues: list[CornerIssue] = []
 
     if not is_self_analysis:
@@ -104,9 +107,13 @@ def _diagnose_corner_issues(
             issues.append(
                 CornerIssue(
                     code="EARLY_BRAKE",
-                    label="Zu früh gebremst",
+                    label="Zu früh gebremst" if is_de else "Braked too early",
                     severity=sev,
-                    detail=f"Bremspunkt {abs(brake_delta_m):.0f} m früher als in der Referenzrunde",
+                    detail=(
+                        f"Bremspunkt {abs(brake_delta_m):.0f} m früher als in der Referenzrunde"
+                        if is_de
+                        else f"Braking point {abs(brake_delta_m):.0f} m earlier than reference lap"
+                    ),
                     metric_value=round(brake_delta_m, 1),
                     unit="m",
                 )
@@ -115,9 +122,13 @@ def _diagnose_corner_issues(
             issues.append(
                 CornerIssue(
                     code="LATE_BRAKE_OVERSHOOT",
-                    label="Überbremst / zu spät gebremst",
+                    label="Überbremst / zu spät gebremst" if is_de else "Late braking / overshoot",
                     severity="high",
-                    detail=f"{brake_delta_m:.0f} m später gebremst, dadurch {ref_apex_speed - apex_speed:.1f} km/h langsamer am Apex",
+                    detail=(
+                        f"{brake_delta_m:.0f} m später gebremst, dadurch {ref_apex_speed - apex_speed:.1f} km/h langsamer am Apex"
+                        if is_de
+                        else f"Braked {brake_delta_m:.0f} m later, losing {ref_apex_speed - apex_speed:.1f} km/h at the apex"
+                    ),
                     metric_value=round(brake_delta_m, 1),
                     unit="m",
                 )
@@ -126,15 +137,22 @@ def _diagnose_corner_issues(
     # Coasting: flag relative increase OR absolute bad habit (>0.32s) even on own PB!
     if (coasting_s >= 0.25 and (coasting_s - ref_coasting_s) >= 0.12) or (is_self_analysis and coasting_s >= 0.30):
         sev = "high" if coasting_s >= 0.45 else "medium"
-        detail = (
-            f"{coasting_s:.2f} s absolutes Rollen (weder Gas noch Bremse) – direkter Zeitgewinn durch flüssigeren Übergang"
-            if is_self_analysis
-            else f"{coasting_s:.2f} s weder Gas noch Bremse (Ref: {ref_coasting_s:.2f} s)"
-        )
+        if is_de:
+            detail = (
+                f"{coasting_s:.2f} s absolutes Rollen (weder Gas noch Bremse) – direkter Zeitgewinn durch flüssigeren Übergang"
+                if is_self_analysis
+                else f"{coasting_s:.2f} s weder Gas noch Bremse (Ref: {ref_coasting_s:.2f} s)"
+            )
+        else:
+            detail = (
+                f"{coasting_s:.2f} s off both pedals (coasting) — immediate gain from a smoother transition"
+                if is_self_analysis
+                else f"{coasting_s:.2f} s off throttle & brake (Ref: {ref_coasting_s:.2f} s)"
+            )
         issues.append(
             CornerIssue(
                 code="EXCESS_COASTING",
-                label="Zu langes Rollen (Coasting)",
+                label="Zu langes Rollen (Coasting)" if is_de else "Excessive coasting",
                 severity=sev,
                 detail=detail,
                 metric_value=round(coasting_s, 2),
@@ -147,16 +165,24 @@ def _diagnose_corner_issues(
         (not is_self_analysis and (ref_trail_score - trail_score) >= 15.0)
         or (is_self_analysis and peak_brake >= 55.0 and trail_score < 52.0)
     ):
+        if is_de:
+            tb_detail = (
+                f"Trail-Braking-Score {trail_score:.0f}/100 – Bremse sanfter in den Scheitel hineinlösen"
+                if is_self_analysis
+                else f"Trail-Braking-Score {trail_score:.0f}/100 (Ref: {ref_trail_score:.0f}/100) – sanfter in den Scheitel hineinlösen"
+            )
+        else:
+            tb_detail = (
+                f"Trail-braking score {trail_score:.0f}/100 — bleed brake pressure more smoothly to the apex"
+                if is_self_analysis
+                else f"Trail-braking score {trail_score:.0f}/100 (Ref: {ref_trail_score:.0f}/100) — release brake more progressively into apex"
+            )
         issues.append(
             CornerIssue(
                 code="POOR_TRAIL_BRAKE",
-                label="Bremse zu abrupt gelöst",
+                label="Bremse zu abrupt gelöst" if is_de else "Abrupt brake release",
                 severity="medium",
-                detail=(
-                    f"Trail-Braking-Score {trail_score:.0f}/100 – Bremse sanfter in den Scheitel hineinlösen"
-                    if is_self_analysis
-                    else f"Trail-Braking-Score {trail_score:.0f}/100 (Ref: {ref_trail_score:.0f}/100) – sanfter in den Scheitel hineinlösen"
-                ),
+                detail=tb_detail,
                 metric_value=round(trail_score, 1),
                 unit="pts",
             )
@@ -167,9 +193,13 @@ def _diagnose_corner_issues(
         issues.append(
             CornerIssue(
                 code="LOW_APEX_SPEED",
-                label="Niedrige Apex-Geschwindigkeit",
+                label="Niedrige Apex-Geschwindigkeit" if is_de else "Low apex speed",
                 severity=sev,
-                detail=f"{ref_apex_speed - apex_speed:.1f} km/h weniger Minimum-Speed am Scheitelpunkt",
+                detail=(
+                    f"{ref_apex_speed - apex_speed:.1f} km/h weniger Minimum-Speed am Scheitelpunkt"
+                    if is_de
+                    else f"{ref_apex_speed - apex_speed:.1f} km/h lower minimum speed at the apex"
+                ),
                 metric_value=round(apex_speed - ref_apex_speed, 1),
                 unit="km/h",
             )
@@ -180,9 +210,13 @@ def _diagnose_corner_issues(
         issues.append(
             CornerIssue(
                 code="LATE_THROTTLE",
-                label="Späte Gasannahme am Exit",
+                label="Späte Gasannahme am Exit" if is_de else "Late throttle application",
                 severity=sev,
-                detail=f"Gasannahme {throttle_delta_m:.0f} m später als in der Referenzrunde",
+                detail=(
+                    f"Gasannahme {throttle_delta_m:.0f} m später als in der Referenzrunde"
+                    if is_de
+                    else f"Throttle applied {throttle_delta_m:.0f} m later than reference lap"
+                ),
                 metric_value=round(throttle_delta_m, 1),
                 unit="m",
             )
@@ -192,9 +226,13 @@ def _diagnose_corner_issues(
         issues.append(
             CornerIssue(
                 code="ABS_INTERVENTION",
-                label="Langer ABS-Eingriff",
+                label="Langer ABS-Eingriff" if is_de else "Extended ABS intervention",
                 severity="medium",
-                detail=f"ABS {abs_time_s:.2f} s aktiv – Bremsdruck etwas feiner dosieren",
+                detail=(
+                    f"ABS {abs_time_s:.2f} s aktiv – Bremsdruck etwas feiner dosieren"
+                    if is_de
+                    else f"ABS active for {abs_time_s:.2f} s — modulate peak brake pressure slightly"
+                ),
                 metric_value=round(abs_time_s, 2),
                 unit="s",
             )
@@ -204,9 +242,13 @@ def _diagnose_corner_issues(
         issues.append(
             CornerIssue(
                 code="TC_INTERVENTION",
-                label="Traktionskontrolle bremst Exit",
+                label="Traktionskontrolle bremst Exit" if is_de else "TC cutting exit drive",
                 severity="medium",
-                detail=f"TC {tc_time_s:.2f} s aktiv – Auto gerader stellen vor Vollgas",
+                detail=(
+                    f"TC {tc_time_s:.2f} s aktiv – Auto gerader stellen vor Vollgas"
+                    if is_de
+                    else f"TC active for {tc_time_s:.2f} s — unwind steering earlier before full throttle"
+                ),
                 metric_value=round(tc_time_s, 2),
                 unit="s",
             )
@@ -223,11 +265,16 @@ def _diagnose_corner_issues(
             issues.append(
                 CornerIssue(
                     code="GEAR_TOO_HIGH",
-                    label=f"Zu hoher Gang ({apex_gear}. statt {ref_apex_gear}.)",
+                    label=(
+                        f"Zu hoher Gang ({apex_gear}. statt {ref_apex_gear}.)"
+                        if is_de
+                        else f"Gear too high (G{apex_gear} vs G{ref_apex_gear})"
+                    ),
                     severity="medium",
                     detail=(
-                        f"Apex im {apex_gear}. statt {ref_apex_gear}. Gang – "
-                        f"Exit {exit_speed:.0f} vs. {ref_exit_speed:.0f} km/h (fehlendes Drehmoment)"
+                        f"Apex im {apex_gear}. statt {ref_apex_gear}. Gang – Exit {exit_speed:.0f} vs. {ref_exit_speed:.0f} km/h (fehlendes Drehmoment)"
+                        if is_de
+                        else f"Apex in gear {apex_gear} instead of {ref_apex_gear} — exit {exit_speed:.0f} vs {ref_exit_speed:.0f} km/h (lacking drive)"
                     ),
                     metric_value=float(apex_gear - ref_apex_gear),
                     unit="G",
@@ -237,9 +284,17 @@ def _diagnose_corner_issues(
             issues.append(
                 CornerIssue(
                     code="GEAR_TOO_LOW",
-                    label=f"Zu tief geschaltet ({apex_gear}. statt {ref_apex_gear}.)",
+                    label=(
+                        f"Zu tief geschaltet ({apex_gear}. statt {ref_apex_gear}.)"
+                        if is_de
+                        else f"Gear too low (G{apex_gear} vs G{ref_apex_gear})"
+                    ),
                     severity="low",
-                    detail=f"Apex im {apex_gear}. statt {ref_apex_gear}. Gang – prüfe unruhiges Heck/Zusatzschaltvorgang",
+                    detail=(
+                        f"Apex im {apex_gear}. statt {ref_apex_gear}. Gang – prüfe unruhiges Heck/Zusatzschaltvorgang"
+                        if is_de
+                        else f"Apex in gear {apex_gear} instead of {ref_apex_gear} — check rear stability / extra shift"
+                    ),
                     metric_value=float(apex_gear - ref_apex_gear),
                     unit="G",
                 )
@@ -278,6 +333,7 @@ def _analyze_straights(
     corners_seg: list[CornerSegment],
     is_self_analysis: bool,
     official_track: Optional[LovelyTrackData] = None,
+    lang: str = "en",
 ) -> list[StraightAnalysis]:
     """
     Analyzes long full-throttle straights (>= 260m) between corners to distinguish:
@@ -289,6 +345,7 @@ def _analyze_straights(
     if len(dist) < 50:
         return []
 
+    is_de = lang == "de"
     l_speed = lap_df["speed_kmh"].to_numpy(dtype=np.float64)
     r_speed = ref_df["speed_kmh"].to_numpy(dtype=np.float64)
     l_throt = lap_df["throttle"].to_numpy(dtype=np.float64)
@@ -302,7 +359,8 @@ def _analyze_straights(
     if corners_seg:
         # Start/Finish straight leading into Corner 1
         if corners_seg[0].start_idx > 20 and (dist[corners_seg[0].start_idx] - dist[0]) >= 260.0:
-            candidates.append((0, corners_seg[0].start_idx, f"Start/Ziel → {corners_seg[0].name}"))
+            sf_lbl = "Start/Ziel" if is_de else "Start/Finish"
+            candidates.append((0, corners_seg[0].start_idx, f"{sf_lbl} → {corners_seg[0].name}"))
         # Inter-corner straights
         for i in range(len(corners_seg) - 1):
             s_idx = corners_seg[i].end_idx
@@ -312,7 +370,8 @@ def _analyze_straights(
         # Final straight after last corner to Start/Finish
         last_e = corners_seg[-1].end_idx
         if len(dist) - 1 > last_e + 20 and (dist[-1] - dist[last_e]) >= 260.0:
-            candidates.append((last_e, len(dist) - 1, f"{corners_seg[-1].name} → Ziel"))
+            fin_lbl = "Ziel" if is_de else "Finish"
+            candidates.append((last_e, len(dist) - 1, f"{corners_seg[-1].name} → {fin_lbl}"))
 
     results: list[StraightAnalysis] = []
     total_dist = max(float(dist[-1]), 1.0)
@@ -350,40 +409,56 @@ def _analyze_straights(
         shift_delta = round(l_shift - r_shift, 0) if (l_shift is not None and r_shift is not None) else None
 
         cause_code = "clean"
-        cause_label = "Sauber"
-        cause_detail = f"Topspeed {l_top_v:.0f} km/h (Ref: {r_top_v:.0f} km/h)"
+        cause_label = "Sauber" if is_de else "Clean"
+        cause_detail = (
+            f"Topspeed {l_top_v:.0f} km/h (Ref: {r_top_v:.0f} km/h)"
+            if is_de
+            else f"Top speed {l_top_v:.0f} km/h (Ref: {r_top_v:.0f} km/h)"
+        )
 
         if not is_self_analysis:
             if (r_full_pct - l_full_pct) >= 5.0 and t_loss >= 0.04:
                 cause_code = "throttle_lift"
-                cause_label = "Gas gelupft"
-                cause_detail = f"Nur {l_full_pct:.0f}% Vollgas auf der Geraden (Ref: {r_full_pct:.0f}%) → {t_loss:+.2f}s"
+                cause_label = "Gas gelupft" if is_de else "Throttle lift"
+                cause_detail = (
+                    f"Nur {l_full_pct:.0f}% Vollgas auf der Geraden (Ref: {r_full_pct:.0f}%) → {t_loss:+.2f}s"
+                    if is_de
+                    else f"Only {l_full_pct:.0f}% full throttle on straight (Ref: {r_full_pct:.0f}%) → {t_loss:+.2f}s"
+                )
             elif entry_delta <= -3.0 and t_loss >= 0.05:
                 cause_code = "exit_carry"
-                cause_label = "Exit-Mitnahme"
+                cause_label = "Exit-Mitnahme" if is_de else "Exit carry-over"
                 cause_detail = (
-                    f"Schon {abs(entry_delta):.1f} km/h langsamer am Kurvenausgang → "
-                    f"zieht sich über {length_m:.0f} m ({t_loss:+.2f}s)"
+                    f"Schon {abs(entry_delta):.1f} km/h langsamer am Kurvenausgang → zieht sich über {length_m:.0f} m ({t_loss:+.2f}s)"
+                    if is_de
+                    else f"Entered straight {abs(entry_delta):.1f} km/h slower from corner exit → compounds over {length_m:.0f} m ({t_loss:+.2f}s)"
                 )
             elif shift_delta is not None and abs(shift_delta) >= 250.0 and t_loss >= 0.05:
                 cause_code = "shift_rpm"
-                direction = "früher" if shift_delta < 0 else "später"
-                cause_label = f"Schalt-RPM ({shift_delta:+.0f})"
-                cause_detail = (
-                    f"Ø {abs(shift_delta):.0f} RPM {direction} hochgeschaltet "
-                    f"({l_shift:.0f} vs. {r_shift:.0f} RPM) → {t_loss:+.2f}s"
-                )
+                if is_de:
+                    direction = "früher" if shift_delta < 0 else "später"
+                    cause_label = f"Schalt-RPM ({shift_delta:+.0f})"
+                    cause_detail = f"Ø {abs(shift_delta):.0f} RPM {direction} hochgeschaltet ({l_shift:.0f} vs. {r_shift:.0f} RPM) → {t_loss:+.2f}s"
+                else:
+                    direction = "earlier" if shift_delta < 0 else "later"
+                    cause_label = f"Shift RPM ({shift_delta:+.0f})"
+                    cause_detail = f"Upshifted Ø {abs(shift_delta):.0f} RPM {direction} ({l_shift:.0f} vs {r_shift:.0f} RPM) → {t_loss:+.2f}s"
             elif top_delta <= -2.5 and t_loss >= 0.05:
                 cause_code = "top_speed_drag"
-                cause_label = "Topspeed / Aero"
+                cause_label = "Topspeed / Aero" if is_de else "Top speed / Aero"
                 cause_detail = (
-                    f"Trotz gutem Exit {abs(top_delta):.1f} km/h weniger Vmax "
-                    f"({l_top_v:.0f} vs. {r_top_v:.0f} km/h) – Flügel, Fuel-Map oder Windschatten prüfen"
+                    f"Trotz gutem Exit {abs(top_delta):.1f} km/h weniger Vmax ({l_top_v:.0f} vs. {r_top_v:.0f} km/h) – Flügel, Fuel-Map oder Windschatten prüfen"
+                    if is_de
+                    else f"Despite good exit, {abs(top_delta):.1f} km/h lower Vmax ({l_top_v:.0f} vs {r_top_v:.0f} km/h) — check wing, fuel map, or draft"
                 )
         elif l_full_pct < 85.0:
             cause_code = "throttle_lift"
-            cause_label = "Unruhiges Vollgas"
-            cause_detail = f"Nur {l_full_pct:.0f}% Vollgas auf {length_m:.0f} m Gerade"
+            cause_label = "Unruhiges Vollgas" if is_de else "Inconsistent full throttle"
+            cause_detail = (
+                f"Nur {l_full_pct:.0f}% Vollgas auf {length_m:.0f} m Gerade"
+                if is_de
+                else f"Only {l_full_pct:.0f}% full throttle over {length_m:.0f} m straight"
+            )
 
         results.append(
             StraightAnalysis(
@@ -439,7 +514,10 @@ def analyze_lap_comparison(
     ref_df: pd.DataFrame,
     max_focus_corners: int = 2,
     session_laps: Optional[list[LapSummary]] = None,
+    lang: Optional[str] = None,
 ) -> LapComparisonResponse:
+    eff_lang = settings.get_language(lang)
+    is_de = eff_lang == "de"
     lap_df, ref_df = align_lap_spatially_to_reference(lap_df, ref_df)
 
     dist = ref_df["dist_m"].to_numpy(dtype=np.float64)
@@ -533,6 +611,7 @@ def analyze_lap_comparison(
             ref_apex_gear=r_apex_gear,
             exit_speed=l_exit_v,
             ref_exit_speed=r_exit_v,
+            lang=eff_lang,
         )
 
         corner_results.append(
@@ -596,17 +675,36 @@ def analyze_lap_comparison(
     fr = float(lap_df["tyre_temp_fr"].mean())
     rl = float(lap_df["tyre_temp_rl"].mean())
     rr = float(lap_df["tyre_temp_rr"].mean())
-    tyre_map = {"Vorne Links (FL)": fl, "Vorne Rechts (FR)": fr, "Hinten Links (RL)": rl, "Hinten Rechts (RR)": rr}
+    if is_de:
+        tyre_map = {"Vorne Links (FL)": fl, "Vorne Rechts (FR)": fr, "Hinten Links (RL)": rl, "Hinten Rechts (RR)": rr}
+    else:
+        tyre_map = {"Front Left (FL)": fl, "Front Right (FR)": fr, "Rear Left (RL)": rl, "Rear Right (RR)": rr}
     hottest = max(tyre_map, key=tyre_map.get)
     spread = max(tyre_map.values()) - min(tyre_map.values())
     if max(tyre_map.values()) < 5.0:
-        trend_note = "Keine Reifentemperaturdaten für diese Session verfügbar."
+        trend_note = (
+            "Keine Reifentemperaturdaten für diese Session verfügbar."
+            if is_de
+            else "No tyre temperature data available for this session."
+        )
     elif max(tyre_map.values()) > 98.0:
-        trend_note = f"{hottest} läuft heiß ({tyre_map[hottest]:.1f} °C) – auf Überhitzen am Kurveneingang achten."
+        trend_note = (
+            f"{hottest} läuft heiß ({tyre_map[hottest]:.1f} °C) – auf Überhitzen am Kurveneingang achten."
+            if is_de
+            else f"{hottest} running hot ({tyre_map[hottest]:.1f} °C) — watch for overheating on entry."
+        )
     elif spread > 8.0:
-        trend_note = f"{hottest} deutlich wärmer als restliche Reifen (+{spread:.1f} °C Spread)."
+        trend_note = (
+            f"{hottest} deutlich wärmer als restliche Reifen (+{spread:.1f} °C Spread)."
+            if is_de
+            else f"{hottest} significantly hotter than other tyres (+{spread:.1f} °C spread)."
+        )
     else:
-        trend_note = "Reifentemperaturen gut ausbalanciert im optimalen Arbeitsfenster."
+        trend_note = (
+            "Reifentemperaturen gut ausbalanciert im optimalen Arbeitsfenster."
+            if is_de
+            else "Tyre temperatures well balanced within the optimal operating window."
+        )
 
     tyre_summary = TyreStintSummary(
         fl_avg_c=round(fl, 1),
@@ -626,6 +724,7 @@ def analyze_lap_comparison(
         corners_seg=corners_seg,
         is_self_analysis=is_self_analysis,
         official_track=official_track,
+        lang=eff_lang,
     )
 
     # Downsample traces slightly for crisp, super-fast frontend charts (~1400-1800 points max)

@@ -94,7 +94,7 @@ def test_detect_lap_incident_spin_offtrack_pitin_and_single_sector():
         spin_df, lap_number=3, lap_time_s=124.0, is_outlap=False, is_inlap=False, ref_df=ref_df
     )
     assert tag == "spin"
-    assert "Dreher" in detail
+    assert ("Dreher" in detail) or ("Spin" in detail)
 
     # 2. Off-track excursion (>18m off racing line)
     off_df = _make_trace(lap_time_s=115.0, min_speed_at_mid=80.0, lateral_shift_mid=25.0)
@@ -593,7 +593,7 @@ def test_last_lap_never_calls_box_fuel_corridor_and_pit_entry_exit_reminders(tmp
     alert_ok = eng2.on_lap_finished(92.5, 14.5)
     assert alert_ok is not None
     assert alert_ok.kind == "FUEL_SAVE"
-    assert "Perfekt im Korridor" in alert_ok.radio_script
+    assert ("right on target" in alert_ok.radio_script or "Perfekt im Korridor" in alert_ok.radio_script)
 
     # 3. FINAL-THIRD PIT ENTRY REMINDER + PIT EXIT WHITE-LINE REMINDER
     eng3 = RaceStrategyEngine()
