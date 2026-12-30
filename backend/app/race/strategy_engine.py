@@ -30,6 +30,7 @@ class RaceConfig(BaseModel):
     tyre_compound_override: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
     preflight_track_name: str = ""
     preflight_track_length_m: float = 0.0
+    preflight_game: str = ""
 
 
 class RaceConfigUpdate(BaseModel):
@@ -49,6 +50,7 @@ class RaceConfigUpdate(BaseModel):
     tyre_compound_override: Optional[Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"]] = None
     preflight_track_name: Optional[str] = None
     preflight_track_length_m: Optional[float] = None
+    preflight_game: Optional[str] = None
 
 
 _TYRE_COMPOUND_LABELS: dict[str, str] = {
@@ -183,6 +185,7 @@ class RaceStrategyState(BaseModel):
     active_tyre_category: Literal["slick", "inter", "wet", "unknown"] = "unknown"
     effective_tyre_compound: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
     tyre_compound_assumed_on_pit: bool = False
+    tyre_set_by_ai_sanity: bool = False
     crossover_status: Literal["optimal", "stay_slicks", "switch_to_inters", "switch_to_wets", "switch_to_slicks"] = "optimal"
     crossover_recommendation: str = ""
     recommended_dry_compound: Literal["", "hard", "medium", "soft"] = ""
@@ -319,6 +322,7 @@ class RaceStrategyEngine:
         self._manual_tyre_set_mono: float = 0.0
         self._pit_assumed_tyre_compound: str = ""
         self._pit_assumed_tyre_set_mono: float = 0.0
+        self._tyre_set_by_ai_sanity: bool = False
 
         # Manual timer baseline when user sets manual time override
         self._manual_start_mono: float = time.monotonic()
@@ -337,6 +341,21 @@ class RaceStrategyEngine:
 
     def set_tactical_sanity_checking(self, active: bool) -> None:
         self._tactical_sanity_checking = bool(active)
+
+    def apply_pre_race_ai_start_tyre(self, compound: str) -> bool:
+        """Applies AI Sanity Check's recommended Stint-1 starting tyre while still in Pre-Race Standby."""
+        c = (compound or "").strip().lower()
+        if c not in ("hard", "medium", "soft", "inter", "wet"):
+            return False
+        now = time.monotonic()
+        connected = self._is_demo or (self._last_frame_mono > 0 and (now - self._last_frame_mono) < 4.0)
+        if connected:
+            return False
+        self.config.tyre_compound_override = c  # type: ignore[assignment]
+        self._pit_assumed_tyre_compound = ""
+        self._tyre_set_by_ai_sanity = True
+        self._save_config()
+        return True
 
     def select_tactical_plan(
         self,
@@ -587,10 +606,11 @@ class RaceStrategyEngine:
             self._pending_crossover_status = "optimal"
             self._pending_crossover_since_mono = 0.0
         if "tyre_compound_override" in updates:
-            # Manual selection is always 100% truth — immediately clears any pit-assumed compound & guards 60s!
+            # Manual selection is always 100% truth — immediately clears any pit-assumed or AI-suggested compound!
             self._manual_tyre_set_mono = time.monotonic()
             self._pit_assumed_tyre_compound = ""
             self._pit_assumed_tyre_set_mono = 0.0
+            self._tyre_set_by_ai_sanity = False
         return self.config
 
     def is_race_mode_active(self) -> bool:
@@ -2544,6 +2564,7 @@ class RaceStrategyEngine:
                 config=self.config,
                 simhub_connected=False,
                 is_simulated_demo=False,
+                game=self.config.preflight_game or "",
                 track_name=self.config.preflight_track_name or "",
                 laps_remaining_in_race=standby_laps_rem,
                 distance_source=standby_dist_source,
@@ -2552,6 +2573,7 @@ class RaceStrategyEngine:
                 active_tyre_category=standby_tyre_cat,
                 effective_tyre_compound=eff_compound_key,
                 tyre_compound_assumed_on_pit=assumed_on_pit,
+                tyre_set_by_ai_sanity=self._tyre_set_by_ai_sanity,
                 pit_recommendation="Warte auf Telemetriedaten..." if is_de else "Waiting for telemetry data...",
                 tyre_recommendation="Reifendaten werden gesammelt..." if is_de else "Collecting tyre data...",
                 race_finished=self._race_finish_announced,
@@ -3078,6 +3100,7 @@ class RaceStrategyEngine:
             active_tyre_category=weather_info["active_tyre_category"],
             effective_tyre_compound=eff_compound_key,
             tyre_compound_assumed_on_pit=assumed_on_pit,
+            tyre_set_by_ai_sanity=self._tyre_set_by_ai_sanity,
             crossover_status=weather_info["crossover_status"],
             crossover_recommendation=weather_info["crossover_recommendation"],
             recommended_dry_compound=weather_info["recommended_dry_compound"],

@@ -1341,6 +1341,8 @@ def build_api_router(
                                 eff_lang,
                             )
                             if ai_plan and ai_plan.model_used != "pre-race-briefing":
+                                if ai_plan.recommended_start_tyre:
+                                    race.apply_pre_race_ai_start_tyre(ai_plan.recommended_start_tyre)
                                 ai_reason = (
                                     f"KI Pre-Race Sanity-Check ({st_snapshot.track_name or st_snapshot.config.preflight_track_name})"
                                     if eff_lang == "de"

@@ -386,6 +386,7 @@ export interface RaceConfig {
   tyre_compound_override?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
   preflight_track_name?: string
   preflight_track_length_m?: number
+  preflight_game?: string
 }
 
 export interface RaceTrackOption {
@@ -490,6 +491,7 @@ export interface RaceStrategyState {
   active_tyre_category?: 'slick' | 'inter' | 'wet' | 'unknown'
   effective_tyre_compound?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
   tyre_compound_assumed_on_pit?: boolean
+  tyre_set_by_ai_sanity?: boolean
   crossover_status?: 'optimal' | 'stay_slicks' | 'switch_to_inters' | 'switch_to_wets' | 'switch_to_slicks'
   crossover_recommendation?: string
   recommended_dry_compound?: '' | 'hard' | 'medium' | 'soft'

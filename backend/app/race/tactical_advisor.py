@@ -41,6 +41,7 @@ class TacticalPlanResponse(BaseModel):
     variants: list[StrategyVariant] = Field(default_factory=list)
     model_used: str
     audio_url: Optional[str] = None
+    recommended_start_tyre: str = ""
 
 
 def _build_deterministic_variants(
@@ -1013,12 +1014,16 @@ class TacticalAdvisorService:
             return None
         eff_lang = settings.get_language(lang)
         is_de = eff_lang == "de"
+        game_lbl = (state.game or state.config.preflight_game or "Sim").strip()
         note = (
-            f"Pre-Race Sanity-Check für {track_name}: Prüfe die Stint-Reifen-Abfolgen (z. B. Soft → Hard Undercut, "
-            "Medium → Medium, Hard → Soft Overcut) passend zu Renndistanz, Pflichtstopps, Boxenverlust und gewähltem Startreifen."
+            f"Pre-Race Sanity-Check ({game_lbl} • {track_name}): Prüfe kritisch, welcher Startreifen (soft/medium/hard/inter/wet) "
+            "für Stint 1 optimal zu Spiel, Strecke, Renndistanz, Pflichtstopps und Boxenverlust passt — übernimm den vorgewählten Reifen "
+            "NICHT blind, wenn eine andere Mischung besser ist! Gib den optimalen Stint-1-Reifen zwingend in `recommended_start_tyre` zurück "
+            "und plane passende Stint-Abfolgen (z. B. Soft → Hard Undercut, Medium → Medium, Hard → Soft Overcut, oder Durchfahren bei 0 Stopps)."
             if is_de
-            else f"Pre-race sanity check for {track_name}: validate stint compound sequences (e.g. Soft -> Hard undercut, "
-            "Medium -> Medium, Hard -> Soft overcut) for race length, mandatory stops, pit loss, and chosen starting tyre."
+            else f"Pre-race sanity check ({game_lbl} • {track_name}): critically evaluate which starting tyre (soft/medium/hard/inter/wet) "
+            "fits game, track, race length, mandatory stops, and pit loss best — do NOT blindly accept the preselected tyre if another compound "
+            "is better! Return the optimal Stint-1 compound in `recommended_start_tyre` and build concrete stint sequences."
         )
         return self.generate_tactical_plans(state, focus_note=note, lang=eff_lang)
 
@@ -1146,6 +1151,7 @@ class TacticalAdvisorService:
                 "{\n"
                 '  "situation_summary": "1 kurzer Satz zur aktuellen Lage",\n'
                 '  "recommended_plan": "Plan A",\n'
+                '  "recommended_start_tyre": "soft" | "medium" | "hard" | "inter" | "wet" | "",\n'
                 '  "radio_summary": "Kurzer Boxenfunk-Spruch",\n'
                 '  "variants": [\n'
                 "    {\n"
@@ -1182,6 +1188,7 @@ class TacticalAdvisorService:
                 "{\n"
                 '  "situation_summary": "1 short sentence summarizing the current situation",\n'
                 '  "recommended_plan": "Plan A",\n'
+                '  "recommended_start_tyre": "soft" | "medium" | "hard" | "inter" | "wet" | "",\n'
                 '  "radio_summary": "Short pit-radio call",\n'
                 '  "variants": [\n'
                 "    {\n"
@@ -1235,12 +1242,17 @@ class TacticalAdvisorService:
             if not variants:
                 return _build_deterministic_variants(state, focus_note, eff_lang)
 
+            raw_rec_tyre = str(parsed.get("recommended_start_tyre") or "").strip().lower()
+            if raw_rec_tyre not in ("soft", "medium", "hard", "inter", "wet"):
+                raw_rec_tyre = ""
+
             return TacticalPlanResponse(
                 situation_summary=str(parsed.get("situation_summary") or ""),
                 recommended_plan=str(parsed.get("recommended_plan") or variants[0].plan_code),
                 radio_summary=_sanitize_radio_position_de(str(parsed.get("radio_summary") or ""), is_de),
                 variants=variants,
                 model_used=model_used,
+                recommended_start_tyre=raw_rec_tyre,
             )
         except Exception as exc:
             logger.warning("Tactical advisor Gemini call failed, using deterministic fallback: %s", exc)

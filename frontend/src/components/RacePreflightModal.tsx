@@ -319,6 +319,7 @@ export const RacePreflightModal: React.FC<Props> = ({
           pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
           safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
           weather_override: 'auto',
+          preflight_game: selectedSim,
           preflight_track_name: isGt7 ? trackName : '',
           preflight_track_length_m: isGt7 ? trackLengthM : 0,
         },

@@ -968,6 +968,14 @@ export const RaceModeView: React.FC<Props> = ({
                   value={state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'}
                   onChange={(id) => updateCfg({ tyre_compound_override: id })}
                 />
+                {state.tyre_set_by_ai_sanity && !state.tyre_compound_assumed_on_pit && (
+                  <div className="text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-cyan-500/15 border border-cyan-400/45 text-cyan-200">
+                    {tr(
+                      'KI-Sanity-Check hat diesen Startreifen für Stint 1 vorgegeben — bei Bedarf einfach anderen Reifen antippen.',
+                      'AI Sanity Check selected this Stint-1 starting tyre — tap any other tyre above to override.'
+                    )}
+                  </div>
+                )}
                 {state.tyre_compound_assumed_on_pit && (
                   <div className="text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-amber-500/15 border border-amber-400/45 text-amber-200">
                     {tr(
