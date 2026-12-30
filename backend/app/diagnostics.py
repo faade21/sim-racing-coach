@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from app.config import PROJECT_ROOT, settings
+from app.version import get_build_info
 
 _SECRET_KEY_SUBSTRINGS = (
     "api_key",
@@ -140,19 +141,6 @@ def _read_recent_logs(max_lines: int = 400) -> str:
     return "\n".join(lines) + ("\n" if lines else "")
 
 
-def _detect_app_version() -> str:
-    pkg_json = PROJECT_ROOT / "frontend" / "package.json"
-    if pkg_json.exists():
-        try:
-            data = json.loads(pkg_json.read_text(encoding="utf-8"))
-            ver = str(data.get("version") or "").strip()
-            if ver:
-                return ver
-        except Exception:
-            pass
-    return "1.0.0-alpha.3"
-
-
 def build_diagnostic_bundle_zip(
     *,
     db: Any,
@@ -184,10 +172,14 @@ def build_diagnostic_bundle_zip(
     race_state = race.get_state(lang=lang).model_dump() if race is not None else {}
 
     auth_state = auth._load() if (auth is not None and hasattr(auth, "_load")) else None
+    build_info = get_build_info()
     meta = sanitize_for_diagnostics(
         {
             "generated_at_utc": now_utc.isoformat(),
-            "app_version": _detect_app_version(),
+            "app_version": build_info["version"],
+            "build_number": build_info["build_number"],
+            "git_sha": build_info["git_sha"],
+            "build_time": build_info["build_time"],
             "python_version": sys.version.split()[0],
             "platform": platform.platform(),
             "in_docker": Path("/.dockerenv").exists() or bool(os.environ.get("DOCKER_CONTAINER")),

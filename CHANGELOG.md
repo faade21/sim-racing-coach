@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Build Number & Commit Metadata in UI, Health API & Diagnostic Dump:** GitHub Actions Docker builds now pass `APP_BUILD_NUMBER`, `APP_GIT_SHA`, and `APP_BUILD_TIME` into both the frontend and backend, displaying `vX.Y.Z · #<build>` in the desktop header and Quick Menu (with full commit SHA & build timestamp in the tooltip/subline, `/api/health`, and diagnostic `meta.json`).
+
 ### Fixed
 - **Mobile Top-Bar Collision & Responsive Tyre Touch Grid:** Preserved the brand logo and simulator status pill (`GT7` / `ACC`) without overlap on narrow smartphones by rendering unique driver initials (e.g., `CH` / `CN`) on `< sm` viewports and switching the motorsport tyre selector to 2 wide columns per row on phones (`grid-cols-2 sm:grid-cols-3`).
 - **Self-Contained Simulator Switcher Cards & Mobile Scroll Fix:** Replaced local-only SimHub logo requests with bespoke motorsport SVG banners (consistent across Windows, Docker, and mobile with zero 404s) and decoupled the modal scroll container from the CSS grid so titles and subtitles are never clipped on iOS Safari.

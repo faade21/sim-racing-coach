@@ -78,6 +78,17 @@ def test_diagnostic_bundle_zip_endpoint_auth_contents_and_zero_secret_leakage(tm
         assert driver_token
 
         # Emit a log line containing sensitive values to prove log redaction works too
+        monkeypatch.setenv("APP_BUILD_NUMBER", "42")
+        monkeypatch.setenv("APP_GIT_SHA", "94cd571abcdef")
+        monkeypatch.setenv("APP_BUILD_TIME", "2026-12-30T18:55:00Z")
+
+        r_health = client.get("/api/health")
+        assert r_health.status_code == 200
+        health_json = r_health.json()
+        assert health_json["build_number"] == "42"
+        assert health_json["git_sha"] == "94cd571"
+        assert health_json["build_time"] == "2026-12-30T18:55:00Z"
+
         logging.getLogger("test.diag").info(
             "Simulated debug line key=%s Bearer %s ip=%s",
             secret_ai_key,
@@ -111,6 +122,9 @@ def test_diagnostic_bundle_zip_endpoint_auth_contents_and_zero_secret_leakage(tm
             # Verify valid JSON payloads
             meta = json.loads(zf.read("meta.json").decode("utf-8"))
             assert meta["installation_variant"] == "docker"
+            assert meta["build_number"] == "42"
+            assert meta["git_sha"] == "94cd571"
+            assert meta["build_time"] == "2026-12-30T18:55:00Z"
             sett = json.loads(zf.read("settings_sanitized.json").decode("utf-8"))
             assert sett["ai_settings"]["ai_api_key_set"] is True
             assert sett["gt7_udp"]["playstation_ip"] == "x.x.x.x"

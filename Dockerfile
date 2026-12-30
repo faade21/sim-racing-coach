@@ -4,6 +4,12 @@ WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./
+ARG APP_BUILD_NUMBER=""
+ARG APP_GIT_SHA=""
+ARG APP_BUILD_TIME=""
+ENV VITE_BUILD_NUMBER=${APP_BUILD_NUMBER} \
+    VITE_GIT_SHA=${APP_GIT_SHA} \
+    VITE_BUILD_TIME=${APP_BUILD_TIME}
 RUN npm run build
 
 # Stage 2: Slim Python 3.12 Backend serving API + Built Dashboard + UDP Receivers
@@ -22,6 +28,13 @@ RUN pip install --no-cache-dir -r /app/backend/requirements.txt
 # Copy backend application & compiled frontend assets
 COPY backend/app /app/backend/app
 COPY --from=frontend-builder /src/frontend/dist /app/frontend/dist
+
+ARG APP_BUILD_NUMBER=""
+ARG APP_GIT_SHA=""
+ARG APP_BUILD_TIME=""
+ENV APP_BUILD_NUMBER=${APP_BUILD_NUMBER} \
+    APP_GIT_SHA=${APP_GIT_SHA} \
+    APP_BUILD_TIME=${APP_BUILD_TIME}
 
 # Persistent runtime data volume (SQLite DB, Parquet laps, settings, car garage, audio)
 RUN mkdir -p /app/data

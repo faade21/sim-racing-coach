@@ -27,6 +27,7 @@ from app.race.strategy_engine import RaceAlert, RaceStrategyEngine
 from app.race.tactical_advisor import TacticalAdvisorService
 from app.storage.db import Database
 from app.storage.parquet_store import load_lap_trace
+from app.version import get_app_version
 
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 _log_handlers: list[logging.Handler] = [
@@ -386,7 +387,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
     app = FastAPI(
         title="AI Racing Sim Driver Coach API",
-        version="1.0.0-alpha.3",
+        version=get_app_version(),
         lifespan=lifespan,
     )
     app.add_middleware(

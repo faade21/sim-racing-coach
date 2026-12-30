@@ -43,6 +43,7 @@ from app.ingest.demo_generator import create_demo_session
 from app.ingest.gt7_udp_receiver import GT7NativeUDPReceiver
 from app.ingest.udp_receiver import TelemetryUDPReceiver
 from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine, RaceStrategyState
+from app.version import get_build_info
 from app.race.tactical_advisor import TacticalAdvisorService, TacticalPlanResponse
 from app.models import (
     ChatRequest,
@@ -242,7 +243,15 @@ def build_api_router(
 
     @router.get("/health")
     def health() -> dict:
-        return {"status": "ok", "version": "1.0.0-alpha.1", "gemini_configured": settings.has_valid_ai_key()}
+        build = get_build_info()
+        return {
+            "status": "ok",
+            "version": build["version"],
+            "build_number": build["build_number"],
+            "git_sha": build["git_sha"],
+            "build_time": build["build_time"],
+            "gemini_configured": settings.has_valid_ai_key(),
+        }
 
     _simhub_proc_cache: dict[str, object] = {"ts": 0.0, "running": False}
     _simhub_log_cache: dict[str, object] = {"mtime": 0.0, "size": 0, "game": ""}

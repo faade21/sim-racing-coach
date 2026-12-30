@@ -1057,6 +1057,26 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
   const showingGt7Direct = Boolean(
     gt7DirectLive && activeSimHubGameRaw.toLowerCase().includes('turismo')
   )
+  const appBuildNumber = (import.meta.env.VITE_BUILD_NUMBER || '').trim()
+  const appGitSha = (import.meta.env.VITE_GIT_SHA || '').trim().slice(0, 7)
+  const appBuildTime = (import.meta.env.VITE_BUILD_TIME || '').trim()
+  const versionBadgeLabel = appBuildNumber
+    ? `v${pkg.version} · #${appBuildNumber}`
+    : `v${pkg.version} · dev`
+  const versionBuildTooltip = [
+    `v${pkg.version}`,
+    appBuildNumber ? `Build #${appBuildNumber}` : 'Local Dev Build',
+    appGitSha ? `Commit ${appGitSha}` : '',
+    appBuildTime ? appBuildTime.replace('T', ' ').replace('Z', ' UTC') : '',
+  ]
+    .filter(Boolean)
+    .join(' • ')
+  const versionSubline = [
+    appGitSha ? `Commit ${appGitSha}` : '',
+    appBuildTime ? appBuildTime.slice(0, 10) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
@@ -1069,8 +1089,11 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
             <h1 className="hidden xl:block text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
               AI Racing Sim Coach
             </h1>
-            <span className="hidden 2xl:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-              v{pkg.version}
+            <span
+              title={versionBuildTooltip}
+              className="hidden 2xl:inline-block px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-950 text-slate-400 border border-carbon-800 whitespace-nowrap"
+            >
+              {versionBadgeLabel}
             </span>
           </div>
 
@@ -1397,15 +1420,27 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
             className="w-full sm:w-80 rounded-2xl sm:rounded-xl bg-carbon-900 border border-carbon-600 shadow-2xl p-3.5 space-y-3.5 max-h-[85dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between pb-2 border-b border-carbon-700">
-              <div className="flex items-center gap-2">
-                <img src="/icons/icon-192.png" alt="" className="w-5 h-5 rounded" />
-                <span className="text-xs font-bold text-slate-100">
-                  {tr('Steuerung & Einstellungen', 'Controls & Settings')}
-                </span>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-800 text-slate-400 border border-carbon-700">
-                  v{pkg.version}
-                </span>
+            <div className="flex items-center justify-between pb-2 border-b border-carbon-700 gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <img src="/icons/icon-192.png" alt="" className="w-5 h-5 rounded shrink-0" />
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-bold text-slate-100">
+                      {tr('Steuerung & Einstellungen', 'Controls & Settings')}
+                    </span>
+                    <span
+                      title={versionBuildTooltip}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-950 text-slate-400 border border-carbon-800 whitespace-nowrap"
+                    >
+                      {versionBadgeLabel}
+                    </span>
+                  </div>
+                  {versionSubline && (
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
+                      {versionSubline}
+                    </div>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
