@@ -847,26 +847,65 @@ export const RaceModeView: React.FC<Props> = ({
                     {tr('Schlupf', 'Slip')} {(state.accel_slip_avg_pct ?? 0).toFixed(1)}%
                   </span>
                 )}
-                <span className="px-1.5 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-slate-300 uppercase">
-                  {state.active_tyre_category === 'wet'
-                    ? 'WET'
-                    : state.active_tyre_category === 'inter'
-                      ? 'INTER'
-                      : state.active_tyre_category === 'slick'
-                        ? 'SLICK'
-                        : 'AUTO (?)'}
-                </span>
                 {state.wetness_source && state.wetness_source !== 'none' && (
                   <span className="text-slate-500">
                     {state.wetness_source === 'manual'
                       ? tr('Manuell', 'Manual')
                       : state.wetness_source === 'physics'
-                        ? tr('AWD-Physik', 'AWD Physics')
+                        ? tr('Geschätzt', 'Estimated')
                         : tr('Sim-Sensor', 'Sim Sensor')}
                   </span>
                 )}
               </div>
             </div>
+
+            {/* 1-Click Mounted / Starting Tyre Selector directly on Tyre Card (essential for GT7!) */}
+            {canEdit && (
+              <div className="space-y-1 pt-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <span className="text-[10px] text-slate-400">
+                    {tr('Aktueller Reifen:', 'Mounted tyre:')}
+                  </span>
+                  <div className="flex flex-wrap gap-1">
+                    {(
+                      [
+                        { id: 'auto', label: 'Auto' },
+                        { id: 'hard', label: tr('Hart', 'Hard') },
+                        { id: 'medium', label: tr('Mittel', 'Med') },
+                        { id: 'soft', label: tr('Weich', 'Soft') },
+                        { id: 'inter', label: 'Inter' },
+                        { id: 'wet', label: 'Wet' },
+                      ] as const
+                    ).map((opt) => {
+                      const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
+                      const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => updateCfg({ tyre_compound_override: opt.id })}
+                          className={`px-2 py-0.5 rounded border text-[10px] font-medium transition ${
+                            isActive
+                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
+                              : 'bg-carbon-800 text-slate-300 border-carbon-600 hover:border-cyan-400/70'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+                {state.tyre_compound_assumed_on_pit && (
+                  <div className="text-[10px] text-amber-300">
+                    {tr(
+                      'Nach Boxenstopp vorausgewählt — bei Abweichung kurz den gewählten Reifen antippen.',
+                      'Auto-selected after pit stop — tap the mounted tyre above if you chose a different set.'
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {state.crossover_status &&
               state.crossover_status !== 'optimal' &&
               state.crossover_status !== 'stay_slicks' &&
@@ -1367,30 +1406,36 @@ export const RaceModeView: React.FC<Props> = ({
 
             <div>
               <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Montierter Reifentyp (für Crossover)', 'Mounted Tyre Type (for Crossover)')}
+                {tr('Montierter Reifentyp (für Crossover & Strategie)', 'Mounted Tyre Type (for Crossover & Strategy)')}
               </label>
-              <div className="flex gap-1">
+              <div className="flex flex-wrap gap-1">
                 {(
                   [
                     { id: 'auto', label: 'Auto' },
-                    { id: 'slick', label: 'Slick' },
+                    { id: 'hard', label: tr('Hart', 'Hard') },
+                    { id: 'medium', label: tr('Mittel', 'Med') },
+                    { id: 'soft', label: tr('Weich', 'Soft') },
                     { id: 'inter', label: 'Inter' },
                     { id: 'wet', label: 'Wet' },
                   ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateCfg({ tyre_compound_override: opt.id })}
-                    className={`flex-1 py-1 rounded border text-[11px] transition ${
-                      (state.config.tyre_compound_override ?? 'auto') === opt.id
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                ).map((opt) => {
+                  const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
+                  const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateCfg({ tyre_compound_override: opt.id })}
+                      className={`px-2 py-1 rounded border text-[11px] transition ${
+                        isActive
+                          ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
+                          : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  )
+                })}
               </div>
             </div>
           </div>

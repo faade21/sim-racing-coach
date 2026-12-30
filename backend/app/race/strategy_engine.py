@@ -27,7 +27,7 @@ class RaceConfig(BaseModel):
     urgent_flag_radio_enabled: bool = True
     auto_tactics_enabled: bool = True
     weather_override: Literal["auto", "dry", "damp", "wet", "heavy_rain"] = "auto"
-    tyre_compound_override: Literal["auto", "slick", "inter", "wet"] = "auto"
+    tyre_compound_override: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
 
 
 class RaceConfigUpdate(BaseModel):
@@ -44,7 +44,17 @@ class RaceConfigUpdate(BaseModel):
     urgent_flag_radio_enabled: Optional[bool] = None
     auto_tactics_enabled: Optional[bool] = None
     weather_override: Optional[Literal["auto", "dry", "damp", "wet", "heavy_rain"]] = None
-    tyre_compound_override: Optional[Literal["auto", "slick", "inter", "wet"]] = None
+    tyre_compound_override: Optional[Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"]] = None
+
+
+_TYRE_COMPOUND_LABELS: dict[str, str] = {
+    "hard": "Hard (RH)",
+    "medium": "Medium (RM)",
+    "soft": "Soft (RS)",
+    "slick": "Slicks",
+    "inter": "Intermediates (IM)",
+    "wet": "Full Wets (W)",
+}
 
 
 def format_position_speech(position: int, lang: str = "en") -> str:
@@ -167,6 +177,8 @@ class RaceStrategyState(BaseModel):
     wetness_source: Literal["sim", "physics", "manual", "none"] = "none"
     accel_slip_avg_pct: float = 0.0
     active_tyre_category: Literal["slick", "inter", "wet", "unknown"] = "unknown"
+    effective_tyre_compound: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
+    tyre_compound_assumed_on_pit: bool = False
     crossover_status: Literal["optimal", "stay_slicks", "switch_to_inters", "switch_to_wets", "switch_to_slicks"] = "optimal"
     crossover_recommendation: str = ""
 
@@ -279,6 +291,10 @@ class RaceStrategyEngine:
         self._crossover_tactic_triggered: str = "optimal"
         self._pending_crossover_status: str = "optimal"
         self._pending_crossover_since_mono: float = 0.0
+        # Combined pit-stop tyre tracking: auto-assumed on crossover pit stop, manual selection always wins!
+        self._manual_tyre_set_mono: float = 0.0
+        self._pit_assumed_tyre_compound: str = ""
+        self._pit_assumed_tyre_set_mono: float = 0.0
 
         # Manual timer baseline when user sets manual time override
         self._manual_start_mono: float = time.monotonic()
@@ -485,6 +501,11 @@ class RaceStrategyEngine:
             self._crossover_tactic_triggered = "optimal"
             self._pending_crossover_status = "optimal"
             self._pending_crossover_since_mono = 0.0
+        if "tyre_compound_override" in updates:
+            # Manual selection is always 100% truth — immediately clears any pit-assumed compound & guards 60s!
+            self._manual_tyre_set_mono = time.monotonic()
+            self._pit_assumed_tyre_compound = ""
+            self._pit_assumed_tyre_set_mono = 0.0
         return self.config
 
     def is_race_mode_active(self) -> bool:
@@ -652,14 +673,89 @@ class RaceStrategyEngine:
 
         return (eff_cost, source, round(eff_rate, 3), n)
 
+    def _reset_race_lifecycle_state(self, *, reset_manual_tyre: bool = False) -> None:
+        """
+        Resets per-race lifecycle flags (start/finish/Lap-1/crossover/pit/tactics) whenever a new race
+        or a restart of the same race begins so radio & auto-tactics never remain locked after RACE_FINISH.
+        """
+        self._pit_stops_completed = 0
+        self._entered_pit_after_racing = False
+        self._pit_confirmed = False
+        self._pit_confirm_checklist = ""
+        self._white_flag_announced = False
+        self._initial_plan_done = False
+        self._pit_window_plan_done = False
+        self._cliff_tactic_triggered = False
+        self._last_tactic_lap = 0
+        self._tactic_cooldown_mono = 0.0
+        self._stint_lap_times.clear()
+        self._stint_sector_bests = [None, None, None]
+        self._filtered_outliers_count = 0
+        self._last_lap_incident_tag = ""
+        self._stint_fuel_start_l = 0.0
+        self._stint_dist_m = 0.0
+        self._lap_start_fuel_l = 0.0
+        self._lap_dist_m = 0.0
+        self._last_seen_lap_num = 0
+        self._corridor_checks_done.clear()
+        self._pit_entry_called_lap = -1
+        self._pending_pit_exit_callout = False
+        self._live_fuel_per_lap_l = None
+        self._prev_pos_xz = None
+        self._prev_live_ts_ms = 0
+        self._race_start_announced = False
+        self._race_start_mono = 0.0
+        self._race_start_position = 0
+        self._race_finish_announced = False
+        self._lap1_summary_done = False
+        self._stable_position = 0
+        self._pending_position = 0
+        self._pending_position_since_mono = 0.0
+        self._overtake_made_count = 0
+        self._overtake_lost_count = 0
+        self._recent_high_speed_mono = 0.0
+        self._accel_slip_samples.clear()
+        self._tc_samples.clear()
+        self._tyre_temp_samples.clear()
+        self._dry_base_lap_s = None
+        self._last_crossover_announced = "optimal"
+        self._crossover_tactic_triggered = "optimal"
+        self._pending_crossover_status = "optimal"
+        self._pending_crossover_since_mono = 0.0
+        self._pit_assumed_tyre_compound = ""
+        self._pit_assumed_tyre_set_mono = 0.0
+        self._alert_cooldowns.clear()
+        if reset_manual_tyre and self.config.tyre_compound_override != "auto":
+            self.config.tyre_compound_override = "auto"
+            self._save_config()
+
     def _register_completed_pit_stop(self) -> None:
-        """Counts a completed pit stop once (30s dedup so pit-exit + refuel detection never double-count)."""
+        """Counts a completed pit stop once (30s dedup) and auto-assumes crossover target tyre unless manually set."""
         now = time.monotonic()
         if now - self._last_pit_count_mono < 30.0:
             return
         self._last_pit_count_mono = now
         self._pit_stops_completed += 1
         self._entered_pit_after_racing = False
+
+        # Combined pit-stop tyre tracking: if a weather crossover recommendation was active and the driver
+        # did NOT manually pick a tyre within the last 60s (pit lane), auto-assume the recommended target tyre!
+        if self._last_frame is not None and (now - self._manual_tyre_set_mono) > 60.0:
+            w_info = self._compute_weather_and_crossover(self._last_frame, is_de=True)
+            x_st = w_info["crossover_status"]
+            target_map = {
+                "switch_to_inters": "inter",
+                "switch_to_wets": "wet",
+                "switch_to_slicks": "medium",
+            }
+            if x_st in target_map:
+                self._pit_assumed_tyre_compound = target_map[x_st]
+                self._pit_assumed_tyre_set_mono = now
+                self._last_crossover_announced = "optimal"
+                self._crossover_tactic_triggered = "optimal"
+                self._pending_crossover_status = "optimal"
+                self._pending_crossover_since_mono = 0.0
+
         self.reset_pit_confirm_on_pit_exit()
 
     def _compute_pace_degradation(self) -> tuple[int, Optional[float], float, float, Literal["unknown", "fresh", "gradual", "cliff"]]:
@@ -719,50 +815,38 @@ class RaceStrategyEngine:
         self._last_frame_mono = time.monotonic()
         self._is_demo = False
 
-        # Reset fuel burn & stint history only when switching from an existing game/track/car to a different one
+        # Reset fuel burn & stint history when switching game/track/car OR when restarting the same race!
         sig = (frame.game, frame.track_id or frame.track_name, frame.car_id or frame.car_model)
         if any(sig):
             if any(self._race_session_sig) and sig != self._race_session_sig:
                 self._fuel_burns_l.clear()
                 self._lap_times_s.clear()
-                self._stint_lap_times.clear()
-                self._stint_sector_bests = [None, None, None]
-                self._filtered_outliers_count = 0
-                self._last_lap_incident_tag = ""
                 self._clean_fuel_pace_samples.clear()
                 self._historical_fuel_pace_samples.clear()
-                self._pit_stops_completed = 0
-                self._entered_pit_after_racing = False
-                self._cliff_tactic_triggered = False
                 self._last_valid_fuel_l = 0.0
                 self._last_valid_max_fuel_l = 0.0
-                self._stint_fuel_start_l = 0.0
-                self._stint_dist_m = 0.0
-                self._lap_start_fuel_l = 0.0
-                self._lap_dist_m = 0.0
                 self._est_track_length_m = 0.0
-                self._last_seen_lap_num = 0
                 self._last_lap_fuel_used_l = 0.0
-                self._corridor_checks_done.clear()
-                self._pit_entry_called_lap = -1
-                self._pending_pit_exit_callout = False
-                self._live_fuel_per_lap_l = None
-                self._prev_pos_xz = None
-                self._prev_live_ts_ms = 0
-                self._race_start_announced = False
-                self._race_start_mono = 0.0
-                self._race_start_position = 0
-                self._race_finish_announced = False
-                self._lap1_summary_done = False
-                self._stable_position = 0
-                self._pending_position = 0
-                self._pending_position_since_mono = 0.0
-                self._recent_high_speed_mono = 0.0
-                self._accel_slip_samples.clear()
-                self._tc_samples.clear()
-                self._dry_base_lap_s = None
-                self._last_crossover_announced = "optimal"
-                self._crossover_tactic_triggered = "optimal"
+                self._reset_race_lifecycle_state(reset_manual_tyre=True)
+            else:
+                # Detect same-track/same-car race restart (e.g., GT7 Retry or new race after previous RACE_FINISH!)
+                restarted_after_finish = (
+                    self._race_finish_announced
+                    and not frame.flag_checkered
+                    and (
+                        frame.current_lap <= 1
+                        or frame.completed_laps == 0
+                        or (self._last_seen_lap_num >= 2 and frame.current_lap < self._last_seen_lap_num)
+                    )
+                )
+                mid_race_restart = (
+                    not frame.flag_checkered
+                    and frame.current_lap == 1
+                    and frame.completed_laps == 0
+                    and self._last_seen_lap_num >= 2
+                )
+                if restarted_after_finish or mid_race_restart:
+                    self._reset_race_lifecycle_state(reset_manual_tyre=False)
             self._race_session_sig = sig
 
         # Sample AWD-compatible traction slip & TC activity on-track for physics-based rain/grip detection
@@ -1861,9 +1945,25 @@ class RaceStrategyEngine:
         assert alert is not None
         return alert
 
+    def _resolve_effective_compound_key(
+        self,
+    ) -> tuple[Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"], bool]:
+        """
+        Returns (effective_compound_key, assumed_on_pit).
+        Manual choice always wins if set after (or without) a pit-stop assumption.
+        """
+        if self._pit_assumed_tyre_compound and self._pit_assumed_tyre_set_mono > self._manual_tyre_set_mono:
+            return (self._pit_assumed_tyre_compound, True)  # type: ignore[return-value]
+        return (self.config.tyre_compound_override, False)
+
     def _resolve_active_tyre_category(self, f: TelemetryFrame) -> Literal["slick", "inter", "wet", "unknown"]:
-        if self.config.tyre_compound_override != "auto":
-            return self.config.tyre_compound_override
+        eff_key, _ = self._resolve_effective_compound_key()
+        if eff_key in ("hard", "medium", "soft", "slick"):
+            return "slick"
+        if eff_key == "inter":
+            return "inter"
+        if eff_key == "wet":
+            return "wet"
         comp = (f.tyre_compound or "").strip().lower()
         if not comp:
             return "unknown"
@@ -2485,6 +2585,8 @@ class RaceStrategyEngine:
             )
 
         weather_info = self._compute_weather_and_crossover(f, is_de=is_de)
+        eff_compound_key, assumed_on_pit = self._resolve_effective_compound_key()
+        display_tyre_compound = f.tyre_compound or _TYRE_COMPOUND_LABELS.get(eff_compound_key, "")
 
         return RaceStrategyState(
             active_mode=active_mode,
@@ -2503,7 +2605,7 @@ class RaceStrategyEngine:
             laps_remaining_in_race=laps_rem_race,
             distance_source=dist_source,
             pit_speed_limit_kmh=f.pit_speed_limit_kmh,
-            tyre_compound=f.tyre_compound,
+            tyre_compound=display_tyre_compound,
             active_flags=active_flags,
             faster_car_behind=f.faster_car_behind,
             fuel_l=round(effective_fuel, 2),
@@ -2566,6 +2668,8 @@ class RaceStrategyEngine:
             wetness_source=weather_info["wetness_source"],
             accel_slip_avg_pct=weather_info["accel_slip_avg_pct"],
             active_tyre_category=weather_info["active_tyre_category"],
+            effective_tyre_compound=eff_compound_key,
+            tyre_compound_assumed_on_pit=assumed_on_pit,
             crossover_status=weather_info["crossover_status"],
             crossover_recommendation=weather_info["crossover_recommendation"],
             recent_alerts=list(self._recent_alerts),

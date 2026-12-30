@@ -383,7 +383,7 @@ export interface RaceConfig {
   urgent_flag_radio_enabled: boolean
   auto_tactics_enabled: boolean
   weather_override?: 'auto' | 'dry' | 'damp' | 'wet' | 'heavy_rain'
-  tyre_compound_override?: 'auto' | 'slick' | 'inter' | 'wet'
+  tyre_compound_override?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
 }
 
 export interface RaceAlert {
@@ -480,6 +480,8 @@ export interface RaceStrategyState {
   wetness_source?: 'sim' | 'physics' | 'manual' | 'none'
   accel_slip_avg_pct?: number
   active_tyre_category?: 'slick' | 'inter' | 'wet' | 'unknown'
+  effective_tyre_compound?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
+  tyre_compound_assumed_on_pit?: boolean
   crossover_status?: 'optimal' | 'stay_slicks' | 'switch_to_inters' | 'switch_to_wets' | 'switch_to_slicks'
   crossover_recommendation?: string
   recent_alerts: RaceAlert[]

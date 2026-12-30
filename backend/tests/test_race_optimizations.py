@@ -542,3 +542,83 @@ def test_non_blocking_telemetry_worker_and_spatial_gap_resilience(tmp_path: Path
         aligned_lap["pos_z"].to_numpy()[100:] - clean_ref["pos_z"].to_numpy()[100:],
     )
     assert float(np.median(tail_err)) < 10.0
+
+
+def test_same_race_restart_resets_finish_lock_and_restores_all_radio_and_tactics(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race"))
+
+    # Race #1 starts and finishes on Red Bull Ring in BMW M6 GT3
+    a_start1 = eng.process_live_frame(
+        _make_race_frame(game="GranTurismo7", track_id="rbr", car_id="3218", current_lap=1, completed_laps=0, position=14, speed_kmh=95.0)
+    )
+    assert a_start1 is not None and a_start1.kind == "RACE_START"
+
+    a_fin1 = eng.process_live_frame(
+        _make_race_frame(game="GranTurismo7", track_id="rbr", car_id="3218", current_lap=7, completed_laps=7, position=14, flag_checkered=True, speed_kmh=120.0)
+    )
+    assert a_fin1 is not None and a_fin1.kind == "RACE_FINISH"
+    assert eng._race_finish_announced is True
+
+    # Race #2 restarts on the EXACT SAME track & car -> finish lock MUST auto-reset!
+    a_start2 = eng.process_live_frame(
+        _make_race_frame(game="GranTurismo7", track_id="rbr", car_id="3218", current_lap=1, completed_laps=0, position=16, flag_checkered=False, speed_kmh=90.0)
+    )
+    assert eng._race_finish_announced is False
+    assert a_start2 is not None and a_start2.kind == "RACE_START"
+    assert "Platz 16" in a_start2.radio_script
+
+    # Lap 1 summary and Lap 2 auto-tactics both work again in Race #2
+    eng._last_frame = _make_race_frame(game="GranTurismo7", track_id="rbr", car_id="3218", current_lap=2, completed_laps=1, position=13, speed_kmh=160.0)
+    a_lap1 = eng.on_lap_finished(109.5, 3.6)
+    assert a_lap1 is not None and a_lap1.kind == "LAP1_SUMMARY"
+    assert eng.check_post_lap_tactical_trigger(2) is not None
+
+
+def test_dry_compounds_and_combined_pit_stop_tyre_auto_selection_with_manual_truth(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race", tyre_compound_override="soft", weather_override="wet"))
+    eng._last_frame = _make_race_frame(game="GranTurismo7", current_lap=4, completed_laps=3, tyre_compound="", speed_kmh=130.0)
+    eng._last_frame_mono = time.monotonic()
+
+    st_pre = eng.get_state(lang="de")
+    assert st_pre.active_tyre_category == "slick"
+    assert st_pre.tyre_compound == "Soft (RS)"
+    assert st_pre.effective_tyre_compound == "soft"
+    assert st_pre.crossover_status == "switch_to_inters"
+    assert st_pre.tyre_compound_assumed_on_pit is False
+
+    # Case A: Driver set Soft at start (>60s ago), boxes on Inter recommendation without tapping -> auto-assumes Inter!
+    eng._manual_tyre_set_mono = time.monotonic() - 120.0
+    eng._register_completed_pit_stop()
+    st_post_auto = eng.get_state(lang="de")
+    assert st_post_auto.effective_tyre_compound == "inter"
+    assert st_post_auto.active_tyre_category == "inter"
+    assert st_post_auto.tyre_compound == "Intermediates (IM)"
+    assert st_post_auto.tyre_compound_assumed_on_pit is True
+    assert st_post_auto.crossover_status == "optimal"
+
+    # Case B: Driver manually taps 'wet' -> manual selection is 100% truth & clears pit-assumed flag!
+    eng.update_config(RaceConfigUpdate(tyre_compound_override="wet"))
+    st_manual = eng.get_state(lang="de")
+    assert st_manual.effective_tyre_compound == "wet"
+    assert st_manual.active_tyre_category == "wet"
+    assert st_manual.tyre_compound == "Full Wets (W)"
+    assert st_manual.tyre_compound_assumed_on_pit is False
+
+    # Case C: Driver manually picks 'hard' inside the pit lane (<60s ago) -> pit exit MUST NOT overwrite it!
+    eng._last_pit_count_mono = 0.0
+    eng.update_config(RaceConfigUpdate(tyre_compound_override="hard", weather_override="wet"))
+    eng._register_completed_pit_stop()
+    st_protected = eng.get_state(lang="de")
+    assert st_protected.effective_tyre_compound == "hard"
+    assert st_protected.tyre_compound == "Hard (RH)"
+    assert st_protected.tyre_compound_assumed_on_pit is False

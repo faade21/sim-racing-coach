@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rain, AWD Traction Slip & Tyre Crossover Strategy (#11):**
   - Extended the SimHub C# plugin (`CoachBridgePlugin.cs` / `TelemetryFrame.cs`) with `track_wetness_pct` and `rain_intensity_pct` telemetry for ACC, iRacing, and LMU.
   - Added AWD-safe wheel-vs-ground traction slip computation (`accel_slip_pct`) in the native GT7 UDP receiver plus a physics-based wetness/grip fallback estimator (traction slip + TC activity + cooling slicks + uniform pace loss).
-  - Added 1-click Pitwall **Weather** (`Auto` / `Dry` / `Damp` / `Wet` / `Heavy`) and **Mounted Tyre** (`Auto` / `Slick` / `Inter` / `Wet`) overrides, live weather/crossover banners, and a *Rain Crossover* demo scenario in `RaceModeView`, integrated into both Pit Radio alerts and Plan A/B/C tactical variants.
+  - Added 1-click Pitwall **Weather** (`Auto` / `Dry` / `Damp` / `Wet` / `Heavy`) and direct Tyre-Card **Mounted Tyre** (`Auto` / `Hard` / `Med` / `Soft` / `Inter` / `Wet`) selectors with combined pit-stop auto-assumption (auto-selects recommended crossover tyre after a stop unless manually overridden in the pit lane) and a *Rain Crossover* demo scenario in `RaceModeView`.
 - **Instant Plan A/B/C Recalculation on Strategy Config Changes (#11):**
   - Toggling mandatory pit stops, mandatory tyre changes, race distance overrides, pit stop loss, fuel margin, or weather/tyre overrides (`PUT /api/race/config`) now immediately recalculates Plan A/B/C silently and updates the live Pitwall UI with a compact recalculating badge.
 
