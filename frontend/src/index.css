@@ -118,6 +118,11 @@
 [data-theme='pitwall-light'] .text-sky-300 {
   color: #0369a1 !important;
 }
+[data-theme='pitwall-light'] .tyre-btn-hard-active {
+  background-color: rgba(255, 255, 255, 0.9) !important;
+  border-color: #475569 !important;
+  color: #0f172a !important;
+}
 
 @layer base {
   body {

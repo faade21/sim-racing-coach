@@ -7,15 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.0.0-alpha.3] - 2026-12-30
+
+Public Alpha release optimizing Race Mode operations with atmospheric context-aware pit radio, physics-backed rain & tyre crossover strategy (including glove-friendly motorsport tyre selectors), non-blocking 60 Hz telemetry ingestion, and a 1-click redacted diagnostic dump for troubleshooting.
+
 ### Added
 - **Atmospheric & Context-Sensitive Race Mode Pit Radio (#11):**
   - Added Race-Mode-only motivational **Race Start** callout (`RACE_START`), **Lap 1 Opening Summary** (`LAP1_SUMMARY` with position delta instead of noisy lap-1 chatter), and **Checkered Flag Race Finish Summary** (`RACE_FINISH`).
   - Added occasional motivational mid-race calls from Lap 2+ for stable overtakes (`OVERTAKE_MADE`, ≥ 5 s held), lost positions (`OVERTAKE_LOST`, ≥ 5 s held), and on-track spin/off-track recovery (`INCIDENT_RECOVERY`, ignored in pits/FCY/yellow/start) with strict cooldowns.
   - Added normalized text-hash deduplication in `PitRadioQueue` so identical or repeated radio messages are automatically suppressed within the dedup window.
-- **Rain, AWD Traction Slip & Tyre Crossover Strategy (#11):**
+- **Rain, Traction-Zone Slip & Tyre Crossover Strategy (#11):**
   - Extended the SimHub C# plugin (`CoachBridgePlugin.cs` / `TelemetryFrame.cs`) with `track_wetness_pct` and `rain_intensity_pct` telemetry for ACC, iRacing, and LMU.
-  - Added AWD-safe wheel-vs-ground traction slip computation (`accel_slip_pct`) in the native GT7 UDP receiver plus a physics-based wetness/grip fallback estimator (traction slip + TC activity + cooling slicks + uniform pace loss).
-  - Added 1-click Pitwall **Weather** (`Auto` / `Dry` / `Damp` / `Wet` / `Heavy`) and direct Tyre-Card **Mounted Tyre** (`Auto` / `Hard` / `Med` / `Soft` / `Inter` / `Wet`) selectors with combined pit-stop auto-assumption (auto-selects recommended crossover tyre after a stop unless manually overridden in the pit lane) and a *Rain Crossover* demo scenario in `RaceModeView`.
+  - Added AWD-safe wheel-vs-ground traction slip computation (`accel_slip_pct`) in the native GT7 UDP receiver plus a corner-exit traction-zone & rolling tyre-temperature wetness estimator.
+  - Added large 52 px touch-friendly **Motorsport Tyre Buttons** (`RH` White / `RM` Yellow / `RS` Red / `IM` Green / `W` Blue / `AUTO`) directly on the Tyre Card with combined pit-stop auto-assumption (manual selection always wins), 1-click Pitwall **Weather Overrides**, and a *Rain Crossover* demo scenario in `RaceModeView`.
 - **1-Click Diagnostic Session Dump (`.zip`) for Troubleshooting (#12):**
   - Added driver-authenticated `GET /api/diagnostics/bundle` generating a compact in-memory `.zip` containing `meta.json`, `settings_sanitized.json`, `race_state.json` (with full Race Radio log & Plan A/B/C), `session_summary.json`, compressed `traces/*.parquet` (up to 15 laps, optional toggle), and `backend_recent.log` (via an in-memory log ring buffer).
   - Strict automatic redaction removes all API keys, passwords, password hashes, login tokens, and private LAN/PlayStation IPv4 addresses across JSON and log entries.
@@ -95,6 +101,7 @@ First public alpha milestone consolidating the native Gran Turismo 7 UDP engine,
 - Blocked random AI showroom image generation and hid cached placeholders for unresolved numeric GT7 car IDs.
 - Removed the hardcoded `driver` username prefill in the login dialog in favor of remembering the last signed-in user.
 
-[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.2...dev
+[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.3...dev
+[1.0.0-alpha.3]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.2...v1.0.0-alpha.3
 [1.0.0-alpha.2]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.1...v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/faade21/sim-racing-coach/releases/tag/v1.0.0-alpha.1

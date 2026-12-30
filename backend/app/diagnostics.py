@@ -150,7 +150,7 @@ def _detect_app_version() -> str:
                 return ver
         except Exception:
             pass
-    return "1.0.0-alpha.2"
+    return "1.0.0-alpha.3"
 
 
 def build_diagnostic_bundle_zip(

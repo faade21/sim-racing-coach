@@ -859,45 +859,126 @@ export const RaceModeView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* 1-Click Mounted / Starting Tyre Selector directly on Tyre Card (essential for GT7!) */}
+            {/* 2x3 Big Motorsport Touch Tyre Selector directly on Tyre Card (glove/tablet-friendly!) */}
             {canEdit && (
-              <div className="space-y-1 pt-0.5">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <span className="text-[10px] text-slate-400">
-                    {tr('Aktueller Reifen:', 'Mounted tyre:')}
+              <div className="space-y-1.5 pt-1">
+                <div className="flex items-center justify-between text-[11px] text-slate-400">
+                  <span className="font-semibold">
+                    {tr('Aktueller Reifen (1-Klick):', 'Mounted tyre (1-tap):')}
                   </span>
-                  <div className="flex flex-wrap gap-1">
-                    {(
-                      [
-                        { id: 'auto', label: 'Auto' },
-                        { id: 'hard', label: tr('Hart', 'Hard') },
-                        { id: 'medium', label: tr('Mittel', 'Med') },
-                        { id: 'soft', label: tr('Weich', 'Soft') },
-                        { id: 'inter', label: 'Inter' },
-                        { id: 'wet', label: 'Wet' },
-                      ] as const
-                    ).map((opt) => {
-                      const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
-                      const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => updateCfg({ tyre_compound_override: opt.id })}
-                          className={`px-2 py-0.5 rounded border text-[10px] font-medium transition ${
-                            isActive
-                              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
-                              : 'bg-carbon-800 text-slate-300 border-carbon-600 hover:border-cyan-400/70'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      )
-                    })}
-                  </div>
+                  <span className="font-mono font-bold text-slate-200">
+                    {state.tyre_compound || tr('Auto', 'Auto')}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'hard',
+                        code: 'RH',
+                        label: tr('Hart', 'Hard'),
+                        ring: '#ffffff',
+                        ringOutline: '#64748b',
+                        activeCls:
+                          'tyre-btn-hard-active bg-slate-100/15 border-slate-200 text-slate-100 shadow-[0_0_12px_rgba(248,250,252,0.18)]',
+                      },
+                      {
+                        id: 'medium',
+                        code: 'RM',
+                        label: tr('Mittel', 'Med'),
+                        ring: '#facc15',
+                        ringOutline: '#a16207',
+                        activeCls:
+                          'bg-amber-400/20 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(250,204,21,0.22)]',
+                      },
+                      {
+                        id: 'soft',
+                        code: 'RS',
+                        label: tr('Weich', 'Soft'),
+                        ring: '#f43f5e',
+                        ringOutline: '#be123c',
+                        activeCls:
+                          'bg-rose-500/20 border-rose-500 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.24)]',
+                      },
+                      {
+                        id: 'inter',
+                        code: 'IM',
+                        label: 'Inter',
+                        ring: '#10b981',
+                        ringOutline: '#047857',
+                        activeCls:
+                          'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.24)]',
+                      },
+                      {
+                        id: 'wet',
+                        code: 'W',
+                        label: 'Wet',
+                        ring: '#38bdf8',
+                        ringOutline: '#0369a1',
+                        activeCls:
+                          'bg-sky-500/20 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.24)]',
+                      },
+                      {
+                        id: 'auto',
+                        code: 'AUTO',
+                        label: tr('Sim / Auto', 'Sim / Auto'),
+                        ring: '#22d3ee',
+                        ringOutline: '#0e7490',
+                        activeCls:
+                          'bg-cyan-500/15 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.2)]',
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
+                    const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateCfg({ tyre_compound_override: opt.id })}
+                        className={`flex items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left transition active:scale-[0.98] ${
+                          isActive
+                            ? opt.activeCls
+                            : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                        }`}
+                      >
+                        {opt.id === 'auto' ? (
+                          <span
+                            className="w-7 h-7 rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center text-xs font-extrabold shrink-0"
+                            aria-hidden="true"
+                          >
+                            A
+                          </span>
+                        ) : (
+                          <span
+                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                            style={{
+                              backgroundColor: '#111827',
+                              border: `3.5px solid ${opt.ring}`,
+                              boxShadow: `0 0 0 1px ${opt.ringOutline}`,
+                            }}
+                            aria-hidden="true"
+                          >
+                            <span className="w-2 h-2 rounded-full bg-slate-500" />
+                          </span>
+                        )}
+                        <span className="min-w-0 leading-tight">
+                          <span className="block text-sm font-extrabold font-mono tracking-tight">
+                            {opt.code}
+                          </span>
+                          <span className="block text-[11px] opacity-85 truncate">{opt.label}</span>
+                        </span>
+                        {isActive && (
+                          <span className="ml-auto text-xs font-extrabold shrink-0" aria-hidden="true">
+                            ✓
+                          </span>
+                        )}
+                      </button>
+                    )
+                  })}
                 </div>
                 {state.tyre_compound_assumed_on_pit && (
-                  <div className="text-[10px] text-amber-300">
+                  <div className="text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-amber-500/15 border border-amber-400/45 text-amber-200">
                     {tr(
                       'Nach Boxenstopp vorausgewählt — bei Abweichung kurz den gewählten Reifen antippen.',
                       'Auto-selected after pit stop — tap the mounted tyre above if you chose a different set.'
@@ -1389,70 +1470,33 @@ export const RaceModeView: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Wetter-Status (Pitwall-Override für GT7)', 'Weather Condition (Pitwall Override for GT7)')}
-              </label>
-              <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    { id: 'auto', label: 'Auto' },
-                    { id: 'dry', label: tr('Trocken', 'Dry') },
-                    { id: 'damp', label: tr('Feucht', 'Damp') },
-                    { id: 'wet', label: tr('Nass', 'Wet') },
-                    { id: 'heavy_rain', label: tr('Stark', 'Heavy') },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => updateCfg({ weather_override: opt.id })}
-                    className={`px-2 py-1 rounded border text-[11px] transition ${
-                      (state.config.weather_override ?? 'auto') === opt.id
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Montierter Reifentyp (für Crossover & Strategie)', 'Mounted Tyre Type (for Crossover & Strategy)')}
-              </label>
-              <div className="flex flex-wrap gap-1">
-                {(
-                  [
-                    { id: 'auto', label: 'Auto' },
-                    { id: 'hard', label: tr('Hart', 'Hard') },
-                    { id: 'medium', label: tr('Mittel', 'Med') },
-                    { id: 'soft', label: tr('Weich', 'Soft') },
-                    { id: 'inter', label: 'Inter' },
-                    { id: 'wet', label: 'Wet' },
-                  ] as const
-                ).map((opt) => {
-                  const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
-                  const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => updateCfg({ tyre_compound_override: opt.id })}
-                      className={`px-2 py-1 rounded border text-[11px] transition ${
-                        isActive
-                          ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
-                          : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  )
-                })}
-              </div>
+          <div className="pt-1">
+            <label className="block text-[11px] text-slate-400 mb-1">
+              {tr('Wetter-Status (Pitwall-Override für GT7)', 'Weather Condition (Pitwall Override for GT7)')}
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: 'auto', label: 'Auto' },
+                  { id: 'dry', label: tr('Trocken', 'Dry') },
+                  { id: 'damp', label: tr('Feucht', 'Damp') },
+                  { id: 'wet', label: tr('Nass', 'Wet') },
+                  { id: 'heavy_rain', label: tr('Starkregen', 'Heavy Rain') },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateCfg({ weather_override: opt.id })}
+                  className={`px-2.5 py-1 rounded border text-[11px] transition ${
+                    (state.config.weather_override ?? 'auto') === opt.id
+                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
+                      : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
           </div>
 
