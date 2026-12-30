@@ -39,7 +39,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          AI_TRIAGE_MODEL: ${{ vars.AI_TRIAGE_MODEL || 'gemini-2.5-flash' }}
+          AI_TRIAGE_MODEL: ${{ vars.AI_TRIAGE_MODEL || 'gemini-3.8-flash' }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
