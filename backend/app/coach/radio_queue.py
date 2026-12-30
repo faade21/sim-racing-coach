@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import heapq
 import logging
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -13,9 +15,9 @@ logger = logging.getLogger(__name__)
 
 # Priority tiers (lower number = higher priority):
 # 1 = CRITICAL (Safety Flags, Pit Entry Final Call, Box Now) -> interrupts P3/P4!
-# 2 = HIGH     (Pit Exit White Line, Pit Confirm, Stay Out, White Flag / Final Lap)
-# 3 = STRATEGY (Fuel Corridor, Post-Lap Fuel Check, Pit Soon, Plan A/B/C, Coaching)
-# 4 = INFO     (Gap updates & low-priority status)
+# 2 = HIGH     (Pit Exit White Line, Pit Confirm, Stay Out, White Flag / Final Lap, Weather Crossover)
+# 3 = STRATEGY (Fuel Corridor, Post-Lap Fuel Check, Pit Soon, Plan A/B/C, Coaching, Race Start/Finish)
+# 4 = INFO     (Gap updates, motivational overtake / recovery calls)
 _KIND_RULES: dict[str, tuple[int, str, float]] = {
     "FLAG_FCY": (1, "flag_fcy", 18.0),
     "FLAG_YELLOW": (1, "flag_yellow", 15.0),
@@ -28,14 +30,32 @@ _KIND_RULES: dict[str, tuple[int, str, float]] = {
     "FLAG_WHITE": (2, "final_lap", 22.0),
     "FINAL_LAP_FUEL": (2, "final_lap", 22.0),
     "FINAL_LAP_OK": (2, "final_lap", 22.0),
+    "WEATHER_CROSSOVER": (2, "weather", 30.0),
+    "WHEEL_RADIO_MUTED": (2, "wheel_ack", 12.0),
+    "WHEEL_RADIO_UNMUTED": (2, "wheel_ack", 12.0),
+    "RACE_START": (3, "race_milestone", 25.0),
+    "LAP1_SUMMARY": (3, "race_milestone", 28.0),
+    "RACE_FINISH": (3, "race_milestone", 40.0),
     "PIT_SOON": (3, "fuel", 25.0),
     "FUEL_SAVE": (3, "fuel", 25.0),
     "FUEL_CORRIDOR_OVER": (3, "fuel", 20.0),
     "FUEL_CORRIDOR_UNDER": (3, "fuel", 20.0),
     "TACTICAL_PLAN": (3, "tactics", 30.0),
     "COACH_DEBRIEF": (3, "coach", 35.0),
+    "OVERTAKE_MADE": (4, "race_event", 16.0),
+    "OVERTAKE_LOST": (4, "race_event", 16.0),
+    "INCIDENT_RECOVERY": (4, "race_event", 18.0),
     "GAP_UPDATE": (4, "gap", 14.0),
 }
+
+_PUNCT_SPACE_RE = re.compile(r"[^a-z0-9äöüß]+", re.IGNORECASE)
+
+
+def _normalize_script_hash(script: str) -> str:
+    cleaned = _PUNCT_SPACE_RE.sub(" ", (script or "").strip().lower()).strip()
+    if not cleaned:
+        return ""
+    return hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
 
 
 def classify_radio_kind(kind: str) -> tuple[int, str, float]:
@@ -72,12 +92,14 @@ class PitRadioQueue:
         stop_fn: Optional[Callable[[], None]] = None,
         gap_s: float = 0.25,
         max_queue: int = 8,
+        dedup_window_s: float = 90.0,
     ) -> None:
         self._on_dispatch = on_dispatch
         self._play_fn = play_fn
         self._stop_fn = stop_fn
         self._gap_s = gap_s
         self._max_queue = max_queue
+        self._dedup_window_s = dedup_window_s
 
         self._cond = threading.Condition()
         self._heap: list[RadioQueueItem] = []
@@ -85,6 +107,8 @@ class PitRadioQueue:
         self._running: bool = False
         self._current: Optional[RadioQueueItem] = None
         self._thread: Optional[threading.Thread] = None
+        # Normalized script hash -> last enqueued/played monotonic timestamp (prevents duplicate radio spam)
+        self._recent_hashes: dict[str, float] = {}
 
     def start(self) -> None:
         with self._cond:
@@ -110,6 +134,7 @@ class PitRadioQueue:
     def clear(self) -> None:
         with self._cond:
             self._heap.clear()
+            self._recent_hashes.clear()
             self._cond.notify_all()
 
     def pending_count(self) -> int:
@@ -124,12 +149,33 @@ class PitRadioQueue:
         wav_path: Optional[Path],
         audio_url: Optional[str],
         delta: str = "",
-    ) -> RadioQueueItem:
+    ) -> Optional[RadioQueueItem]:
         priority, category, ttl_s = classify_radio_kind(kind)
         now = time.monotonic()
+        script_hash = _normalize_script_hash(script)
+
+        # P1 safety alerts (yellow flag, BOX NOW, pit entry) use a short safety dedup window (15s),
+        # while normal strategy/coaching/motivational calls suppress identical repeats for dedup_window_s (90s).
+        effective_dedup_s = (
+            min(15.0, self._dedup_window_s)
+            if priority == 1
+            else (0.0 if category == "wheel_ack" else self._dedup_window_s)
+        )
 
         should_interrupt = False
         with self._cond:
+            # Prune expired dedup hashes
+            if self._recent_hashes:
+                cutoff = now - max(self._dedup_window_s, 15.0)
+                self._recent_hashes = {h: ts for h, ts in self._recent_hashes.items() if ts >= cutoff}
+
+            if script_hash and effective_dedup_s > 0.0:
+                last_seen = self._recent_hashes.get(script_hash)
+                if last_seen is not None and (now - last_seen) < effective_dedup_s:
+                    logger.debug("Suppressed duplicate pit-radio call [%s]: %.60s", kind, script)
+                    return None
+                self._recent_hashes[script_hash] = now
+
             self._seq += 1
             item = RadioQueueItem(
                 priority=priority,

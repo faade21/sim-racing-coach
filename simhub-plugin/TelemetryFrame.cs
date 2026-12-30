@@ -106,6 +106,8 @@ namespace SimRacingCoach.SimHubPlugin
         public double MaxFuel;
         public double AirTempC;
         public double RoadTempC;
+        public double? TrackWetnessPct;
+        public double? RainIntensityPct;
 
         // Tyres & brakes (FL, FR, RL, RR)
         public double TyreTempFL;
@@ -222,6 +224,8 @@ namespace SimRacingCoach.SimHubPlugin
             AppendDouble(sb, "max_fuel", MaxFuel);
             AppendDouble(sb, "air_temp_c", AirTempC);
             AppendDouble(sb, "road_temp_c", RoadTempC);
+            AppendNullableDouble(sb, "track_wetness_pct", TrackWetnessPct);
+            AppendNullableDouble(sb, "rain_intensity_pct", RainIntensityPct);
 
             AppendDouble(sb, "tyre_temp_fl", TyreTempFL);
             AppendDouble(sb, "tyre_temp_fr", TyreTempFR);

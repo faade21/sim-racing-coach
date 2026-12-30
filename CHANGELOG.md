@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Atmospheric & Context-Sensitive Race Mode Pit Radio (#11):**
+  - Added Race-Mode-only motivational **Race Start** callout (`RACE_START`), **Lap 1 Opening Summary** (`LAP1_SUMMARY` with position delta instead of noisy lap-1 chatter), and **Checkered Flag Race Finish Summary** (`RACE_FINISH`).
+  - Added occasional motivational mid-race calls from Lap 2+ for stable overtakes (`OVERTAKE_MADE`, ≥ 5 s held), lost positions (`OVERTAKE_LOST`, ≥ 5 s held), and on-track spin/off-track recovery (`INCIDENT_RECOVERY`, ignored in pits/FCY/yellow/start) with strict cooldowns.
+  - Added normalized text-hash deduplication in `PitRadioQueue` so identical or repeated radio messages are automatically suppressed within the dedup window.
+- **Rain, AWD Traction Slip & Tyre Crossover Strategy (#11):**
+  - Extended the SimHub C# plugin (`CoachBridgePlugin.cs` / `TelemetryFrame.cs`) with `track_wetness_pct` and `rain_intensity_pct` telemetry for ACC, iRacing, and LMU.
+  - Added AWD-safe wheel-vs-ground traction slip computation (`accel_slip_pct`) in the native GT7 UDP receiver plus a physics-based wetness/grip fallback estimator (traction slip + TC activity + cooling slicks + uniform pace loss).
+  - Added 1-click Pitwall **Weather** (`Auto` / `Dry` / `Damp` / `Wet` / `Heavy`) and **Mounted Tyre** (`Auto` / `Slick` / `Inter` / `Wet`) overrides, live weather/crossover banners, and a *Rain Crossover* demo scenario in `RaceModeView`, integrated into both Pit Radio alerts and Plan A/B/C tactical variants.
+- **Instant Plan A/B/C Recalculation on Strategy Config Changes (#11):**
+  - Toggling mandatory pit stops, mandatory tyre changes, race distance overrides, pit stop loss, fuel margin, or weather/tyre overrides (`PUT /api/race/config`) now immediately recalculates Plan A/B/C silently and updates the live Pitwall UI with a compact recalculating badge.
+
+### Fixed
+- **German TTS Position Pronunciation (#11):** Race radio alerts and German tactical `radio_summary` scripts now consistently format positions as `Platz X` (e.g., `Platz 10`) instead of `P10` so German TTS no longer pronounces positions in English (*"P ten"*).
+
 ---
 
 ## [1.0.0-alpha.2] - 2026-12-30

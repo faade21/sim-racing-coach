@@ -5,9 +5,12 @@ import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  CloudRain,
+  Droplets,
   Flag,
   Fuel,
   Gauge,
+  Loader2,
   Play,
   Radio,
   Send,
@@ -95,6 +98,7 @@ export const RaceModeView: React.FC<Props> = ({
 
   const [tacticalPlan, setTacticalPlan] = useState<TacticalPlanResponse | null>(null)
   const [loadingTactics, setLoadingTactics] = useState(false)
+  const [recomputingTactics, setRecomputingTactics] = useState(false)
   const [tacticNote, setTacticNote] = useState('')
   const [showManualTactics, setShowManualTactics] = useState(false)
   const tacticAudioRef = useRef<HTMLAudioElement>(null)
@@ -146,8 +150,24 @@ export const RaceModeView: React.FC<Props> = ({
   }, [canEdit, state?.active_mode])
 
   const updateCfg = async (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) => {
-    const next = await api.updateRaceConfig(patch)
-    setState(next)
+    const triggersRecalc = Boolean(
+      patch.mandatory_pit_stops !== undefined ||
+        patch.mandatory_tyre_change !== undefined ||
+        patch.pit_stops_completed !== undefined ||
+        patch.distance_override_mode !== undefined ||
+        patch.distance_override_value !== undefined ||
+        patch.pit_stop_loss_s !== undefined ||
+        patch.safety_margin_laps !== undefined ||
+        patch.weather_override !== undefined ||
+        patch.tyre_compound_override !== undefined
+    )
+    if (triggersRecalc) setRecomputingTactics(true)
+    try {
+      const next = await api.updateRaceConfig(patch)
+      setState(next)
+    } finally {
+      if (triggersRecalc) setRecomputingTactics(false)
+    }
   }
 
   const handleTogglePitConfirm = async () => {
@@ -795,6 +815,74 @@ export const RaceModeView: React.FC<Props> = ({
             </div>
           )}
 
+          {/* Weather, Grip & Tyre Crossover Status */}
+          <div className="p-2.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-slate-300 font-semibold">
+                {state.weather_condition && state.weather_condition !== 'dry' ? (
+                  <CloudRain className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                ) : (
+                  <Droplets className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                )}
+                <span>
+                  {state.weather_condition === 'heavy_rain'
+                    ? tr('Starkregen', 'Heavy Rain')
+                    : state.weather_condition === 'wet'
+                      ? tr('Nass / Regen', 'Wet / Rain')
+                      : state.weather_condition === 'damp'
+                        ? tr('Feuchte Strecke', 'Damp Track')
+                        : tr('Trocken', 'Dry Track')}
+                </span>
+                {state.track_wetness_pct != null && state.track_wetness_pct > 0 && (
+                  <span className="font-mono text-cyan-300">{state.track_wetness_pct.toFixed(0)}%</span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 font-mono text-[10px] text-slate-400">
+                {(state.accel_slip_avg_pct ?? 0) >= 2.0 && (
+                  <span
+                    className={
+                      (state.accel_slip_avg_pct ?? 0) >= 8.0 ? 'text-amber-300 font-semibold' : 'text-slate-400'
+                    }
+                  >
+                    {tr('Schlupf', 'Slip')} {(state.accel_slip_avg_pct ?? 0).toFixed(1)}%
+                  </span>
+                )}
+                <span className="px-1.5 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-slate-300 uppercase">
+                  {state.active_tyre_category === 'wet'
+                    ? 'WET'
+                    : state.active_tyre_category === 'inter'
+                      ? 'INTER'
+                      : 'SLICK'}
+                </span>
+                {state.wetness_source && state.wetness_source !== 'none' && (
+                  <span className="text-slate-500">
+                    {state.wetness_source === 'manual'
+                      ? tr('Manuell', 'Manual')
+                      : state.wetness_source === 'physics'
+                        ? tr('AWD-Physik', 'AWD Physics')
+                        : tr('Sim-Sensor', 'Sim Sensor')}
+                  </span>
+                )}
+              </div>
+            </div>
+            {state.crossover_status &&
+              state.crossover_status !== 'optimal' &&
+              state.crossover_status !== 'stay_slicks' &&
+              state.crossover_recommendation && (
+                <div
+                  className={`p-2 rounded border font-semibold ${
+                    state.crossover_status === 'switch_to_wets'
+                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-200'
+                      : state.crossover_status === 'switch_to_inters'
+                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                        : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                  }`}
+                >
+                  {state.crossover_recommendation}
+                </div>
+              )}
+          </div>
+
           {/* Pace-Based Tyre Degradation Meter (crucial for GT7 & endurance stints) */}
           <div className="p-2.5 rounded-lg bg-carbon-950 border border-carbon-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
             <div>
@@ -864,6 +952,12 @@ export const RaceModeView: React.FC<Props> = ({
                     ? tr('AUTO-BETRIEB AKTIV (HANDS-FREE)', 'AUTO MODE ACTIVE (HANDS-FREE)')
                     : tr('AUTO AUS', 'AUTO OFF')}
                 </span>
+                {(loadingTactics || recomputingTactics) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    {tr('Aktualisiere Plan...', 'Recalculating...')}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-slate-400">
                 {state.last_tactical_trigger
@@ -1236,6 +1330,67 @@ export const RaceModeView: React.FC<Props> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {tr('Wetter-Status (Pitwall-Override für GT7)', 'Weather Condition (Pitwall Override for GT7)')}
+              </label>
+              <div className="flex flex-wrap gap-1">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'dry', label: tr('Trocken', 'Dry') },
+                    { id: 'damp', label: tr('Feucht', 'Damp') },
+                    { id: 'wet', label: tr('Nass', 'Wet') },
+                    { id: 'heavy_rain', label: tr('Stark', 'Heavy') },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateCfg({ weather_override: opt.id })}
+                    className={`px-2 py-1 rounded border text-[11px] transition ${
+                      (state.config.weather_override ?? 'auto') === opt.id
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
+                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-slate-400 mb-1">
+                {tr('Montierter Reifentyp (für Crossover)', 'Mounted Tyre Type (for Crossover)')}
+              </label>
+              <div className="flex gap-1">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'slick', label: 'Slick' },
+                    { id: 'inter', label: 'Inter' },
+                    { id: 'wet', label: 'Wet' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => updateCfg({ tyre_compound_override: opt.id })}
+                    className={`flex-1 py-1 rounded border text-[11px] transition ${
+                      (state.config.tyre_compound_override ?? 'auto') === opt.id
+                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
+                        : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <div className="space-y-1.5 pt-1">
             <label className="flex items-center gap-2 cursor-pointer text-slate-300">
               <input
@@ -1280,6 +1435,7 @@ export const RaceModeView: React.FC<Props> = ({
                 { id: 'fuel_save', label: 'Fuel Save' },
                 { id: 'yellow_flag', label: tr('Gelbe Flagge', 'Yellow Flag') },
                 { id: 'blue_flag', label: tr('Blaue Flagge', 'Blue Flag') },
+                { id: 'rain_crossover', label: tr('Regen-Crossover', 'Rain Crossover') },
               ].map((s) => (
                 <button
                   key={s.id}

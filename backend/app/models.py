@@ -113,6 +113,9 @@ class TelemetryFrame(BaseModel):
     max_fuel: float = 0.0
     air_temp_c: float = 0.0
     road_temp_c: float = 0.0
+    track_wetness_pct: Optional[float] = None
+    rain_intensity_pct: Optional[float] = None
+    accel_slip_pct: Optional[float] = None
 
     tyre_temp_fl: float = 0.0
     tyre_temp_fr: float = 0.0

@@ -537,6 +537,19 @@ namespace SimRacingCoach.SimHubPlugin
                     MaxFuel = nd.MaxFuel,
                     AirTempC = nd.AirTemperature,
                     RoadTempC = nd.RoadTemperature,
+                    TrackWetnessPct = ReadOptionalWeatherPct(
+                        pluginManager,
+                        "DataCorePlugin.GameRawData.Telemetry.TrackWetness",
+                        "DataCorePlugin.GameRawData.Graphics.surfaceGrip",
+                        "DataCorePlugin.GameRawData.Graphics.trackStatus",
+                        "DataCorePlugin.GameRawData.Physics.RoadWetness"
+                    ),
+                    RainIntensityPct = ReadOptionalWeatherPct(
+                        pluginManager,
+                        "DataCorePlugin.GameRawData.Telemetry.Precipitation",
+                        "DataCorePlugin.GameRawData.Graphics.rainIntensity",
+                        "DataCorePlugin.GameRawData.Graphics.rainIntensityIn10min"
+                    ),
 
                     TyreTempFL = nd.TyreTemperatureFrontLeft,
                     TyreTempFR = nd.TyreTemperatureFrontRight,
@@ -566,6 +579,64 @@ namespace SimRacingCoach.SimHubPlugin
             {
                 // Never propagate exceptions onto SimHub's critical telemetry path
             }
+        }
+
+        private static double? ReadOptionalWeatherPct(PluginManager pm, params string[] propertyNames)
+        {
+            if (pm == null || propertyNames == null)
+            {
+                return null;
+            }
+            for (int i = 0; i < propertyNames.Length; i++)
+            {
+                try
+                {
+                    object raw = pm.GetPropertyValue(propertyNames[i]);
+                    if (raw == null)
+                    {
+                        continue;
+                    }
+                    if (raw is string)
+                    {
+                        string s = ((string)raw).Trim().ToLowerInvariant();
+                        if (string.IsNullOrEmpty(s))
+                        {
+                            continue;
+                        }
+                        if (s.Contains("flood")) return 90.0;
+                        if (s.Contains("heavy")) return 80.0;
+                        if (s.Contains("wet")) return 60.0;
+                        if (s.Contains("damp") || s.Contains("greasy") || s.Contains("drizzle")) return 30.0;
+                        if (s.Contains("dry") || s.Contains("optimum") || s.Contains("fast") || s.Contains("green")) return 0.0;
+                        continue;
+                    }
+                    double val = Convert.ToDouble(raw, System.Globalization.CultureInfo.InvariantCulture);
+                    if (double.IsNaN(val) || double.IsInfinity(val) || val < 0.0)
+                    {
+                        continue;
+                    }
+                    // Normalize 0..1 fractions (e.g. iRacing Precipitation) or 0..5 ACC RainIntensity enums to 0..100%
+                    if (val <= 1.0)
+                    {
+                        return Math.Round(val * 100.0, 1);
+                    }
+                    if (val <= 5.0 && propertyNames[i].IndexOf("rainIntensity", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return Math.Round((val / 5.0) * 100.0, 1);
+                    }
+                    if (val <= 7.0 && propertyNames[i].IndexOf("TrackWetness", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        // iRacing TrackWetness enum: 0=Unknown, 1=Dry, 2=MostlyDry, 3=VeryLightlyWet, 4=LightlyWet, 5=ModeratelyWet, 6=VeryWet, 7=ExtremelyWet
+                        if (val <= 1.0) return 0.0;
+                        return Math.Round(Math.Min(100.0, ((val - 1.0) / 6.0) * 100.0), 1);
+                    }
+                    return Math.Round(Math.Min(100.0, val), 1);
+                }
+                catch
+                {
+                }
+            }
+            return null;
         }
 
         public void End(PluginManager pluginManager)

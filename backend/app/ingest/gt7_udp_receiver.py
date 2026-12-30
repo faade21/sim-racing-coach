@@ -199,17 +199,24 @@ def parse_gt7_decrypted_packet(dec: bytes) -> Optional[dict]:
         if math.isfinite(wheel_rad):
             steer_deg = round(math.degrees(wheel_rad), 2)
 
-    # Compute per-wheel braking slip from Packet A wheel_rps (0xA4, rad/s) & tyre_radius (0xB4, m):
-    # v_wheel = |wheel_rps| * tyre_radius, slip = (v_car - v_wheel) / v_car (positive = braking slip / lockup).
+    # Compute per-wheel braking & acceleration slip from Packet A wheel_rps (0xA4, rad/s) & tyre_radius (0xB4, m):
+    # - Braking slip: (v_car - v_wheel) / v_car (positive = lockup / ABS)
+    # - Accel slip:   (v_wheel - v_car) / v_car * 100 (positive = wheelspin against ground speed -> works on AWD too!)
     max_brake_slip: Optional[float] = None
+    max_accel_slip_pct: Optional[float] = None
     if math.isfinite(speed_mps) and speed_mps >= 5.5:
-        slips: list[float] = []
+        brake_slips: list[float] = []
+        accel_slips: list[float] = []
         for rps, rad in zip(wheel_rps, tyre_radius):
             if math.isfinite(rps) and math.isfinite(rad) and 0.12 <= rad <= 0.75:
                 wheel_mps = abs(rps) * rad
-                slips.append(max(0.0, (speed_mps - wheel_mps) / speed_mps))
-        if slips:
-            max_brake_slip = max(slips)
+                brake_slips.append(max(0.0, (speed_mps - wheel_mps) / speed_mps))
+                if speed_mps >= 8.0 and throttle_pct >= 45.0:
+                    accel_slips.append(max(0.0, (wheel_mps - speed_mps) / speed_mps) * 100.0)
+        if brake_slips:
+            max_brake_slip = max(brake_slips)
+        if accel_slips:
+            max_accel_slip_pct = round(min(100.0, max(accel_slips)), 2)
 
     # Packet ~ (344B) exposes filtered/assisted throttle (0x13C) & brake output (0x13D):
     # Note: 0x13D also includes GT7's DualSense controller smoothing ramp, so NEVER trigger ABS on
@@ -272,6 +279,7 @@ def parse_gt7_decrypted_packet(dec: bytes) -> Optional[dict]:
         "asm_active": bool(flags & (1 << 10)),
         "tc_active": tc_active,
         "abs_active": abs_active,
+        "accel_slip_pct": max_accel_slip_pct,
         "raw_flags": flags,
         "packet_size": len(dec),
     }
@@ -557,6 +565,8 @@ class GT7NativeUDPReceiver:
             session_limited_by_laps=total_laps > 0,
             total_laps=total_laps,
             remaining_laps=remaining_laps,
+            flag_checkered=bool(is_race and total_laps > 0 and cur_lap > total_laps),
+            flag_green=bool(parsed["car_on_track"] and not (is_race and total_laps > 0 and cur_lap > total_laps)),
             position=parsed["position"],
             opponents_count=parsed["opponents_count"],
             pos_x=parsed["pos_x"],
@@ -571,6 +581,7 @@ class GT7NativeUDPReceiver:
             steer_angle_deg=parsed["steer_deg"] if parsed["packet_size"] >= 316 else None,
             abs_active=1 if parsed["abs_active"] else 0,
             tc_active=1 if parsed["tc_active"] else 0,
+            accel_slip_pct=parsed["accel_slip_pct"],
             fuel=parsed["fuel"],
             max_fuel=parsed["max_fuel"],
             tyre_temp_fl=parsed["tyre_temp_fl"],

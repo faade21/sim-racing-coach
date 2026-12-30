@@ -1236,10 +1236,49 @@ def build_api_router(
         return race.get_state(lang=_resolve_req_lang(request))
 
     @router.put("/race/config", response_model=RaceStrategyState)
-    def update_race_config(req: RaceConfigUpdate, request: Request) -> RaceStrategyState:
+    async def update_race_config(req: RaceConfigUpdate, request: Request) -> RaceStrategyState:
         auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request)
+        updates = req.model_dump(exclude_none=True)
         race.update_config(req)
-        return race.get_state(lang=_resolve_req_lang(request))
+        st = race.get_state(lang=eff_lang)
+
+        # Immediately recompute Plan A/B/C (silently, no TTS spam) whenever strategy-affecting options change
+        strategy_fields = {
+            "mandatory_pit_stops",
+            "mandatory_tyre_change",
+            "pit_stops_completed",
+            "distance_override_mode",
+            "distance_override_value",
+            "pit_stop_loss_s",
+            "safety_margin_laps",
+            "weather_override",
+            "tyre_compound_override",
+        }
+        has_live_or_demo_data = (
+            st.fuel_l > 0.0
+            or st.simhub_connected
+            or st.is_simulated_demo
+            or st.latest_tactical_plan is not None
+        )
+        if (updates.keys() & strategy_fields) and has_live_or_demo_data:
+            try:
+                plan = await asyncio.to_thread(
+                    tactical_advisor.generate_tactical_plans,
+                    st,
+                    "",
+                    eff_lang,
+                )
+                reason = (
+                    "Strategie-Option geändert — Plan A/B/C neu berechnet"
+                    if eff_lang == "de"
+                    else "Strategy option updated — Plan A/B/C recalculated"
+                )
+                race.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
+                st = race.get_state(lang=eff_lang)
+            except Exception:
+                pass
+        return st
 
     @router.post("/race/pit-confirm")
     def set_pit_confirm(req: PitConfirmRequest, request: Request) -> dict:

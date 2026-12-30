@@ -2,15 +2,24 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
 from app.coach.gemini_coach import GeminiCoachService, _strip_json_fences
 from app.config import settings
-from app.race.strategy_engine import RaceStrategyState
+from app.race.strategy_engine import RaceStrategyState, format_position_speech
 
 logger = logging.getLogger(__name__)
+
+_DE_POS_RE = re.compile(r"\bP(\d+)\b")
+
+
+def _sanitize_radio_position_de(text: str, is_de: bool) -> str:
+    if not is_de or not text:
+        return text
+    return _DE_POS_RE.sub(r"Platz \1", text)
 
 
 class StrategyVariant(BaseModel):
@@ -76,6 +85,107 @@ def _build_deterministic_variants(
             )
         )
     press_note = f" ({', '.join(state.pressure_adjustments[:2])})" if state.pressure_adjustments else ""
+
+    if (
+        state.crossover_status in ("switch_to_inters", "switch_to_wets", "switch_to_slicks")
+        and state.fuel_l > 0
+    ):
+        target_tyre_de = (
+            "Intermediates"
+            if state.crossover_status == "switch_to_inters"
+            else ("Full Wets" if state.crossover_status == "switch_to_wets" else "Trockenreifen (Slicks)")
+        )
+        target_tyre_en = (
+            "Intermediates"
+            if state.crossover_status == "switch_to_inters"
+            else ("Full Wets" if state.crossover_status == "switch_to_wets" else "Dry Slicks")
+        )
+        pos_lbl = format_position_speech(state.position, lang) if state.position > 0 else ("—" if is_de else "—")
+        if is_de:
+            variants = [
+                StrategyVariant(
+                    plan_code="Plan A",
+                    title=f"Sofortiger Crossover-Stopp auf {target_tyre_de}",
+                    recommended=True,
+                    risk_level=risk_low,
+                    pit_window=f"Diese Runde (Runde {cur_lap})",
+                    refuel_l=refuel,
+                    tyre_action=f"4× {target_tyre_de}",
+                    rationale=f"{state.crossover_recommendation} Direkt reagieren minimiert den Zeitverlust pro Runde.",
+                    trigger_condition="Jetzt — Crossover-Schwelle ist überschritten.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan B",
+                    title="1–2 Runden abwarten & Wetter-Trend prüfen",
+                    recommended=False,
+                    risk_level=risk_med,
+                    pit_window=f"Runde {cur_lap + 1}–{cur_lap + 2}",
+                    refuel_l=refuel,
+                    tyre_action=f"4× {target_tyre_de} nach Bestätigung",
+                    rationale="Vermeidet einen verfrühten Doppelstopp, falls der Schauer nur kurz anhält.",
+                    trigger_condition="Falls Rundenzeiten noch unter +3 % Verlust bleiben.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan C",
+                    title="Draußen bleiben & auf Wetterumschwung setzen",
+                    recommended=False,
+                    risk_level=risk_high,
+                    pit_window="Kein Wetterstopp",
+                    refuel_l=0.0,
+                    tyre_action="Aktuellen Reifensatz durchfahren",
+                    rationale="Hohes Risiko, lohnt sich nur bei sehr wenigen verbleibenden Runden.",
+                    trigger_condition="Nur bei ≤ 3 Restrunden oder sofort abtrocknender Strecke.",
+                ),
+            ]
+            return TacticalPlanResponse(
+                situation_summary=f"{pos_lbl} • Wetter-Crossover ({state.track_wetness_pct:.0f}% Nässe) → {target_tyre_de}.",
+                recommended_plan="Plan A",
+                radio_summary=f"Plan A: Crossover erreicht — komm diese Runde rein für {target_tyre_de}!",
+                variants=variants,
+                model_used="deterministic-fallback",
+            )
+        variants = [
+            StrategyVariant(
+                plan_code="Plan A",
+                title=f"Immediate Crossover Stop for {target_tyre_en}",
+                recommended=True,
+                risk_level=risk_low,
+                pit_window=f"This lap (Lap {cur_lap})",
+                refuel_l=refuel,
+                tyre_action=f"4× {target_tyre_en}",
+                rationale=f"{state.crossover_recommendation} Reacting immediately minimizes lap-time bleed.",
+                trigger_condition="Now — crossover threshold has been crossed.",
+            ),
+            StrategyVariant(
+                plan_code="Plan B",
+                title="Wait 1–2 laps to confirm weather trend",
+                recommended=False,
+                risk_level=risk_med,
+                pit_window=f"Lap {cur_lap + 1}–{cur_lap + 2}",
+                refuel_l=refuel,
+                tyre_action=f"4× {target_tyre_en} once confirmed",
+                rationale="Avoids an unnecessary double stop if the shower passes quickly.",
+                trigger_condition="If lap-time loss stays below +3%.",
+            ),
+            StrategyVariant(
+                plan_code="Plan C",
+                title="Stay out & gamble on conditions",
+                recommended=False,
+                risk_level=risk_high,
+                pit_window="No weather stop",
+                refuel_l=0.0,
+                tyre_action="Keep current set",
+                rationale="High risk — only viable with very few laps remaining.",
+                trigger_condition="Only with ≤ 3 laps left or rapidly clearing weather.",
+            ),
+        ]
+        return TacticalPlanResponse(
+            situation_summary=f"{pos_lbl} • Weather crossover ({state.track_wetness_pct:.0f}% wetness) → {target_tyre_en}.",
+            recommended_plan="Plan A",
+            radio_summary=f"Plan A: Crossover reached — box this lap for {target_tyre_en}!",
+            variants=variants,
+            model_used="deterministic-fallback",
+        )
 
     if (
         state.pit_stops_remaining == 0
@@ -545,6 +655,16 @@ class TacticalAdvisorService:
                 "pressure_adjustments": state.pressure_adjustments,
                 "wheels": [w.model_dump() for w in state.wheels],
             },
+            "weather_and_crossover": {
+                "condition": state.weather_condition,
+                "track_wetness_pct": state.track_wetness_pct,
+                "rain_intensity_pct": state.rain_intensity_pct,
+                "wetness_source": state.wetness_source,
+                "accel_slip_avg_pct": state.accel_slip_avg_pct,
+                "active_tyre_category": state.active_tyre_category,
+                "crossover_status": state.crossover_status,
+                "crossover_recommendation": state.crossover_recommendation,
+            },
             "driver_or_engineer_question": focus_note.strip() or default_q,
         }
 
@@ -552,16 +672,17 @@ class TacticalAdvisorService:
             system_prompt = (
                 "Du bist Chef-Rennstratege an der Boxenmauer (GT3 / WEC / Endurance). "
                 "Erstelle basierend auf den exakten Live-Telemetriedaten GENAU 3 konkrete, klar unterschiedliche "
-                "Strategie-Varianten: Plan A, Plan B und Plan C (z. B. Optimal/Undercut, Konservativ/Overcut/Fuel-Save, Opportunistisch/FCY/Splash&Dash).\n"
+                "Strategie-Varianten: Plan A, Plan B und Plan C (z. B. Optimal/Undercut, Konservativ/Overcut/Fuel-Save, Opportunistisch/FCY/Wetter-Crossover).\n"
                 "Strenge Regeln:\n"
-                "1. Verwende AUSSCHLIESSLICH die mathematisch berechneten Zahlen aus dem Kontext (Liter, Runden, Abstände, Pflichtstopps, Pace-Degradation) – erfinde keine neuen Werte.\n"
+                "1. Verwende AUSSCHLIESSLICH die mathematisch berechneten Zahlen aus dem Kontext (Liter, Runden, Abstände, Pflichtstopps, Pace-Degradation, Nässe/Crossover) – erfinde keine neuen Werte.\n"
                 "2. Wenn `mandatory_stops_remaining > 0`, darfst du NIEMALS 'durchfahren ohne Stopp' empfehlen – plane den Pflichtstopp (inkl. `mandatory_tyre_change` falls true) taktisch optimal ein.\n"
-                "3. WICHTIG — Gesamtrennen-Stopp-Optimierung vs. Boxenstopp-Dauer (`pit_stop_loss_s`): Wenn `fuel_save_possible == true` (egal ob 0 statt 1 Stopp ODER schon früh in Runde 2 für 1 statt 2 Stopps!), empfiehl IMMER **Plan A = Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde)** und nenne den Netto-Zeitgewinn (`fuel_save_net_gain_s` s vs. `pit_stop_loss_s` s Boxenstopp)!\n"
-                "4. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (fresh / gradual / cliff) – erfinde keine Verschleiß-Prozentwerte.\n"
-                "5. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit & Reifen.\n"
-                "6. Genau EINE Variante hat `recommended: true`.\n"
-                "7. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter) für die empfohlene Strategie.\n"
-                "8. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
+                "3. Wenn `weather_and_crossover.crossover_status` gleich `switch_to_inters`, `switch_to_wets` oder `switch_to_slicks` ist, mache den Wetter-Reifenwechsel klar zu Plan A.\n"
+                "4. WICHTIG — Gesamtrennen-Stopp-Optimierung vs. Boxenstopp-Dauer (`pit_stop_loss_s`): Wenn `fuel_save_possible == true` (und kein dringender Regen-Crossover vorliegt), empfiehl IMMER **Plan A = Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde)** und nenne den Netto-Zeitgewinn (`fuel_save_net_gain_s` s vs. `pit_stop_loss_s` s Boxenstopp)!\n"
+                "5. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (fresh / gradual / cliff) – erfinde keine Verschleiß-Prozentwerte.\n"
+                "6. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit, Wetter & Reifen.\n"
+                "7. Genau EINE Variante hat `recommended: true`.\n"
+                "8. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter). Schreibe auf Deutsch für Platzierungen IMMER 'Platz 10' statt 'P10', damit die Sprachausgabe es sauber deutsch ausspricht!\n"
+                "9. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
                 "{\n"
                 '  "situation_summary": "1 kurzer Satz zur aktuellen Lage",\n'
                 '  "recommended_plan": "Plan A",\n'
@@ -587,14 +708,15 @@ class TacticalAdvisorService:
                 "Using the exact live telemetry below, build EXACTLY 3 concrete, clearly distinct strategy variants: "
                 "Plan A, Plan B, and Plan C (e.g. Optimal/Undercut, Conservative/Overcut/Fuel-Save, Opportunistic/FCY/Splash&Dash).\n"
                 "Strict rules:\n"
-                "1. Use ONLY the mathematically computed values from the context (liters, laps, gaps, mandatory stops, pace degradation) — never invent numbers.\n"
+                "1. Use ONLY the mathematically computed values from the context (liters, laps, gaps, mandatory stops, pace degradation, wetness/crossover) — never invent numbers.\n"
                 "2. If `mandatory_stops_remaining > 0`, NEVER recommend running to the end without stopping — schedule the mandatory stop (including `mandatory_tyre_change` if true) optimally.\n"
-                "3. IMPORTANT — Full-race stop optimization vs. pit loss (`pit_stop_loss_s`): if `fuel_save_possible == true` (whether 0 vs 1 stop OR early on Lap 2 for 1 vs 2 stops!), ALWAYS recommend **Plan A = Fuel Save at exact `fuel_target_per_lap_l` L/lap** and cite the net gain (`fuel_save_net_gain_s` s vs `pit_stop_loss_s` s pit stop)!\n"
-                "4. If `wear_sensor_available == false` (e.g. GT7), evaluate tyre life via `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap`, and `pace_degradation_status` (fresh / gradual / cliff) — never invent wear percentages.\n"
-                "5. Give ZERO driving-technique tips (no braking/steering/corners) — strictly race strategy, pit stops, traffic, fuel & tyres.\n"
-                "6. Exactly ONE variant has `recommended: true`.\n"
-                "7. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
-                "8. Reply in English as valid JSON with this exact schema:\n"
+                "3. If `weather_and_crossover.crossover_status` is `switch_to_inters`, `switch_to_wets`, or `switch_to_slicks`, make the weather tyre change Plan A.\n"
+                "4. IMPORTANT — Full-race stop optimization vs. pit loss (`pit_stop_loss_s`): if `fuel_save_possible == true` (and no urgent rain crossover is active), ALWAYS recommend **Plan A = Fuel Save at exact `fuel_target_per_lap_l` L/lap** and cite the net gain (`fuel_save_net_gain_s` s vs `pit_stop_loss_s` s pit stop)!\n"
+                "5. If `wear_sensor_available == false` (e.g. GT7), evaluate tyre life via `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap`, and `pace_degradation_status` (fresh / gradual / cliff) — never invent wear percentages.\n"
+                "6. Give ZERO driving-technique tips (no braking/steering/corners) — strictly race strategy, pit stops, traffic, fuel, weather & tyres.\n"
+                "7. Exactly ONE variant has `recommended: true`.\n"
+                "8. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
+                "9. Reply in English as valid JSON with this exact schema:\n"
                 "{\n"
                 '  "situation_summary": "1 short sentence summarizing the current situation",\n'
                 '  "recommended_plan": "Plan A",\n'
@@ -654,7 +776,7 @@ class TacticalAdvisorService:
             return TacticalPlanResponse(
                 situation_summary=str(parsed.get("situation_summary") or ""),
                 recommended_plan=str(parsed.get("recommended_plan") or variants[0].plan_code),
-                radio_summary=str(parsed.get("radio_summary") or ""),
+                radio_summary=_sanitize_radio_position_de(str(parsed.get("radio_summary") or ""), is_de),
                 variants=variants,
                 model_used=model_used,
             )

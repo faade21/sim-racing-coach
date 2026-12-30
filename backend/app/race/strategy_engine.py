@@ -26,6 +26,8 @@ class RaceConfig(BaseModel):
     pit_stop_loss_s: float = 25.0
     urgent_flag_radio_enabled: bool = True
     auto_tactics_enabled: bool = True
+    weather_override: Literal["auto", "dry", "damp", "wet", "heavy_rain"] = "auto"
+    tyre_compound_override: Literal["auto", "slick", "inter", "wet"] = "auto"
 
 
 class RaceConfigUpdate(BaseModel):
@@ -41,6 +43,23 @@ class RaceConfigUpdate(BaseModel):
     pit_stops_completed: Optional[int] = None
     urgent_flag_radio_enabled: Optional[bool] = None
     auto_tactics_enabled: Optional[bool] = None
+    weather_override: Optional[Literal["auto", "dry", "damp", "wet", "heavy_rain"]] = None
+    tyre_compound_override: Optional[Literal["auto", "slick", "inter", "wet"]] = None
+
+
+def format_position_speech(position: int, lang: str = "en") -> str:
+    """Formats a race position cleanly for TTS ('Platz 10' in German, 'P10' in English)."""
+    if position <= 0:
+        return ""
+    return f"Platz {position}" if lang == "de" else f"P{position}"
+
+
+def _format_lap_clock(seconds: float) -> str:
+    if seconds <= 0:
+        return ""
+    mins = int(seconds // 60)
+    rem = seconds - mins * 60
+    return f"{mins}:{rem:06.3f}" if mins > 0 else f"{rem:.3f}s"
 
 
 class RaceAlert(BaseModel):
@@ -141,6 +160,16 @@ class RaceStrategyState(BaseModel):
     tyre_recommendation: str = "Collecting tyre data..."
     pressure_adjustments: list[str] = Field(default_factory=list)
 
+    # Weather, AWD traction slip & tyre crossover strategy
+    weather_condition: Literal["dry", "damp", "wet", "heavy_rain"] = "dry"
+    track_wetness_pct: float = 0.0
+    rain_intensity_pct: float = 0.0
+    wetness_source: Literal["sim", "physics", "manual", "none"] = "none"
+    accel_slip_avg_pct: float = 0.0
+    active_tyre_category: Literal["slick", "inter", "wet"] = "slick"
+    crossover_status: Literal["optimal", "stay_slicks", "switch_to_inters", "switch_to_wets", "switch_to_slicks"] = "optimal"
+    crossover_recommendation: str = ""
+
     # Recent Race Engineer Radio Alerts
     recent_alerts: list[RaceAlert] = Field(default_factory=list)
 
@@ -227,6 +256,26 @@ class RaceStrategyEngine:
         self._historical_fuel_pace_samples: list[tuple[float, float]] = []
         self._cliff_tactic_triggered: bool = False
 
+        # Atmospheric race radio milestones & event tracking (strictly Race Mode only)
+        self._race_start_announced: bool = False
+        self._race_start_mono: float = 0.0
+        self._race_start_position: int = 0
+        self._race_finish_announced: bool = False
+        self._lap1_summary_done: bool = False
+        self._stable_position: int = 0
+        self._pending_position: int = 0
+        self._pending_position_since_mono: float = 0.0
+        self._overtake_made_count: int = 0
+        self._overtake_lost_count: int = 0
+        self._recent_high_speed_mono: float = 0.0
+
+        # Weather, AWD traction slip & tyre crossover tracking
+        self._accel_slip_samples: deque[float] = deque(maxlen=120)
+        self._tc_samples: deque[int] = deque(maxlen=120)
+        self._dry_base_lap_s: Optional[float] = None
+        self._last_crossover_announced: str = "optimal"
+        self._crossover_tactic_triggered: str = "optimal"
+
         # Manual timer baseline when user sets manual time override
         self._manual_start_mono: float = time.monotonic()
         self._manual_start_lap: int = 0
@@ -288,6 +337,26 @@ class RaceStrategyEngine:
                     else "Full Course Yellow deployed — evaluate FCY pit stop",
                     True,
                 )
+
+        # 3. Weather / Tyre Crossover automatic Plan A/B/C refresh
+        st_w = self.get_state()
+        if (
+            st_w.crossover_status in ("switch_to_inters", "switch_to_wets", "switch_to_slicks")
+            and st_w.crossover_status != self._crossover_tactic_triggered
+            and self._can_fire_alert("TACTIC_CROSSOVER", 90.0)
+        ):
+            self._crossover_tactic_triggered = st_w.crossover_status
+            reason_de = {
+                "switch_to_inters": "Wetter-Crossover: Wechsel auf Intermediates prüfen",
+                "switch_to_wets": "Starkregen-Crossover: Wechsel auf Regenreifen (Wets) prüfen",
+                "switch_to_slicks": "Strecke trocknet ab: Wechsel zurück auf Slicks prüfen",
+            }[st_w.crossover_status]
+            reason_en = {
+                "switch_to_inters": "Weather crossover: evaluate switch to Intermediates",
+                "switch_to_wets": "Heavy rain crossover: evaluate switch to Full Wets",
+                "switch_to_slicks": "Track drying: evaluate switch back to Slicks",
+            }[st_w.crossover_status]
+            return (reason_de if is_de else reason_en, False)
 
         return None
 
@@ -394,6 +463,9 @@ class RaceStrategyEngine:
         if "distance_override_mode" in updates or "distance_override_value" in updates:
             self._manual_start_mono = time.monotonic()
             self._manual_start_lap = self._last_frame.current_lap if self._last_frame else 0
+        if "weather_override" in updates or "tyre_compound_override" in updates:
+            self._last_crossover_announced = "optimal"
+            self._crossover_tactic_triggered = "optimal"
         return self.config
 
     def is_race_mode_active(self) -> bool:
@@ -658,7 +730,29 @@ class RaceStrategyEngine:
                 self._live_fuel_per_lap_l = None
                 self._prev_pos_xz = None
                 self._prev_live_ts_ms = 0
+                self._race_start_announced = False
+                self._race_start_mono = 0.0
+                self._race_start_position = 0
+                self._race_finish_announced = False
+                self._lap1_summary_done = False
+                self._stable_position = 0
+                self._pending_position = 0
+                self._pending_position_since_mono = 0.0
+                self._recent_high_speed_mono = 0.0
+                self._accel_slip_samples.clear()
+                self._tc_samples.clear()
+                self._dry_base_lap_s = None
+                self._last_crossover_announced = "optimal"
+                self._crossover_tactic_triggered = "optimal"
             self._race_session_sig = sig
+
+        # Sample AWD-compatible traction slip & TC activity on-track for physics-based rain/grip detection
+        if not (frame.is_in_pit_lane or frame.is_in_pit) and frame.speed_kmh >= 30.0 and frame.throttle >= 45.0:
+            if frame.accel_slip_pct is not None:
+                self._accel_slip_samples.append(max(0.0, float(frame.accel_slip_pct)))
+            self._tc_samples.append(1 if frame.tc_active else 0)
+        if not (frame.is_in_pit_lane or frame.is_in_pit) and frame.speed_kmh >= 80.0:
+            self._recent_high_speed_mono = self._last_frame_mono
 
         if frame.track_length_m > 300.0:
             self._est_track_length_m = frame.track_length_m
@@ -954,6 +1048,238 @@ class RaceStrategyEngine:
                 )
             )
 
+        # Below events are STRICTLY Race Mode only (never trigger in Practice / Qualifying!)
+        if not self.is_race_mode_active():
+            return None
+
+        now = self._last_frame_mono
+        eff_lang = "de" if is_de else "en"
+
+        # 1. Race Finish / Checkered Flag summary (once per race)
+        if (
+            not self._race_finish_announced
+            and (
+                frame.flag_checkered
+                or (
+                    self._race_start_announced
+                    and frame.total_laps > 0
+                    and frame.completed_laps >= frame.total_laps
+                )
+            )
+        ):
+            self._race_finish_announced = True
+            pos_str = format_position_speech(frame.position, eff_lang) if frame.position > 0 else ""
+            delta_pos = (
+                (self._race_start_position - frame.position)
+                if (self._race_start_position > 0 and frame.position > 0)
+                else 0
+            )
+            best_s = min(self._lap_times_s) if self._lap_times_s else (frame.best_lap_time_s if frame.best_lap_time_s > 10.0 else 0.0)
+            best_txt = _format_lap_clock(best_s)
+            if is_de:
+                gain_txt = (
+                    f", {delta_pos} Plätze seit dem Start gutgemacht"
+                    if delta_pos > 0
+                    else (f", solide ins Ziel gebracht" if delta_pos == 0 else "")
+                )
+                best_part = f" Beste Runde {best_txt}." if best_txt else ""
+                script = (
+                    f"Zielflagge! {pos_str or 'Im Ziel'}{gain_txt}.{best_part} Starkes Rennen, sauber nach Hause gefahren!"
+                )
+                title = f"Zieldurchfahrt — {pos_str}" if pos_str else "Zieldurchfahrt — Rennen beendet"
+            else:
+                gain_txt = (
+                    f", up {delta_pos} places from the start"
+                    if delta_pos > 0
+                    else (", solid drive to the flag" if delta_pos == 0 else "")
+                )
+                best_part = f" Best lap {best_txt}." if best_txt else ""
+                script = (
+                    f"Checkered flag! {pos_str or 'Finished'}{gain_txt}.{best_part} Great race, well brought home!"
+                )
+                title = f"Checkered Flag — {pos_str}" if pos_str else "Checkered Flag — Race Complete"
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="RACE_FINISH",
+                    severity="info",
+                    title=title,
+                    radio_script=script,
+                    urgent=False,
+                )
+            )
+
+        # 2. Race Start motivation (Lap 1 rolling/standing start, once per race)
+        if (
+            not self._race_start_announced
+            and frame.current_lap == 1
+            and frame.completed_laps == 0
+            and not in_pit_now
+            and frame.speed_kmh >= 25.0
+            and not frame.flag_checkered
+        ):
+            self._race_start_announced = True
+            self._race_start_mono = now
+            self._race_start_position = frame.position
+            self._stable_position = frame.position
+            pos_str = format_position_speech(frame.position, eff_lang) if frame.position > 0 else ""
+            if is_de:
+                pos_prefix = f"Start von {pos_str}. " if pos_str else ""
+                script = f"Grüne Flagge — gutes Rennen! {pos_prefix}Sauber durch Kurve eins und Reifen auf Temperatur bringen."
+                title = f"Rennstart ({pos_str})" if pos_str else "Rennstart — Grüne Flagge"
+            else:
+                pos_prefix = f"Starting {pos_str}. " if pos_str else ""
+                script = f"Green flag — have a great race! {pos_prefix}Keep it clean through Turn 1 and bring the tyres in."
+                title = f"Race Start ({pos_str})" if pos_str else "Race Start — Green Flag"
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="RACE_START",
+                    severity="info",
+                    title=title,
+                    radio_script=script,
+                    urgent=False,
+                )
+            )
+
+        # 3. Weather / Rain Crossover callout (hysteresis guarded so zero spam)
+        weather_info = self._compute_weather_and_crossover(frame, is_de=is_de)
+        x_status = weather_info["crossover_status"]
+        if (
+            x_status in ("switch_to_inters", "switch_to_wets", "switch_to_slicks")
+            and x_status != self._last_crossover_announced
+            and self._can_fire_alert("WEATHER_CROSSOVER", 90.0)
+        ):
+            self._last_crossover_announced = x_status
+            if x_status == "switch_to_inters":
+                title_w = "Crossover: Intermediates" if is_de else "Crossover: Intermediates"
+                script_w = (
+                    "Crossover-Punkt erreicht — die Strecke wird zu nass für Slicks. Wechsel auf Intermediates empfohlen!"
+                    if is_de
+                    else "Crossover reached — track is too wet for slicks. Recommend switching to Intermediates!"
+                )
+            elif x_status == "switch_to_wets":
+                title_w = "Crossover: Full Wets" if is_de else "Crossover: Full Wets"
+                script_w = (
+                    "Starkregen-Crossover erreicht — viel Wasser auf der Strecke, Wechsel auf Full Wets empfohlen!"
+                    if is_de
+                    else "Heavy-rain crossover reached — standing water on track, recommend Full Wets!"
+                )
+            else:
+                title_w = "Crossover: Trockenreifen (Slicks)" if is_de else "Crossover: Dry Slicks"
+                script_w = (
+                    "Die Strecke trocknet ab und deine Regenreifen überhitzen — Crossover erreicht, zurück auf Slicks!"
+                    if is_de
+                    else "Track is drying and your wet tyres are overheating — crossover reached, time for slicks!"
+                )
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="WEATHER_CROSSOVER",
+                    severity="warning",
+                    title=title_w,
+                    radio_script=script_w,
+                    urgent=True,
+                )
+            )
+
+        # 4. Incident / Off-Track motivational recovery (strictly on-track, not pit/start/FCY/yellow)
+        if (
+            not in_pit_now
+            and not frame.flag_fcy
+            and not frame.flag_yellow
+            and not frame.flag_checkered
+            and self._recent_high_speed_mono > 0.0
+            and (now - self._recent_high_speed_mono) <= 12.0
+            and (self._race_start_mono == 0.0 or (now - self._race_start_mono) >= 15.0)
+            and frame.speed_kmh < 20.0
+            and self._can_fire_alert("INCIDENT_RECOVERY", 120.0)
+        ):
+            self._recent_high_speed_mono = 0.0
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="INCIDENT_RECOVERY",
+                    severity="info",
+                    title="Zurück in den Rhythmus" if is_de else "Recover & Rebuild Rhythm",
+                    radio_script=(
+                        "Alles gut — sicher wieder einreihen, kurz durchatmen und den Rhythmus neu aufbauen."
+                        if is_de
+                        else "All good — rejoin safely, take a breath, and rebuild your rhythm."
+                    ),
+                    urgent=False,
+                )
+            )
+
+        # 5. Stable Overtake / Overtaken motivational calls (ONLY from Lap 2+, >= 5s stability, out of pits)
+        if (
+            frame.current_lap >= 2
+            and frame.position > 0
+            and not in_pit_now
+            and not frame.flag_fcy
+            and not frame.flag_checkered
+            and frame.speed_kmh >= 40.0
+        ):
+            if self._stable_position <= 0:
+                self._stable_position = frame.position
+                self._pending_position = 0
+            elif frame.position != self._stable_position:
+                if frame.position != self._pending_position:
+                    self._pending_position = frame.position
+                    self._pending_position_since_mono = now
+                elif (now - self._pending_position_since_mono) >= 5.0:
+                    prev_pos = self._stable_position
+                    new_pos = frame.position
+                    self._stable_position = new_pos
+                    self._pending_position = 0
+                    pos_str = format_position_speech(new_pos, eff_lang)
+                    if new_pos < prev_pos and self._can_fire_alert("OVERTAKE_MADE", 75.0):
+                        idx = self._overtake_made_count % 3
+                        self._overtake_made_count += 1
+                        de_lines = [
+                            f"Starkes Manöver — du bist jetzt auf {pos_str}! Weiter so!",
+                            f"Sauber vorbeigegangen! {pos_str} gehört dir — jetzt Lücke rausfahren.",
+                            f"Mega Überholmanöver auf {pos_str}! Konzentration hochhalten.",
+                        ]
+                        en_lines = [
+                            f"Great move — up to {pos_str}! Keep pushing!",
+                            f"Clean pass! {pos_str} is yours — now break the tow.",
+                            f"Mega overtake for {pos_str}! Stay focused.",
+                        ]
+                        return self._record_alert(
+                            RaceAlert(
+                                timestamp=_utc_hhmmss(),
+                                kind="OVERTAKE_MADE",
+                                severity="info",
+                                title=f"Überholung — {pos_str}" if is_de else f"Overtake — {pos_str}",
+                                radio_script=de_lines[idx] if is_de else en_lines[idx],
+                                urgent=False,
+                            )
+                        )
+                    if new_pos > prev_pos and self._can_fire_alert("OVERTAKE_LOST", 90.0):
+                        idx = self._overtake_lost_count % 2
+                        self._overtake_lost_count += 1
+                        de_lines = [
+                            f"Kopf hoch, jetzt auf {pos_str} — bleib im Windschatten und hol ihn dir zurück.",
+                            f"Kein Stress auf {pos_str} — ruhig bleiben, Reifen schonen und auf deine Chance warten.",
+                        ]
+                        en_lines = [
+                            f"Head down in {pos_str} — stay in the tow and fight back.",
+                            f"No worries in {pos_str} — stay calm, manage tyres, and wait for your chance.",
+                        ]
+                        return self._record_alert(
+                            RaceAlert(
+                                timestamp=_utc_hhmmss(),
+                                kind="OVERTAKE_LOST",
+                                severity="info",
+                                title=f"Position verloren — {pos_str}" if is_de else f"Position Lost — {pos_str}",
+                                radio_script=de_lines[idx] if is_de else en_lines[idx],
+                                urgent=False,
+                            )
+                        )
+            else:
+                self._pending_position = 0
+
         return None
 
     def on_lap_finished(
@@ -1000,6 +1326,11 @@ class RaceStrategyEngine:
                 self._stint_lap_times.append(lap_time_s)
                 if len(self._stint_lap_times) > 40:
                     self._stint_lap_times = self._stint_lap_times[-40:]
+                # Track dry-track reference lap time for rain crossover pace-loss math
+                cur_wet = self._last_frame.track_wetness_pct if self._last_frame is not None else None
+                if (cur_wet is None or cur_wet < 15.0) and self.config.weather_override in ("auto", "dry"):
+                    if self._dry_base_lap_s is None or lap_time_s < self._dry_base_lap_s:
+                        self._dry_base_lap_s = lap_time_s
             # Update stint best sectors from clean laps only
             for i in range(3):
                 sv = secs[i]
@@ -1036,6 +1367,58 @@ class RaceStrategyEngine:
             return None
 
         state = self.get_state()
+
+        # Lap 1 completion summary (replaces noisy lap-1 position chatter!)
+        if (
+            not self._lap1_summary_done
+            and f is not None
+            and f.completed_laps == 1
+            and state.fuel_status != "box_now"
+        ):
+            self._lap1_summary_done = True
+            if f.position > 0:
+                self._stable_position = f.position
+            is_de = settings.get_language() == "de"
+            eff_lang = "de" if is_de else "en"
+            pos_str = format_position_speech(f.position, eff_lang) if f.position > 0 else ""
+            delta_pos = (
+                (self._race_start_position - f.position)
+                if (self._race_start_position > 0 and f.position > 0)
+                else 0
+            )
+            if is_de:
+                if delta_pos > 0:
+                    chg = f", {delta_pos} {'Platz' if delta_pos == 1 else 'Plätze'} gutgemacht"
+                elif delta_pos < 0:
+                    lost = abs(delta_pos)
+                    chg = f", {lost} {'Platz' if lost == 1 else 'Plätze'} verloren — dranbleiben"
+                else:
+                    chg = ", Position sauber gehalten"
+                pos_clause = f"du liegst auf {pos_str}{chg}" if pos_str else "Startrunde sauber absolviert"
+                script1 = f"Runde eins überstanden — {pos_clause}. Jetzt Rhythmus finden!"
+                title1 = f"Start-Bilanz (Runde 1 • {pos_str})" if pos_str else "Start-Bilanz (Runde 1)"
+            else:
+                if delta_pos > 0:
+                    chg = f", up {delta_pos} {'place' if delta_pos == 1 else 'places'}"
+                elif delta_pos < 0:
+                    lost = abs(delta_pos)
+                    chg = f", down {lost} {'place' if lost == 1 else 'places'} — stay on it"
+                else:
+                    chg = ", held position cleanly"
+                pos_clause = f"running {pos_str}{chg}" if pos_str else "clean opening lap"
+                script1 = f"Lap one complete — {pos_clause}. Settle into your rhythm!"
+                title1 = f"Opening Lap Summary ({pos_str})" if pos_str else "Opening Lap Summary"
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="LAP1_SUMMARY",
+                    severity="info",
+                    title=title1,
+                    radio_script=script1,
+                    urgent=False,
+                )
+            )
+
         return self._build_post_lap_race_alert(state)
 
     def _build_post_lap_race_alert(
@@ -1208,9 +1591,10 @@ class RaceStrategyEngine:
             )
 
         # Priority 4: Position & Traffic Gaps (ahead/behind + closing trend)
+        eff_lang = "de" if is_de else "en"
         parts: list[str] = []
         if state.position > 0:
-            parts.append(f"P{state.position}")
+            parts.append(format_position_speech(state.position, eff_lang))
         if state.gap_ahead_s is not None and state.gap_ahead_s < 15.0:
             trend = ""
             if state.gap_ahead_trend_s is not None and state.gap_ahead_trend_s <= -0.15:
@@ -1278,6 +1662,11 @@ class RaceStrategyEngine:
         faster_behind = False
         gap_behind = 2.1
         car_behind_cls = "GT3"
+        track_wetness_val: Optional[float] = 0.0
+        rain_intensity_val: Optional[float] = 0.0
+        accel_slip_val: Optional[float] = 1.2
+        demo_temp_fl = 96.4 if scenario == "box_now" else 89.2
+        demo_temp_other = 88.0
 
         if scenario == "box_now":
             fuel_val = 4.1
@@ -1292,6 +1681,20 @@ class RaceStrategyEngine:
             faster_behind = True
             gap_behind = 1.3
             car_behind_cls = "Hypercar"
+        elif scenario == "rain_crossover":
+            fuel_val = 24.5
+            track_wetness_val = 46.0
+            rain_intensity_val = 62.0
+            accel_slip_val = 11.4
+            demo_temp_fl = 61.5
+            demo_temp_other = 60.2
+            self.config.weather_override = "auto"
+            self.config.tyre_compound_override = "auto"
+            self._last_crossover_announced = "optimal"
+            self._crossover_tactic_triggered = "optimal"
+            self._accel_slip_samples.clear()
+            for _ in range(12):
+                self._accel_slip_samples.append(11.4)
 
         frame = TelemetryFrame(
             ts_ms=int(time.time() * 1000),
@@ -1331,10 +1734,13 @@ class RaceStrategyEngine:
             speed_kmh=234.0,
             fuel=fuel_val,
             max_fuel=120.0,
-            tyre_temp_fl=96.4 if scenario == "box_now" else 89.2,
-            tyre_temp_fr=91.0,
-            tyre_temp_rl=86.5,
-            tyre_temp_rr=85.8,
+            track_wetness_pct=track_wetness_val,
+            rain_intensity_pct=rain_intensity_val,
+            accel_slip_pct=accel_slip_val,
+            tyre_temp_fl=demo_temp_fl,
+            tyre_temp_fr=demo_temp_other + 2.0,
+            tyre_temp_rl=demo_temp_other - 1.5,
+            tyre_temp_rr=demo_temp_other - 2.0,
             tyre_press_fl=27.3,
             tyre_press_fr=26.9,
             tyre_press_rl=26.6,
@@ -1348,7 +1754,7 @@ class RaceStrategyEngine:
 
         # Clear cooldowns for demo trigger so user gets instant feedback
         self._alert_cooldowns.clear()
-        if flag_yellow or flag_blue or flag_fcy:
+        if flag_yellow or flag_blue or flag_fcy or scenario == "rain_crossover":
             alert = self.process_live_frame(frame)
             if alert:
                 return alert
@@ -1356,6 +1762,135 @@ class RaceStrategyEngine:
         alert = self._build_post_lap_race_alert(state, lang=lang)
         assert alert is not None
         return alert
+
+    def _resolve_active_tyre_category(self, f: TelemetryFrame) -> Literal["slick", "inter", "wet"]:
+        if self.config.tyre_compound_override != "auto":
+            return self.config.tyre_compound_override
+        comp = (f.tyre_compound or "").strip().lower()
+        if any(tok in comp for tok in ("wet", "rain", "heavy", "w ")):
+            return "wet"
+        if any(tok in comp for tok in ("inter", "im", "int")):
+            return "inter"
+        return "slick"
+
+    def _compute_weather_and_crossover(self, f: TelemetryFrame, *, is_de: bool) -> dict:
+        """
+        Hybrid rain & tyre crossover detector supporting:
+          1. Manual Pitwall override (critical for GT7 where UDP carries no rain sensor),
+          2. Direct SimHub wetness/rain sensors (ACC, iRacing, LMU),
+          3. Physics-based grip/wetness estimation (AWD-safe wheel-vs-ground traction slip +
+             TC rate + cooling slick tyres + uniform lap-time drop vs dry baseline).
+        """
+        tyre_cat = self._resolve_active_tyre_category(f)
+        slip_avg = (
+            round(sum(self._accel_slip_samples) / len(self._accel_slip_samples), 1)
+            if len(self._accel_slip_samples) >= 5
+            else (round(float(f.accel_slip_pct), 1) if f.accel_slip_pct is not None else 0.0)
+        )
+        tc_rate = (
+            sum(self._tc_samples) / len(self._tc_samples)
+            if len(self._tc_samples) >= 10
+            else (1.0 if f.tc_active else 0.0)
+        )
+
+        temps = [t for t in (f.tyre_temp_fl, f.tyre_temp_fr, f.tyre_temp_rl, f.tyre_temp_rr) if t > 10.0]
+        avg_temp = (sum(temps) / len(temps)) if temps else 0.0
+
+        # Pace loss vs dry reference lap (percentage)
+        pace_drop_pct = 0.0
+        if self._dry_base_lap_s and self._dry_base_lap_s > 20.0 and self._lap_times_s:
+            recent_lap = self._lap_times_s[-1]
+            pace_drop_pct = max(0.0, ((recent_lap - self._dry_base_lap_s) / self._dry_base_lap_s) * 100.0)
+
+        wetness_pct = 0.0
+        rain_pct = float(f.rain_intensity_pct or 0.0)
+        source: Literal["sim", "physics", "manual", "none"] = "none"
+
+        if self.config.weather_override != "auto":
+            source = "manual"
+            wetness_map = {"dry": 0.0, "damp": 32.0, "wet": 55.0, "heavy_rain": 85.0}
+            wetness_pct = wetness_map[self.config.weather_override]
+            rain_pct = max(rain_pct, wetness_pct)
+        elif f.track_wetness_pct is not None or f.rain_intensity_pct is not None:
+            source = "sim"
+            wetness_pct = max(float(f.track_wetness_pct or 0.0), float(f.rain_intensity_pct or 0.0) * 0.8)
+        else:
+            # Physics-based grip/wetness estimation (works on GT7 & AWD via wheel-vs-ground slip + cooling slicks + pace drop)
+            phys_score = 0.0
+            if slip_avg >= 6.0:
+                phys_score += min(45.0, (slip_avg - 4.0) * 4.5)
+            if tc_rate >= 0.25:
+                phys_score += min(25.0, tc_rate * 45.0)
+            if tyre_cat == "slick" and 15.0 < avg_temp < 62.0 and (slip_avg >= 5.0 or pace_drop_pct >= 3.5):
+                phys_score += min(25.0, (62.0 - avg_temp) * 1.2)
+            if pace_drop_pct >= 4.0:
+                phys_score += min(35.0, pace_drop_pct * 3.0)
+            if phys_score >= 22.0:
+                source = "physics"
+                wetness_pct = min(95.0, round(phys_score, 1))
+
+        if wetness_pct >= 65.0:
+            cond: Literal["dry", "damp", "wet", "heavy_rain"] = "heavy_rain"
+        elif wetness_pct >= 38.0:
+            cond = "wet"
+        elif wetness_pct >= 18.0:
+            cond = "damp"
+        else:
+            cond = "dry"
+
+        # Determine tyre crossover recommendation (combining wetness + lap-time loss + tyre temps)
+        x_status: Literal["optimal", "stay_slicks", "switch_to_inters", "switch_to_wets", "switch_to_slicks"] = "optimal"
+        if tyre_cat == "slick":
+            if wetness_pct >= 65.0 or (wetness_pct >= 48.0 and pace_drop_pct >= 10.5):
+                x_status = "switch_to_wets"
+            elif wetness_pct >= 26.0 or (wetness_pct >= 18.0 and pace_drop_pct >= 4.5):
+                x_status = "switch_to_inters"
+            elif wetness_pct >= 12.0:
+                x_status = "stay_slicks"
+            else:
+                x_status = "optimal"
+        elif tyre_cat == "inter":
+            if wetness_pct >= 68.0 or (wetness_pct >= 55.0 and pace_drop_pct >= 9.0):
+                x_status = "switch_to_wets"
+            elif wetness_pct <= 14.0 or (wetness_pct <= 22.0 and avg_temp >= 92.0):
+                x_status = "switch_to_slicks"
+            else:
+                x_status = "optimal"
+        else:  # wet
+            if wetness_pct <= 16.0 or (wetness_pct <= 25.0 and avg_temp >= 88.0):
+                x_status = "switch_to_slicks"
+            elif wetness_pct <= 45.0 and (avg_temp >= 84.0 or source in ("sim", "manual")):
+                x_status = "switch_to_inters"
+            else:
+                x_status = "optimal"
+
+        if is_de:
+            rec_map = {
+                "optimal": "Reifenwahl passt zu den Streckenbedingungen.",
+                "stay_slicks": f"Leicht feucht (~{wetness_pct:.0f} %) — Slicks noch schneller, Crossover beobachten.",
+                "switch_to_inters": f"Crossover erreicht (~{wetness_pct:.0f} % Nässe) — Wechsel auf Intermediates empfohlen!",
+                "switch_to_wets": f"Starkregen-Crossover (~{wetness_pct:.0f} % Nässe) — Full Wets empfohlen!",
+                "switch_to_slicks": "Strecke trocknet ab / Regenreifen überhitzen — Crossover auf Slicks erreicht!",
+            }
+        else:
+            rec_map = {
+                "optimal": "Tyre choice matches current track conditions.",
+                "stay_slicks": f"Slightly damp (~{wetness_pct:.0f}%) — slicks still faster, monitor crossover.",
+                "switch_to_inters": f"Crossover reached (~{wetness_pct:.0f}% wetness) — switch to Intermediates!",
+                "switch_to_wets": f"Heavy-rain crossover (~{wetness_pct:.0f}% wetness) — switch to Full Wets!",
+                "switch_to_slicks": "Track drying / wet tyres overheating — crossover to slicks reached!",
+            }
+
+        return {
+            "weather_condition": cond,
+            "track_wetness_pct": round(wetness_pct, 1),
+            "rain_intensity_pct": round(rain_pct, 1),
+            "wetness_source": source,
+            "accel_slip_avg_pct": slip_avg,
+            "active_tyre_category": tyre_cat,
+            "crossover_status": x_status,
+            "crossover_recommendation": rec_map[x_status],
+        }
 
     def get_state(self, lang: Optional[str] = None) -> RaceStrategyState:
         is_de = settings.get_language(lang) == "de"
@@ -1788,6 +2323,8 @@ class RaceStrategyEngine:
                 else "Tyres in optimal window — fuel-only Splash & Dash is sufficient."
             )
 
+        weather_info = self._compute_weather_and_crossover(f, is_de=is_de)
+
         return RaceStrategyState(
             active_mode=active_mode,
             config=self.config,
@@ -1855,9 +2392,17 @@ class RaceStrategyEngine:
             tyre_deg_status=tyre_deg_status,
             filtered_outliers_count=self._filtered_outliers_count,
             last_lap_incident_tag=self._last_lap_incident_tag,
-            change_tyres_recommended=need_tyre_change,
+            change_tyres_recommended=need_tyre_change or weather_info["crossover_status"] in ("switch_to_inters", "switch_to_wets", "switch_to_slicks"),
             tyre_recommendation=tyre_rec,
             pressure_adjustments=press_adj,
+            weather_condition=weather_info["weather_condition"],
+            track_wetness_pct=weather_info["track_wetness_pct"],
+            rain_intensity_pct=weather_info["rain_intensity_pct"],
+            wetness_source=weather_info["wetness_source"],
+            accel_slip_avg_pct=weather_info["accel_slip_avg_pct"],
+            active_tyre_category=weather_info["active_tyre_category"],
+            crossover_status=weather_info["crossover_status"],
+            crossover_recommendation=weather_info["crossover_recommendation"],
             recent_alerts=list(self._recent_alerts),
             pit_confirmed=self._pit_confirmed,
             pit_confirm_checklist=self._pit_confirm_checklist,
