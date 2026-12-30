@@ -459,34 +459,7 @@ export const RaceModeView: React.FC<Props> = ({
         </div>
 
         <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 sm:gap-2.5 font-mono tabular-nums">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 flex-1 sm:flex-initial">
-            <button
-              type="button"
-              disabled={!canEdit || !onOpenDriverSwitcher}
-              onClick={() => onOpenDriverSwitcher?.()}
-              title={
-                canEdit
-                  ? tr('Tippen für schnellen Fahrerwechsel', 'Tap for quick driver swap')
-                  : tr('Aktueller Stint-Fahrer', 'Current stint driver')
-              }
-              className={`px-2.5 py-1.5 rounded-lg border text-center transition ${
-                canEdit && onOpenDriverSwitcher
-                  ? 'bg-carbon-800 border-carbon-600 hover:border-cyan-400 cursor-pointer shadow-sm'
-                  : 'bg-carbon-950 border-carbon-800 cursor-default'
-              }`}
-            >
-              <div className="text-[9px] uppercase text-slate-400">
-                {tr('Stint-Fahrer', 'Stint Driver')} {canEdit ? '▾' : ''}
-              </div>
-              <div
-                className={`text-sm font-bold font-sans truncate ${
-                  activeRigDriver ? 'text-slate-100' : 'text-amber-300'
-                }`}
-              >
-                {activeRigDriver || tr('Keiner', 'None')}
-              </div>
-            </button>
-
+          <div className="grid grid-cols-3 gap-2 flex-1 sm:flex-initial">
             <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-800 text-center">
               <div className="text-[9px] uppercase text-slate-500">Position</div>
               <div className="text-sm font-bold text-slate-100">
