@@ -184,7 +184,8 @@ export const RaceModeView: React.FC<Props> = ({
 
   const handlePreflightConfirm = async (
     selectedGame: 'GranTurismo7' | 'AssettoCorsaCompetizione' | 'IRacing' | 'LeMansUltimate',
-    patch: Partial<RaceConfig>
+    patch: Partial<RaceConfig>,
+    chosenPlan: { code: string; title: string } | null
   ) => {
     const currentGame = (activeSimGame || state?.game || '').toLowerCase()
     if (!currentGame.includes(selectedGame.toLowerCase())) {
@@ -195,6 +196,21 @@ export const RaceModeView: React.FC<Props> = ({
       }
     }
     await updateCfg(patch)
+    if (chosenPlan) {
+      try {
+        const res = await api.selectTacticalPlan(chosenPlan.code, chosenPlan.title, false)
+        setState(res.state)
+      } catch {
+        // non-blocking
+      }
+    } else if (state?.selected_plan_code) {
+      try {
+        const res = await api.selectTacticalPlan('', '', false)
+        setState(res.state)
+      } catch {
+        // non-blocking
+      }
+    }
     setShowPreflight(false)
   }
 
@@ -325,6 +341,7 @@ export const RaceModeView: React.FC<Props> = ({
         open={showPreflight && canEdit}
         activeGame={activeSimGame || state.game || ''}
         config={state.config}
+        selectedPlanCode={state.selected_plan_code || ''}
         simhubConnected={state.simhub_connected}
         radioEnabled={radioEnabled}
         onConfirm={handlePreflightConfirm}

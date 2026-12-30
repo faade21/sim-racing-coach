@@ -11,9 +11,14 @@ interface Props {
   open: boolean
   activeGame: string
   config: RaceConfig
+  selectedPlanCode?: string
   simhubConnected: boolean
   radioEnabled: boolean
-  onConfirm: (selectedGame: SimId, patch: Partial<RaceConfig>) => Promise<void>
+  onConfirm: (
+    selectedGame: SimId,
+    patch: Partial<RaceConfig>,
+    chosenPlan: { code: string; title: string } | null
+  ) => Promise<void>
   onDismiss: () => void
 }
 
@@ -61,6 +66,7 @@ export const RacePreflightModal: React.FC<Props> = ({
   open,
   activeGame,
   config,
+  selectedPlanCode = '',
   simhubConnected,
   radioEnabled,
   onConfirm,
@@ -82,6 +88,7 @@ export const RacePreflightModal: React.FC<Props> = ({
   const [trackQuery, setTrackQuery] = useState<string>('')
   const [recentTracks, setRecentTracks] = useState<RaceTrackOption[]>([])
   const [catalogTracks, setCatalogTracks] = useState<RaceTrackOption[]>([])
+  const [chosenPlanCode, setChosenPlanCode] = useState<string>(selectedPlanCode || '')
   const [saving, setSaving] = useState(false)
 
   // Initialize form ONLY on closed -> open transition (never overwrite user edits on 1 Hz WebSocket ticks!)
@@ -99,6 +106,7 @@ export const RacePreflightModal: React.FC<Props> = ({
       setTrackName(config.preflight_track_name || '')
       setTrackLengthM(config.preflight_track_length_m || 0)
       setTrackQuery('')
+      setChosenPlanCode(selectedPlanCode || '')
       api
         .listRaceTracks()
         .then((res) => {
@@ -110,15 +118,147 @@ export const RacePreflightModal: React.FC<Props> = ({
     wasOpenRef.current = open
   }, [open, activeGame, config])
 
+  const isGt7 = selectedSim === 'GranTurismo7'
+
   const filteredCatalog = useMemo(() => {
     const q = trackQuery.trim().toLowerCase()
     if (!q) return []
     return catalogTracks.filter((t) => t.track_name.toLowerCase().includes(q)).slice(0, 8)
   }, [trackQuery, catalogTracks])
 
-  if (!open) return null
+  const preflightPlans = useMemo(() => {
+    const estLapMin = trackLengthM > 300 ? Math.max(1.0, Math.min(3.2, trackLengthM / 2900)) : 2.0
+    const estMin =
+      distMode === 'time_min' && distValue > 0
+        ? distValue
+        : distMode === 'laps' && distValue > 0
+          ? distValue * estLapMin
+          : 30
+    const minFuelStops = estMin >= 110 ? 2 : estMin >= 55 ? 1 : 0
+    const stopsEst = Math.max(mandatoryStops, minFuelStops)
+    const stintMin = estMin / (stopsEst + 1)
+    const earlyMin = Math.max(8, Math.round(estMin * 0.32))
+    const midMin = Math.max(10, Math.round(estMin * 0.5))
+    const lateMin = Math.max(12, Math.round(estMin * 0.68))
 
-  const isGt7 = selectedSim === 'GranTurismo7'
+    const autoRec: 'soft' | 'medium' | 'hard' =
+      stintMin <= 22 && pitLoss < 40
+        ? 'soft'
+        : stintMin > 36 || (stintMin > 30 && pitLoss >= 38)
+          ? 'hard'
+          : 'medium'
+
+    if (isGt7 && (startTyre === 'inter' || startTyre === 'wet')) {
+      const sLbl = startTyre === 'inter' ? 'Inter (IM)' : 'Wet (W)'
+      return [
+        {
+          code: 'Plan A',
+          recommended: true,
+          title: tr(`Regen-Start (${sLbl} → Slicks)`, `Wet Start (${sLbl} → Slicks)`),
+          window: tr('Bei Crossover (~15% Nässe)', 'At crossover (~15% wet)'),
+          stint: `${sLbl} → RM / RS`,
+        },
+        {
+          code: 'Plan B',
+          recommended: false,
+          title: tr(`Durchgehend Nass (${sLbl})`, `Stay Wet (${sLbl})`),
+          window: stopsEst >= 1 ? tr('Rennmitte / Tankfenster', 'Mid-race / fuel window') : tr('Kein Stopp', 'No stop'),
+          stint: `${sLbl} → ${sLbl}`,
+        },
+        {
+          code: 'Plan C',
+          recommended: false,
+          title: tr('Früher Risiko-Undercut Slicks', 'Early Slick Undercut'),
+          window: tr('Erste trockene Linie', 'First drying line'),
+          stint: `${sLbl} → RS / RM`,
+        },
+      ]
+    }
+
+    const effStart =
+      isGt7 && (startTyre === 'soft' || startTyre === 'medium' || startTyre === 'hard') ? startTyre : autoRec
+
+    if (effStart === 'soft') {
+      return [
+        {
+          code: 'Plan A',
+          recommended: true,
+          title: stopsEst >= 1 ? tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard') : tr('Soft-Sprint durchfahren', 'Soft Sprint Non-Stop'),
+          window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 1 ? 'RS → RH' : 'RS',
+        },
+        {
+          code: 'Plan B',
+          recommended: false,
+          title: tr('2-Stopp-Attacke: Soft → Med → Soft', '2-Stop Attack: Soft → Med → Soft'),
+          window: tr(`~Min ${earlyMin} & ~Min ${lateMin}`, `~min ${earlyMin} & ~min ${lateMin}`),
+          stint: 'RS → RM → RS',
+        },
+        {
+          code: 'Plan C',
+          recommended: false,
+          title: tr('Ausgewogen / Wetter-Flex', 'Balanced / Weather Flex'),
+          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('FCY / Wetter', 'FCY / weather'),
+          stint: stopsEst >= 1 ? 'RS → RM' : 'RS + Fuel-Save',
+        },
+      ]
+    }
+
+    if (effStart === 'hard') {
+      return [
+        {
+          code: 'Plan A',
+          recommended: true,
+          title: stopsEst >= 1 ? tr('Langer Overcut: Hard → Soft', 'Long Overcut: Hard → Soft') : tr('Hard-Durchfahrt', 'Hard Non-Stop'),
+          window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
+        },
+        {
+          code: 'Plan B',
+          recommended: false,
+          title: tr('Konservativ: Hard → Medium', 'Consistent: Hard → Medium'),
+          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Nur bei FCY', 'FCY only'),
+          stint: stopsEst >= 1 ? 'RH → RM' : 'RH',
+        },
+        {
+          code: 'Plan C',
+          recommended: false,
+          title: tr('Wetter- & FCY-Stretch', 'Weather & FCY Stretch'),
+          window: tr('So spät wie möglich', 'As late as possible'),
+          stint: 'RH → IM / RS',
+        },
+      ]
+    }
+
+    const seqA = stopsEst === 1 ? 'RM → RM' : stopsEst >= 2 ? 'RM → RS → RM' : 'RM'
+    const seqB = startTyre === 'auto' && stopsEst >= 1 ? 'RS → RH' : 'RM → RS'
+    const seqC = startTyre === 'auto' && stopsEst >= 1 ? 'RH → RS' : 'RM → RH'
+    return [
+      {
+        code: 'Plan A',
+        recommended: true,
+        title: tr(`Ausgewogen: ${seqA}`, `Balanced: ${seqA}`),
+        window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
+        stint: `${seqA} (~${Math.round(stintMin)}m/Stint)`,
+      },
+      {
+        code: 'Plan B',
+        recommended: false,
+        title: tr(`Aggressiver Undercut: ${seqB}`, `Aggressive Undercut: ${seqB}`),
+        window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Spät-Stopp', 'Late stop'),
+        stint: seqB,
+      },
+      {
+        code: 'Plan C',
+        recommended: false,
+        title: tr(`Langer Overcut / Wetter: ${seqC}`, `Long Overcut / Weather: ${seqC}`),
+        window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('FCY / Wetter', 'FCY / weather'),
+        stint: seqC,
+      },
+    ]
+  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, startTyre, isGt7, tr])
+
+  if (!open) return null
 
   const handleSelectSim = (sim: SimId) => {
     setSelectedSim(sim)
@@ -132,18 +272,23 @@ export const RacePreflightModal: React.FC<Props> = ({
     if (saving) return
     setSaving(true)
     try {
-      await onConfirm(selectedSim, {
-        mode: 'race',
-        distance_override_mode: distMode,
-        distance_override_value: distMode === 'auto' ? 0 : Math.max(1, distValue || 1),
-        tyre_compound_override: isGt7 ? startTyre : 'auto',
-        mandatory_pit_stops: mandatoryStops,
-        mandatory_tyre_change: mandatoryTyreChange,
-        pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
-        safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
-        preflight_track_name: isGt7 ? trackName : '',
-        preflight_track_length_m: isGt7 ? trackLengthM : 0,
-      })
+      const matched = chosenPlanCode ? preflightPlans.find((p) => p.code === chosenPlanCode) : null
+      await onConfirm(
+        selectedSim,
+        {
+          mode: 'race',
+          distance_override_mode: distMode,
+          distance_override_value: distMode === 'auto' ? 0 : Math.max(1, distValue || 1),
+          tyre_compound_override: isGt7 ? startTyre : 'auto',
+          mandatory_pit_stops: mandatoryStops,
+          mandatory_tyre_change: mandatoryTyreChange,
+          pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
+          safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
+          preflight_track_name: isGt7 ? trackName : '',
+          preflight_track_length_m: isGt7 ? trackLengthM : 0,
+        },
+        matched ? { code: matched.code, title: matched.title } : null
+      )
     } finally {
       setSaving(false)
     }
@@ -560,6 +705,60 @@ export const RacePreflightModal: React.FC<Props> = ({
                 <span>{tr('Pflicht-Reifenwechsel beim Boxenstopp', 'Mandatory tyre change at pit stop')}</span>
               </label>
             )}
+          </div>
+
+          {/* Step 5: Strategy Selection directly inside Preflight */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <Flag className="w-3.5 h-3.5 text-cyan-400" />
+                {isGt7
+                  ? tr('5. Start-Strategie wählen (optional)', '5. Select Starting Strategy (optional)')
+                  : tr('4. Start-Strategie wählen (optional)', '4. Select Starting Strategy (optional)')}
+              </div>
+              <span className="text-[10px] text-slate-500">
+                {chosenPlanCode
+                  ? tr(`Gewählt: ${chosenPlanCode} (Klick zum Zurücksetzen)`, `Selected: ${chosenPlanCode} (click to reset)`)
+                  : tr('Auto = Plan A empfohlen', 'Auto = Plan A recommended')}
+              </span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {preflightPlans.map((p) => {
+                const isSelected = chosenPlanCode === p.code
+                return (
+                  <button
+                    key={p.code}
+                    type="button"
+                    onClick={() => setChosenPlanCode((prev) => (prev === p.code ? '' : p.code))}
+                    className={`text-left p-2.5 rounded-lg border transition flex flex-col justify-between gap-1.5 ${
+                      isSelected
+                        ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                        : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-[11px] font-extrabold uppercase tracking-wider text-cyan-300">
+                        {p.code}
+                      </span>
+                      {isSelected ? (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-500/25 text-cyan-200 border border-cyan-400">
+                          ✓ {tr('AKTIV', 'ACTIVE')}
+                        </span>
+                      ) : p.recommended ? (
+                        <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/50">
+                          {tr('EMPFOHLEN', 'REC')}
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="text-xs font-bold leading-snug text-slate-100">{p.title}</div>
+                    <div className="text-[10px] font-mono text-slate-400 flex items-center justify-between gap-1 pt-1 border-t border-carbon-700/70">
+                      <span className="truncate">{p.stint}</span>
+                      <span className="shrink-0 text-slate-500">{p.window}</span>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
           </div>
         </div>
 
