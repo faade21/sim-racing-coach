@@ -669,6 +669,11 @@ class TacticalAdvisorService:
                 "active_tyre_category": state.active_tyre_category,
                 "crossover_status": state.crossover_status,
                 "crossover_recommendation": state.crossover_recommendation,
+                "recommended_dry_compound": state.recommended_dry_compound,
+            },
+            "driver_selected_plan": {
+                "plan_code": state.selected_plan_code,
+                "title": state.selected_plan_title,
             },
             "driver_or_engineer_question": focus_note.strip() or default_q,
         }
@@ -686,8 +691,9 @@ class TacticalAdvisorService:
                 "5. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (`fresh` / `improving` / `gradual` / `cliff`) – erfinde keine Verschleiß-Prozentwerte. Bei `improving` im Nassen trocknet die Strecke spürbar ab (Grip steigt, Verschleiß via Rundenzeit pausiert)!\n"
                 "6. Gib KEINE Fahrstil-Tipps (kein Bremsen/Lenken/Kurven) – ausschließlich Rennstrategie, Boxenstopps, Verkehr, Sprit, Wetter & Reifen.\n"
                 "7. Genau EINE Variante hat `recommended: true`.\n"
-                "8. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter). Schreibe auf Deutsch für Platzierungen IMMER 'Platz 10' statt 'P10', damit die Sprachausgabe es sauber deutsch ausspricht!\n"
-                "9. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
+                "8. Wenn `driver_selected_plan.plan_code` gesetzt ist, hat der Fahrer diesen Plan aktiv gewählt: unterstütze seinen Plan mit konkretem Boxenfenster/Nachtanken und schlage nur bei einer echten Lageänderung (Regen-Crossover, FCY/Safety Car, Reifen-Cliff) aktiv einen Wechsel vor.\n"
+                "9. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter). Schreibe auf Deutsch für Platzierungen IMMER 'Platz 10' statt 'P10', damit die Sprachausgabe es sauber deutsch ausspricht!\n"
+                "10. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
                 "{\n"
                 '  "situation_summary": "1 kurzer Satz zur aktuellen Lage",\n'
                 '  "recommended_plan": "Plan A",\n'
@@ -720,8 +726,9 @@ class TacticalAdvisorService:
                 "5. If `wear_sensor_available == false` (e.g. GT7), evaluate tyre life via `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap`, and `pace_degradation_status` (`fresh` / `improving` / `gradual` / `cliff`) — never invent wear percentages. If `improving` on a damp/wet track, the track is drying out (grip improving, lap-time wear estimate paused)!\n"
                 "6. Give ZERO driving-technique tips (no braking/steering/corners) — strictly race strategy, pit stops, traffic, fuel, weather & tyres.\n"
                 "7. Exactly ONE variant has `recommended: true`.\n"
-                "8. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
-                "9. Reply in English as valid JSON with this exact schema:\n"
+                "8. If `driver_selected_plan.plan_code` is set, the driver actively chose that plan: support it with exact pit window and refuel targets, and only recommend switching away if conditions genuinely changed (rain crossover, FCY/Safety Car, or tyre cliff).\n"
+                "9. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
+                "10. Reply in English as valid JSON with this exact schema:\n"
                 "{\n"
                 '  "situation_summary": "1 short sentence summarizing the current situation",\n'
                 '  "recommended_plan": "Plan A",\n'

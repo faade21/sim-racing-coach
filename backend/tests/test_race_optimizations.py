@@ -841,3 +841,31 @@ def test_spa_dry_baseline_rain_cooling_and_dynamic_dry_compound_recommendation(t
     assert st_soft.recommended_dry_compound == "soft"
     assert "Soft (RS)" in st_soft.crossover_recommendation
 
+
+def test_driver_selectable_tactical_plan_a_b_c_and_auto_toggle(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # Select Plan B via API
+        r1 = client.post(
+            "/api/race/tactics/select",
+            json={"plan_code": "Plan B", "plan_title": "Full Push & Late Splash", "generate_audio": False},
+        )
+        assert r1.status_code == 200
+        body1 = r1.json()
+        assert body1["state"]["selected_plan_code"] == "Plan B"
+        assert body1["state"]["selected_plan_title"] == "Full Push & Late Splash"
+        assert "Plan B" in body1["alert"]["radio_script"]
+
+        # Clicking Plan B again toggles cleanly back to Auto recommendation
+        r2 = client.post(
+            "/api/race/tactics/select",
+            json={"plan_code": "Plan B", "plan_title": "Full Push & Late Splash", "generate_audio": False},
+        )
+        assert r2.status_code == 200
+        body2 = r2.json()
+        assert body2["state"]["selected_plan_code"] == ""
+        assert body2["state"]["selected_plan_title"] == ""
+
+

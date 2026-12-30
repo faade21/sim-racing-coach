@@ -133,6 +133,12 @@ class TacticalPlanRequest(BaseModel):
     generate_audio: bool = False
 
 
+class SelectTacticalPlanRequest(BaseModel):
+    plan_code: str = ""
+    plan_title: str = ""
+    generate_audio: bool = False
+
+
 class PitConfirmRequest(BaseModel):
     confirmed: bool = True
     generate_audio: bool = False
@@ -1348,6 +1354,26 @@ def build_api_router(
             trigger_reason=req.focus_note.strip() or ("Manuell / Co-Pilot abgefragt" if eff_lang == "de" else "Manual / Co-Pilot request"),
         )
         return plan
+
+    @router.post("/race/tactics/select")
+    def select_tactical_plan(req: SelectTacticalPlanRequest, request: Request) -> dict:
+        auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request)
+        alert = race.select_tactical_plan(req.plan_code, req.plan_title, lang=eff_lang)
+        audio_url: Optional[str] = None
+        if req.generate_audio and alert.radio_script and receiver.radio_enabled:
+            wav_path = radio.synthesize_radio_wav(
+                alert.radio_script,
+                filename_stem=f"plan_select_{eff_lang}_{int(time.time())}",
+                lang=eff_lang,
+            )
+            if wav_path:
+                audio_url = f"/api/audio/{wav_path.name}"
+        return {
+            "alert": alert.model_dump(),
+            "audio_url": audio_url,
+            "state": race.get_state(lang=eff_lang).model_dump(),
+        }
 
     @router.get("/diagnostics/bundle")
     def download_diagnostic_bundle(

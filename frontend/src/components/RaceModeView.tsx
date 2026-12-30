@@ -109,6 +109,7 @@ export const RaceModeView: React.FC<Props> = ({
   const [recomputingTactics, setRecomputingTactics] = useState(false)
   const [tacticNote, setTacticNote] = useState('')
   const [showManualTactics, setShowManualTactics] = useState(false)
+  const [selectingPlanCode, setSelectingPlanCode] = useState<string | null>(null)
   const tacticAudioRef = useRef<HTMLAudioElement>(null)
 
   // Always prefer live hands-free auto-updated plan pushed via WebSocket
@@ -272,6 +273,26 @@ export const RaceModeView: React.FC<Props> = ({
       }
     } finally {
       setLoadingTactics(false)
+    }
+  }
+
+  const handleSelectPlan = async (planCode: string, planTitle: string) => {
+    if (!canEdit || selectingPlanCode) return
+    setSelectingPlanCode(planCode)
+    try {
+      const res = await api.selectTacticalPlan(planCode, planTitle, geminiConfigured && radioEnabled)
+      setState(res.state)
+      if (res.audio_url) {
+        setDemoAudioUrl(res.audio_url)
+        setTimeout(() => {
+          if (audioRef.current) {
+            audioRef.current.load()
+            audioRef.current.play().catch(() => {})
+          }
+        }, 120)
+      }
+    } finally {
+      setSelectingPlanCode(null)
     }
   }
 
@@ -1199,28 +1220,48 @@ export const RaceModeView: React.FC<Props> = ({
                     ? tr('Hoch', 'High')
                     : tr('Mittel', 'Medium')
 
+                const isSelected = Boolean(state.selected_plan_code && state.selected_plan_code === v.plan_code)
+                const isBusy = selectingPlanCode === v.plan_code
+
                 return (
-                  <div
+                  <button
                     key={v.plan_code}
-                    className={`rounded-xl p-3.5 border flex flex-col justify-between space-y-2.5 ${
-                      v.recommended
-                        ? 'bg-emerald-500/5 border-emerald-400/60 shadow-[0_0_20px_rgba(16,185,129,0.08)]'
-                        : 'bg-carbon-950 border-carbon-800'
-                    }`}
+                    type="button"
+                    disabled={!canEdit || isBusy}
+                    onClick={() => canEdit && handleSelectPlan(v.plan_code, v.title)}
+                    title={
+                      canEdit
+                        ? isSelected
+                          ? tr('Klicken, um zurück auf Auto-Empfehlung zu wechseln', 'Click to return to auto recommendation')
+                          : tr(`${v.plan_code} als aktive Strategie wählen`, `Select ${v.plan_code} as active strategy`)
+                        : undefined
+                    }
+                    className={`w-full text-left rounded-xl p-3.5 border flex flex-col justify-between space-y-2.5 transition ${
+                      isSelected
+                        ? 'bg-cyan-500/10 border-cyan-400 ring-1 ring-cyan-400/40'
+                        : v.recommended
+                          ? 'bg-emerald-500/5 border-emerald-400/60 hover:border-cyan-400/70'
+                          : 'bg-carbon-950 border-carbon-800 hover:border-cyan-400/70'
+                    } ${canEdit ? 'cursor-pointer active:scale-[0.99]' : 'cursor-default'} ${isBusy ? 'opacity-70' : ''}`}
                   >
-                    <div className="space-y-2">
+                    <div className="space-y-2 w-full">
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-xs font-extrabold uppercase tracking-wider text-cyan-300">
                             {v.plan_code}
                           </span>
+                          {isSelected && (
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-cyan-500/20 text-cyan-300 border border-cyan-400">
+                              ✓ {tr('AKTIV', 'ACTIVE')}
+                            </span>
+                          )}
                           {v.recommended && (
                             <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/50">
                               <CheckCircle2 className="w-3 h-3" /> {tr('EMPFOHLEN', 'RECOMMENDED')}
                             </span>
                           )}
                         </div>
-                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border ${riskCls}`}>
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-semibold border shrink-0 ${riskCls}`}>
                           {tr('Risiko', 'Risk')}: {riskLabel}
                         </span>
                       </div>
@@ -1247,10 +1288,17 @@ export const RaceModeView: React.FC<Props> = ({
                       <p className="text-xs text-slate-300 leading-relaxed">{v.rationale}</p>
                     </div>
 
-                    <div className="pt-2 border-t border-carbon-800 text-[11px] text-slate-400">
-                      <strong className="text-slate-300">{tr('Wann wählen', 'Trigger')}:</strong> {v.trigger_condition}
+                    <div className="pt-2 border-t border-carbon-800 text-[11px] text-slate-400 w-full flex items-center justify-between gap-2">
+                      <span>
+                        <strong className="text-slate-300">{tr('Wann wählen', 'Trigger')}:</strong> {v.trigger_condition}
+                      </span>
+                      {canEdit && (
+                        <span className="text-[10px] font-semibold text-cyan-300 shrink-0">
+                          {isSelected ? tr('Zurück auf Auto', 'Back to Auto') : tr('Wählen', 'Select')}
+                        </span>
+                      )}
                     </div>
-                  </div>
+                  </button>
                 )
               })}
             </div>

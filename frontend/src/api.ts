@@ -347,6 +347,12 @@ export const api = {
       body: JSON.stringify({ focus_note, generate_audio }),
     }),
 
+  selectTacticalPlan: (plan_code: string, plan_title = '', generate_audio = false) =>
+    req<{ alert: RaceAlert; audio_url: string | null; state: RaceStrategyState }>('/api/race/tactics/select', {
+      method: 'POST',
+      body: JSON.stringify({ plan_code, plan_title, generate_audio }),
+    }),
+
   listLaps: (sessionId: number) => req<LapSummary[]>(`/api/sessions/${sessionId}/laps`),
 
   compareLap: (

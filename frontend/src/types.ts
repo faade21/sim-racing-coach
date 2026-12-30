@@ -494,6 +494,8 @@ export interface RaceStrategyState {
   latest_tactical_plan: TacticalPlanResponse | null
   last_tactical_trigger: string
   last_tactical_updated_at: string
+  selected_plan_code?: string
+  selected_plan_title?: string
 }
 
 export interface StrategyVariant {

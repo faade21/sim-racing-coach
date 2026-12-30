@@ -199,6 +199,8 @@ class RaceStrategyState(BaseModel):
     latest_tactical_plan: Optional[dict] = None
     last_tactical_trigger: str = ""
     last_tactical_updated_at: str = ""
+    selected_plan_code: str = ""
+    selected_plan_title: str = ""
 
 
 def _utc_hhmmss() -> str:
@@ -252,6 +254,8 @@ class RaceStrategyEngine:
         self._last_tactical_trigger: str = ""
         self._last_tactical_updated_at: str = ""
         self._last_recommended_plan: str = ""
+        self._selected_plan_code: str = ""
+        self._selected_plan_title: str = ""
         self._initial_plan_done: bool = False
         self._pit_window_plan_done: bool = False
         self._last_tactic_lap: int = 0
@@ -324,6 +328,59 @@ class RaceStrategyEngine:
         self._last_tactical_updated_at = _utc_hhmmss()
         self._tactic_cooldown_mono = time.monotonic()
         return changed
+
+    def select_tactical_plan(
+        self,
+        plan_code: str,
+        plan_title: str = "",
+        *,
+        lang: Optional[str] = None,
+    ) -> RaceAlert:
+        """Selects (or toggles back to Auto) a driver-chosen tactical plan (Plan A / B / C)."""
+        is_de = settings.get_language(lang) == "de"
+        code = (plan_code or "").strip()
+        if not code or code == self._selected_plan_code:
+            self._selected_plan_code = ""
+            self._selected_plan_title = ""
+            return self._record_alert(
+                RaceAlert(
+                    timestamp=_utc_hhmmss(),
+                    kind="PLAN_SELECTED",
+                    severity="info",
+                    title="Strategie: Auto-Empfehlung" if is_de else "Strategy: Auto Recommendation",
+                    radio_script=(
+                        "Verstanden — wir folgen wieder der Auto-Empfehlung vom Chefstrategen."
+                        if is_de
+                        else "Copy — back to the Chief Strategist's auto recommendation."
+                    ),
+                    urgent=False,
+                )
+            )
+
+        resolved_title = (plan_title or "").strip()
+        if not resolved_title and isinstance(self._latest_tactical_plan, dict):
+            for v in self._latest_tactical_plan.get("variants") or []:
+                if str(v.get("plan_code") or "").strip() == code:
+                    resolved_title = str(v.get("title") or "").strip()
+                    break
+
+        self._selected_plan_code = code
+        self._selected_plan_title = resolved_title
+        title_suffix = f" — {resolved_title}" if resolved_title else ""
+        return self._record_alert(
+            RaceAlert(
+                timestamp=_utc_hhmmss(),
+                kind="PLAN_SELECTED",
+                severity="info",
+                title=f"Aktive Strategie: {code}" if is_de else f"Active Strategy: {code}",
+                radio_script=(
+                    f"Verstanden — wir gehen auf {code}{title_suffix}."
+                    if is_de
+                    else f"Copy — switching to {code}{title_suffix}."
+                ),
+                urgent=False,
+            )
+        )
 
     def mark_strategy_seq(self, seq: int) -> None:
         """Records a strategy request sequence already handled via instant UDP command."""
@@ -697,6 +754,8 @@ class RaceStrategyEngine:
         self._pit_confirmed = False
         self._pit_confirm_checklist = ""
         self._white_flag_announced = False
+        self._selected_plan_code = ""
+        self._selected_plan_title = ""
         self._initial_plan_done = False
         self._pit_window_plan_done = False
         self._cliff_tactic_triggered = False
@@ -2454,6 +2513,8 @@ class RaceStrategyEngine:
                 latest_tactical_plan=self._latest_tactical_plan,
                 last_tactical_trigger=self._last_tactical_trigger,
                 last_tactical_updated_at=self._last_tactical_updated_at,
+                selected_plan_code=self._selected_plan_code,
+                selected_plan_title=self._selected_plan_title,
             )
 
         # Effective fuel level (resilient against transient fuel=0 during GT7 pause!)
@@ -2971,4 +3032,6 @@ class RaceStrategyEngine:
             latest_tactical_plan=self._latest_tactical_plan,
             last_tactical_trigger=self._last_tactical_trigger,
             last_tactical_updated_at=self._last_tactical_updated_at,
+            selected_plan_code=self._selected_plan_code,
+            selected_plan_title=self._selected_plan_title,
         )
