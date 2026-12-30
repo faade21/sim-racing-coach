@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react'
-import { CheckCircle2, Flag, Fuel, Gamepad2, Play, Radio, Timer, Wrench, X } from 'lucide-react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { CheckCircle2, Flag, Fuel, Gamepad2, MapPin, Play, Radio, Search, Timer, Wrench, X } from 'lucide-react'
+import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { RaceConfig } from '../types'
+import type { RaceConfig, RaceTrackOption } from '../types'
 import { TyreCompoundSelector, type TyreCompoundKey } from './TyreCompoundSelector'
 
 type SimId = 'GranTurismo7' | 'AssettoCorsaCompetizione' | 'IRacing' | 'LeMansUltimate'
@@ -76,6 +77,11 @@ export const RacePreflightModal: React.FC<Props> = ({
   const [mandatoryTyreChange, setMandatoryTyreChange] = useState<boolean>(Boolean(config.mandatory_tyre_change))
   const [pitLoss, setPitLoss] = useState<number>(config.pit_stop_loss_s ?? 30)
   const [safetyMargin, setSafetyMargin] = useState<number>(config.safety_margin_laps ?? 1.0)
+  const [trackName, setTrackName] = useState<string>(config.preflight_track_name || '')
+  const [trackLengthM, setTrackLengthM] = useState<number>(config.preflight_track_length_m || 0)
+  const [trackQuery, setTrackQuery] = useState<string>('')
+  const [recentTracks, setRecentTracks] = useState<RaceTrackOption[]>([])
+  const [catalogTracks, setCatalogTracks] = useState<RaceTrackOption[]>([])
   const [saving, setSaving] = useState(false)
 
   // Initialize form ONLY on closed -> open transition (never overwrite user edits on 1 Hz WebSocket ticks!)
@@ -90,9 +96,25 @@ export const RacePreflightModal: React.FC<Props> = ({
       setMandatoryTyreChange(Boolean(config.mandatory_tyre_change))
       setPitLoss(config.pit_stop_loss_s ?? 30)
       setSafetyMargin(config.safety_margin_laps ?? 1.0)
+      setTrackName(config.preflight_track_name || '')
+      setTrackLengthM(config.preflight_track_length_m || 0)
+      setTrackQuery('')
+      api
+        .listRaceTracks()
+        .then((res) => {
+          setRecentTracks(res.recent || [])
+          setCatalogTracks(res.gt7_catalog || [])
+        })
+        .catch(() => {})
     }
     wasOpenRef.current = open
   }, [open, activeGame, config])
+
+  const filteredCatalog = useMemo(() => {
+    const q = trackQuery.trim().toLowerCase()
+    if (!q) return []
+    return catalogTracks.filter((t) => t.track_name.toLowerCase().includes(q)).slice(0, 8)
+  }, [trackQuery, catalogTracks])
 
   if (!open) return null
 
@@ -119,6 +141,8 @@ export const RacePreflightModal: React.FC<Props> = ({
         mandatory_tyre_change: mandatoryTyreChange,
         pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
         safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
+        preflight_track_name: isGt7 ? trackName : '',
+        preflight_track_length_m: isGt7 ? trackLengthM : 0,
       })
     } finally {
       setSaving(false)
@@ -207,6 +231,98 @@ export const RacePreflightModal: React.FC<Props> = ({
               })}
             </div>
           </div>
+
+          {/* Optional GT7 Track Picker (enables track-aware Pre-Race strategy & AI sanity check before green flag!) */}
+          {isGt7 && (
+            <div className="bg-carbon-950 border border-carbon-800 rounded-xl p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                  <MapPin className="w-3.5 h-3.5 text-cyan-400" />
+                  {tr('Strecke (optional — für exakte Pre-Race-Strategie)', 'Track (optional — for track-aware Pre-Race strategy)')}
+                </span>
+                {trackName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTrackName('')
+                      setTrackLengthM(0)
+                      setTrackQuery('')
+                    }}
+                    className="text-[11px] text-slate-400 hover:text-cyan-300 transition"
+                  >
+                    {tr('Auf Auto zurücksetzen', 'Reset to Auto')}
+                  </button>
+                )}
+              </div>
+
+              {trackName ? (
+                <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-cyan-500/15 border border-cyan-400 text-xs text-cyan-200">
+                  <span className="font-bold truncate">
+                    ✓ {trackName}
+                    {trackLengthM > 300 ? ` (${(trackLengthM / 1000).toFixed(2)} km)` : ''}
+                  </span>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={trackQuery}
+                    onChange={(e) => setTrackQuery(e.target.value)}
+                    placeholder={tr(
+                      'GT7-Strecke suchen (z. B. Spa, Red Bull Ring, Monza) oder leer für Auto...',
+                      'Search GT7 track (e.g. Spa, Red Bull Ring, Monza) or leave blank for Auto...'
+                    )}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-carbon-900 border border-carbon-600 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
+                  />
+                </div>
+              )}
+
+              {!trackName && filteredCatalog.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {filteredCatalog.map((t) => (
+                    <button
+                      key={`${t.track_id}-${t.track_name}`}
+                      type="button"
+                      onClick={() => {
+                        setTrackName(t.track_name)
+                        setTrackLengthM(t.length_m)
+                        setTrackQuery('')
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-[11px] bg-carbon-800 border border-carbon-600 text-slate-200 hover:border-cyan-400/70 transition"
+                    >
+                      {t.track_name}
+                      {t.length_m > 300 ? ` · ${(t.length_m / 1000).toFixed(1)} km` : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {!trackName && !trackQuery.trim() && recentTracks.length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] text-slate-500 uppercase tracking-wider">
+                    {tr('Zuletzt gefahren', 'Recently driven')}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {recentTracks.map((t) => (
+                      <button
+                        key={`rec-${t.track_name}`}
+                        type="button"
+                        onClick={() => {
+                          setTrackName(t.track_name)
+                          setTrackLengthM(t.length_m)
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] bg-carbon-800 border border-carbon-600 text-slate-200 hover:border-cyan-400/70 transition"
+                      >
+                        {t.track_name}
+                        {t.length_m > 300 ? ` · ${(t.length_m / 1000).toFixed(1)} km` : ''}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Step 2: Race Format / Distance */}
           <div className="bg-carbon-950 border border-carbon-800 rounded-xl p-3.5 space-y-2.5">
@@ -331,11 +447,12 @@ export const RacePreflightModal: React.FC<Props> = ({
 
           {/* Step 3: Start Tyre (GT7) — exact same round motorsport rings as RaceModeView + Stint-1 recommendation */}
           {isGt7 && (() => {
+            const estLapMin = trackLengthM > 300 ? Math.max(1.0, Math.min(3.2, trackLengthM / 2900)) : 2.0
             const estMin =
               distMode === 'time_min' && distValue > 0
                 ? distValue
                 : distMode === 'laps' && distValue > 0
-                  ? distValue * 2.0
+                  ? distValue * estLapMin
                   : 30
             const minFuelStops = estMin >= 110 ? 2 : estMin >= 55 ? 1 : 0
             const stopsEst = Math.max(mandatoryStops, minFuelStops)

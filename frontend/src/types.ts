@@ -384,6 +384,14 @@ export interface RaceConfig {
   auto_tactics_enabled: boolean
   weather_override?: 'auto' | 'dry' | 'damp' | 'wet' | 'heavy_rain'
   tyre_compound_override?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
+  preflight_track_name?: string
+  preflight_track_length_m?: number
+}
+
+export interface RaceTrackOption {
+  track_id: string
+  track_name: string
+  length_m: number
 }
 
 export interface RaceAlert {

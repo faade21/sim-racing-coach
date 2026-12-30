@@ -323,6 +323,9 @@ export const api = {
 
   getRaceState: () => req<RaceStrategyState>('/api/race/state'),
 
+  listRaceTracks: () =>
+    req<{ recent: Array<{ track_id: string; track_name: string; length_m: number }>; gt7_catalog: Array<{ track_id: string; track_name: string; length_m: number }> }>('/api/race/tracks'),
+
   updateRaceConfig: (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) =>
     req<RaceStrategyState>('/api/race/config', {
       method: 'PUT',

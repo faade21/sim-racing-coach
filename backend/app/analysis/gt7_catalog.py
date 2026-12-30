@@ -165,6 +165,23 @@ def _load_gt7_track_signatures() -> list[GT7TrackSignature]:
         return []
 
 
+def list_gt7_tracks() -> list[dict]:
+    """Returns deduplicated, alphabetically sorted GT7 tracks (name + length_m) from the local catalog."""
+    seen: dict[str, dict] = {}
+    for sig in _load_gt7_track_signatures():
+        name = sig.official_name.strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key not in seen or (sig.length_m > 0 and seen[key]["length_m"] <= 0):
+            seen[key] = {
+                "track_id": sig.official_id,
+                "track_name": name,
+                "length_m": round(float(sig.length_m), 0),
+            }
+    return sorted(seen.values(), key=lambda x: x["track_name"].lower())
+
+
 def _read_meta() -> dict:
     mp = _meta_path()
     if mp.exists():

@@ -28,6 +28,8 @@ class RaceConfig(BaseModel):
     auto_tactics_enabled: bool = True
     weather_override: Literal["auto", "dry", "damp", "wet", "heavy_rain"] = "auto"
     tyre_compound_override: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
+    preflight_track_name: str = ""
+    preflight_track_length_m: float = 0.0
 
 
 class RaceConfigUpdate(BaseModel):
@@ -45,6 +47,8 @@ class RaceConfigUpdate(BaseModel):
     auto_tactics_enabled: Optional[bool] = None
     weather_override: Optional[Literal["auto", "dry", "damp", "wet", "heavy_rain"]] = None
     tyre_compound_override: Optional[Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"]] = None
+    preflight_track_name: Optional[str] = None
+    preflight_track_length_m: Optional[float] = None
 
 
 _TYRE_COMPOUND_LABELS: dict[str, str] = {
@@ -563,6 +567,9 @@ class RaceStrategyEngine:
         merged = self.config.model_dump()
         merged.update(updates)
         self.config = RaceConfig.model_validate(merged)
+        if "preflight_track_length_m" in updates and float(updates["preflight_track_length_m"] or 0.0) > 300.0:
+            if self._est_track_length_m <= 300.0:
+                self._est_track_length_m = float(updates["preflight_track_length_m"])
         self._save_config()
         if "distance_override_mode" in updates or "distance_override_value" in updates:
             self._manual_start_mono = time.monotonic()
@@ -2510,6 +2517,7 @@ class RaceStrategyEngine:
                 config=self.config,
                 simhub_connected=False,
                 is_simulated_demo=False,
+                track_name=self.config.preflight_track_name or "",
                 pit_recommendation="Warte auf Telemetriedaten..." if is_de else "Waiting for telemetry data...",
                 tyre_recommendation="Reifendaten werden gesammelt..." if is_de else "Collecting tyre data...",
                 race_finished=self._race_finish_announced,

@@ -911,6 +911,38 @@ def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_m
         assert r_2stops.status_code == 200
         assert "Soft (RS)" in r_2stops.json()["latest_tactical_plan"]["variants"][0]["tyre_action"]
 
+        # Choosing Soft (RS) + Spa track generates Soft -> Hard early undercut as Plan A!
+        r_soft = client.put(
+            "/api/race/config",
+            json={
+                "mode": "race",
+                "distance_override_mode": "time_min",
+                "distance_override_value": 60,
+                "mandatory_pit_stops": 1,
+                "pit_stop_loss_s": 30,
+                "tyre_compound_override": "soft",
+                "preflight_track_name": "Circuit de Spa-Francorchamps",
+                "preflight_track_length_m": 7004.0,
+            },
+        )
+        assert r_soft.status_code == 200
+        st_soft_plan = r_soft.json()
+        assert st_soft_plan["track_name"] == "Circuit de Spa-Francorchamps"
+        assert "Soft (RS) → Hard (RH)" in st_soft_plan["latest_tactical_plan"]["variants"][0]["title"]
+
+        # Choosing Hard (RH) generates Hard -> Soft late overcut as Plan A!
+        r_hard = client.put(
+            "/api/race/config",
+            json={"tyre_compound_override": "hard"},
+        )
+        assert r_hard.status_code == 200
+        assert "Hard (RH) → Soft (RS)" in r_hard.json()["latest_tactical_plan"]["variants"][0]["title"]
+
+        # GT7 track picker endpoint returns recent + catalog arrays
+        r_tracks = client.get("/api/race/tracks")
+        assert r_tracks.status_code == 200
+        assert "recent" in r_tracks.json() and "gt7_catalog" in r_tracks.json()
+
     # 2. Live game laps (e.g. GT7 7-lap race) automatically beat a stale manual Preflight override!
     eng = RaceStrategyEngine()
     eng.update_config(RaceConfigUpdate(mode="race", distance_override_mode="laps", distance_override_value=15))

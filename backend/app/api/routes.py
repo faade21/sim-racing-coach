@@ -15,7 +15,7 @@ from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
 from app.analysis.lap_integrity import compute_lap_data_hash, verify_lap_import_integrity
-from app.analysis.gt7_catalog import get_gt7_catalog_status, refresh_gt7_catalog
+from app.analysis.gt7_catalog import get_gt7_catalog_status, list_gt7_tracks, refresh_gt7_catalog
 from app.analysis.lovely_track_data import get_lovely_track_data_status, refresh_lovely_track_data
 from app.auth import (
     ActiveRigDriverRequest,
@@ -1250,6 +1250,34 @@ def build_api_router(
         auth.require_read_access(request)
         return race.get_state(lang=_resolve_req_lang(request))
 
+    @router.get("/race/tracks")
+    def list_race_tracks(request: Request) -> dict:
+        auth.require_read_access(request)
+        # Recently driven GT7 tracks from SQLite (most recent first, deduplicated)
+        recent: list[dict] = []
+        seen_recent: set[str] = set()
+        for s in db.list_sessions(game="GranTurismo7")[:40]:
+            name = (s.track_name or "").strip()
+            if not name or name.upper().startswith(("GT7_NATIVE", "DT__")):
+                continue
+            k = name.lower()
+            if k in seen_recent:
+                continue
+            seen_recent.add(k)
+            recent.append(
+                {
+                    "track_id": s.track_id,
+                    "track_name": name,
+                    "length_m": round(float(s.track_length_m or 0.0), 0),
+                }
+            )
+            if len(recent) >= 6:
+                break
+        return {
+            "recent": recent,
+            "gt7_catalog": list_gt7_tracks(),
+        }
+
     @router.put("/race/config", response_model=RaceStrategyState)
     async def update_race_config(req: RaceConfigUpdate, request: Request) -> RaceStrategyState:
         auth.require_driver(request)
@@ -1269,6 +1297,8 @@ def build_api_router(
             "safety_margin_laps",
             "weather_override",
             "tyre_compound_override",
+            "preflight_track_name",
+            "preflight_track_length_m",
         }
         has_live_or_demo_data = (
             st.active_mode == "race"
@@ -1292,6 +1322,33 @@ def build_api_router(
                 )
                 race.set_tactical_plan(plan.model_dump(), trigger_reason=reason)
                 st = race.get_state(lang=eff_lang)
+
+                # Non-blocking AI sanity check in background if Pre-Race Briefing + AI key + known track!
+                if (
+                    plan.model_used == "pre-race-briefing"
+                    and tactical_advisor.coach.is_configured
+                    and (st.track_name or st.config.preflight_track_name)
+                ):
+                    st_snapshot = st
+
+                    async def _bg_pre_race_ai_check() -> None:
+                        try:
+                            ai_plan = await asyncio.to_thread(
+                                tactical_advisor.run_pre_race_ai_sanity_check,
+                                st_snapshot,
+                                eff_lang,
+                            )
+                            if ai_plan and ai_plan.model_used != "pre-race-briefing":
+                                ai_reason = (
+                                    f"KI Pre-Race Sanity-Check ({st_snapshot.track_name or st_snapshot.config.preflight_track_name})"
+                                    if eff_lang == "de"
+                                    else f"AI Pre-Race Sanity Check ({st_snapshot.track_name or st_snapshot.config.preflight_track_name})"
+                                )
+                                race.set_tactical_plan(ai_plan.model_dump(), trigger_reason=ai_reason)
+                        except Exception:
+                            pass
+
+                    asyncio.create_task(_bg_pre_race_ai_check())
             except Exception:
                 pass
         return st
