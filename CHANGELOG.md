@@ -20,6 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Toggling mandatory pit stops, mandatory tyre changes, race distance overrides, pit stop loss, fuel margin, or weather/tyre overrides (`PUT /api/race/config`) now immediately recalculates Plan A/B/C silently and updates the live Pitwall UI with a compact recalculating badge.
 
 ### Fixed
+- **Non-Blocking 60Hz Telemetry Ingestion & Sector/Corner Alignment Resilience:**
+  - Decoupled post-lap AI debriefs, urgent pit-radio TTS synthesis, and live tactical refreshes from the 60 Hz telemetry worker loop (`asyncio.create_task` + expanded 2048-frame queue), eliminating start/finish packet drops that previously shifted sectors and misaligned lap traces.
+  - Protected spatial sector/incident reference selection against traces containing > 100 m data gaps (`has_trace_spatial_gap`), added automatic startup backfill repair for affected sessions, and enabled global forward re-sync in `align_lap_spatially_to_reference`.
+- **Stable Wet-Track Detection, Gravel-Spike Immunity & GT7 Unknown-Compound Radio (#11):**
+  - Restricted physics-based traction-slip sampling strictly to corner-exit traction zones (`55–165 km/h`, `≥ 50 %` throttle, gears `1–4`) while ignoring > 25 % gravel/off-track spikes and high-speed straights (`> 165 km/h`), combined with sustained water-cooled tyre temperatures (`< 68 °C`) and a 20 s persistence hysteresis so weather status stays stable on straights and gravel excursions never call Full Wets.
+  - Introduced explicit `unknown` active-tyre handling when a simulator omits the mounted compound (e.g., GT7 on `Auto`): radio and Pitwall now state neutrally which tyre fits current conditions instead of commanding a false switch, and crossover calls are suppressed during the opening 45 s and final 2 laps.
+  - Eliminated bare position-only `GAP_UPDATE` calls (when no opponent gaps are available) and silenced post-finish radio/tactic triggers after the checkered flag.
 - **German TTS Position Pronunciation (#11):** Race radio alerts and German tactical `radio_summary` scripts now consistently format positions as `Platz X` (e.g., `Platz 10`) instead of `P10` so German TTS no longer pronounces positions in English (*"P ten"*).
 
 ---

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
 import time
@@ -16,7 +17,7 @@ from app.analysis.gt7_catalog import (
     resolve_gt7_car,
 )
 from app.analysis.sector_incident_analyzer import detect_lap_incident, resolve_lap_sectors
-from app.analysis.trace_alignment import trim_rolling_start_frames
+from app.analysis.trace_alignment import has_trace_spatial_gap, trim_rolling_start_frames
 from app.models import TelemetryFrame
 from app.storage.db import Database
 from app.storage.parquet_store import load_lap_trace, save_lap_trace
@@ -77,6 +78,7 @@ class LapSlicer:
         self._lap_counter: int = 0
         self._saved_laps_in_session: int = 0
         self._last_saved_lap_number: int = 0
+        self._bg_tasks: set[asyncio.Task] = set()
         self._estimated_track_length_m: float = 0.0
         self._is_gt7_session: bool = False
         self._track_identified_partial: bool = False
@@ -506,12 +508,16 @@ class LapSlicer:
                 min(b2_vals) if b2_vals else None,
                 min(b3_vals) if b3_vals else None,
             )
-            best_row = self.db.get_lap_row(sorted_prev[0].id)
-            if best_row and best_row.get("parquet_path"):
-                try:
-                    ref_df = load_lap_trace(best_row["parquet_path"])
-                except Exception:
-                    ref_df = None
+            for cand in sorted_prev:
+                cand_row = self.db.get_lap_row(cand.id)
+                if cand_row and cand_row.get("parquet_path"):
+                    try:
+                        cand_df = load_lap_trace(cand_row["parquet_path"])
+                    except Exception:
+                        cand_df = None
+                    if cand_df is not None and not has_trace_spatial_gap(cand_df, max_step_m=100.0):
+                        ref_df = cand_df
+                        break
 
         # Compute exact sectors (official SimHub S1/S2/S3 if valid, otherwise spatial FIA-line 2m-trace sectors for GT7)
         track_id = (
@@ -608,7 +614,18 @@ class LapSlicer:
         )
 
         if self.on_lap_completed:
-            await self.on_lap_completed(self._session_id, lap_id, next_frame.radio_muted)
+            # Fire-and-forget so post-lap Gemini/TTS never stalls 60Hz telemetry ingestion!
+            task = asyncio.create_task(self.on_lap_completed(self._session_id, lap_id, next_frame.radio_muted))
+            self._bg_tasks.add(task)
+
+            def _done(t: asyncio.Task) -> None:
+                self._bg_tasks.discard(t)
+                if not t.cancelled():
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.exception("Post-lap callback failed for lap #%s: %s", lap_id, exc)
+
+            task.add_done_callback(_done)
 
         return lap_id
 

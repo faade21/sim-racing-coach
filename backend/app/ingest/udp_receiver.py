@@ -49,10 +49,11 @@ class TelemetryUDPReceiver:
         self._last_frame: Optional[TelemetryFrame] = None
         self._last_packet_mono: float = 0.0
         self._feedback_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self._queue: asyncio.Queue[TelemetryFrame] = asyncio.Queue(maxsize=256)
+        self._queue: asyncio.Queue[TelemetryFrame] = asyncio.Queue(maxsize=2048)
         self._command_queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=32)
         self._worker_task: Optional[asyncio.Task] = None
         self._command_worker_task: Optional[asyncio.Task] = None
+        self._bg_tasks: set[asyncio.Task] = set()
 
         self.radio_enabled: bool = settings.get_ai_settings().pit_radio_enabled
         self._wheel_radio_muted: bool = False
@@ -131,14 +132,30 @@ class TelemetryUDPReceiver:
             settings.telemetry_udp_port,
         )
 
+    def _spawn_bg_task(self, coro: Awaitable[None], label: str) -> None:
+        """Runs slow AI/TTS/network callbacks off the 60Hz telemetry worker loop so frames never drop."""
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+
+        def _done(t: asyncio.Task) -> None:
+            self._bg_tasks.discard(t)
+            if t.cancelled():
+                return
+            exc = t.exception()
+            if exc is not None:
+                logger.exception("Background telemetry callback '%s' failed: %s", label, exc)
+
+        task.add_done_callback(_done)
+
     async def stop(self) -> None:
-        for task in (self._worker_task, self._command_worker_task):
-            if task:
+        for task in (self._worker_task, self._command_worker_task, *list(self._bg_tasks)):
+            if task and not task.done():
                 task.cancel()
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
+        self._bg_tasks.clear()
         if self._transport:
             self._transport.close()
         self._feedback_sock.close()
@@ -374,11 +391,17 @@ class TelemetryUDPReceiver:
                 if self.race_engine is not None:
                     urgent = self.race_engine.process_live_frame(frame)
                     if urgent is not None and self.on_urgent_race_alert is not None:
-                        await self.on_urgent_race_alert(urgent, frame.radio_muted)
+                        self._spawn_bg_task(
+                            self.on_urgent_race_alert(urgent, frame.radio_muted),
+                            f"urgent_alert:{urgent.kind}",
+                        )
                     tactic_trig = self.race_engine.check_live_tactical_trigger(frame)
                     if tactic_trig is not None and self.on_live_tactical_trigger is not None:
                         reason, force_speak = tactic_trig
-                        await self.on_live_tactical_trigger(reason, force_speak, frame.radio_muted)
+                        self._spawn_bg_task(
+                            self.on_live_tactical_trigger(reason, force_speak, frame.radio_muted),
+                            "live_tactical_trigger",
+                        )
                 await self.lap_slicer.process_frame(frame)
             except Exception as exc:
                 logger.exception("Error processing telemetry frame: %s", exc)

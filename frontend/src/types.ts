@@ -479,7 +479,7 @@ export interface RaceStrategyState {
   rain_intensity_pct?: number | null
   wetness_source?: 'sim' | 'physics' | 'manual' | 'none'
   accel_slip_avg_pct?: number
-  active_tyre_category?: 'slick' | 'inter' | 'wet'
+  active_tyre_category?: 'slick' | 'inter' | 'wet' | 'unknown'
   crossover_status?: 'optimal' | 'stay_slicks' | 'switch_to_inters' | 'switch_to_wets' | 'switch_to_slicks'
   crossover_recommendation?: string
   recent_alerts: RaceAlert[]

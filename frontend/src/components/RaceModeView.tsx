@@ -852,7 +852,9 @@ export const RaceModeView: React.FC<Props> = ({
                     ? 'WET'
                     : state.active_tyre_category === 'inter'
                       ? 'INTER'
-                      : 'SLICK'}
+                      : state.active_tyre_category === 'slick'
+                        ? 'SLICK'
+                        : 'AUTO (?)'}
                 </span>
                 {state.wetness_source && state.wetness_source !== 'none' && (
                   <span className="text-slate-500">
@@ -871,11 +873,13 @@ export const RaceModeView: React.FC<Props> = ({
               state.crossover_recommendation && (
                 <div
                   className={`p-2 rounded border font-semibold ${
-                    state.crossover_status === 'switch_to_wets'
-                      ? 'bg-rose-500/15 border-rose-500/50 text-rose-200'
-                      : state.crossover_status === 'switch_to_inters'
-                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
-                        : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                    state.active_tyre_category === 'unknown'
+                      ? 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
+                      : state.crossover_status === 'switch_to_wets'
+                        ? 'bg-rose-500/15 border-rose-500/50 text-rose-200'
+                        : state.crossover_status === 'switch_to_inters'
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-200'
+                          : 'bg-cyan-500/15 border-cyan-400/50 text-cyan-200'
                   }`}
                 >
                   {state.crossover_recommendation}

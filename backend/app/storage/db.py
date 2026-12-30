@@ -323,6 +323,7 @@ class Database:
         """
         from app.analysis.gt7_catalog import is_gt7_game
         from app.analysis.sector_incident_analyzer import detect_lap_incident, resolve_lap_sectors
+        from app.analysis.trace_alignment import has_trace_spatial_gap
         from app.storage.parquet_store import load_lap_trace
 
         updated_laps = 0
@@ -344,11 +345,17 @@ class Database:
                 or r.get("s3_s") is None
                 for r in rows
             )
-            if not needs_work:
+            suspect_gap_corruption = any(
+                (r.get("incident_tag") in ("off_track", "pit_out"))
+                and ("neben" in str(r.get("incident_detail") or "") or "off line" in str(r.get("incident_detail") or "").lower())
+                for r in rows
+            )
+            if not needs_work and not suspect_gap_corruption:
                 continue
 
-            # Pass 1: Load traces & pick fastest valid lap as spatial FIA timing-line reference
+            # Pass 1: Load traces & pick fastest INTACT valid lap as spatial FIA timing-line reference
             dfs: dict[int, Optional[object]] = {}
+            has_gap_map: dict[int, bool] = {}
             for r in rows:
                 df = None
                 try:
@@ -357,14 +364,20 @@ class Database:
                 except Exception:
                     df = None
                 dfs[r["id"]] = df
+                has_gap_map[r["id"]] = has_trace_spatial_gap(df, max_step_m=100.0) if df is not None else False
+
+            if not needs_work and not any(has_gap_map.values()):
+                continue
 
             valid_rows = [r for r in rows if r["is_valid"] and not r["is_outlap"] and not r["is_inlap"]]
             if not valid_rows:
                 valid_rows = rows
-            sorted_valid = sorted(valid_rows, key=lambda r: float(r["lap_time_s"]))
+            intact_valid = [r for r in valid_rows if not has_gap_map.get(r["id"], False)]
+            ref_pool = intact_valid if intact_valid else valid_rows
+            sorted_valid = sorted(ref_pool, key=lambda r: float(r["lap_time_s"]))
             ref_row = sorted_valid[0] if sorted_valid else None
             ref_df = dfs.get(ref_row["id"]) if ref_row else None
-            median_times = sorted(float(r["lap_time_s"]) for r in valid_rows)
+            median_times = sorted(float(r["lap_time_s"]) for r in ref_pool)
             session_median = median_times[len(median_times) // 2] if median_times else None
 
             resolved: dict[int, tuple[Optional[float], Optional[float], Optional[float], str]] = {}

@@ -131,6 +131,22 @@ def trim_rolling_start_trace(df: pd.DataFrame, lap_time_s: Optional[float] = Non
     return pd.DataFrame(out), True
 
 
+def has_trace_spatial_gap(df: Optional[pd.DataFrame], max_step_m: float = 100.0) -> bool:
+    """
+    Returns True if the trace contains an unphysical 2D spatial teleport/jump (> max_step_m)
+    between consecutive samples (e.g. from a dropped packet burst). Such traces must never
+    be selected as the clean spatial reference for sector lines or incident checks.
+    """
+    if df is None or len(df) < 10:
+        return False
+    horiz = _extract_horizontal_axes(df)
+    if horiz is None:
+        return False
+    hx, hy = horiz
+    steps = np.hypot(np.diff(hx), np.diff(hy))
+    return bool(steps.size and float(np.max(steps)) > max_step_m)
+
+
 def align_lap_spatially_to_reference(
     lap_df: pd.DataFrame,
     ref_df: pd.DataFrame,
@@ -185,6 +201,17 @@ def align_lap_spatially_to_reference(
             # If car is genuinely on the same circuit, advance monotonic tracker smoothly
             if err < 80.0 and best_idx >= cur_idx - 5:
                 cur_idx = best_idx
+            elif err >= 80.0:
+                # Global forward re-sync (handles legacy traces that contain a >280m packet-drop gap)
+                g_dx = rx[cur_idx:] - lx[i]
+                g_dy = ry[cur_idx:] - ly[i]
+                g_d2 = g_dx * g_dx + g_dy * g_dy
+                if g_d2.size:
+                    g_rel = int(np.argmin(g_d2))
+                    g_err = math.sqrt(float(g_d2[g_rel]))
+                    if g_err < 35.0:
+                        cur_idx = cur_idx + g_rel
+                        err = g_err
             projected_d[i] = ref_dist[cur_idx]
             proj_errs[i] = err
 

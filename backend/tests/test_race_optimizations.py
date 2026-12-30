@@ -1,17 +1,25 @@
 from __future__ import annotations
 
+import asyncio
 import struct
+import time
 from pathlib import Path
 
+import numpy as np
+import pandas as pd
 from fastapi.testclient import TestClient
 
+from app.analysis.trace_alignment import align_lap_spatially_to_reference, has_trace_spatial_gap
 from app.coach.radio_queue import PitRadioQueue
 from app.config import AISettingsUpdate, settings
 from app.ingest.gt7_udp_receiver import GT7_MAGIC, parse_gt7_decrypted_packet
+from app.ingest.lap_slicer import LapSlicer
+from app.ingest.udp_receiver import TelemetryUDPReceiver
 from app.main import create_app
 from app.models import TelemetryFrame
 from app.race.strategy_engine import RaceConfigUpdate, RaceStrategyEngine, format_position_speech
 from app.race.tactical_advisor import _build_deterministic_variants, _sanitize_radio_position_de
+from app.storage.db import Database
 
 
 def _make_race_frame(**overrides) -> TelemetryFrame:
@@ -294,3 +302,243 @@ def test_put_race_config_immediately_recalculates_tactical_plan(tmp_path: Path, 
         assert dw["crossover_status"] == "switch_to_inters"
         assert dw["latest_tactical_plan"] is not None
         assert "Intermediate" in dw["latest_tactical_plan"]["variants"][0]["title"]
+
+
+def test_gravel_spikes_and_high_speed_straights_do_not_corrupt_weather_or_call_full_wets(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race"))
+
+    # Start race in GT7 (empty tyre_compound -> active_tyre_category MUST be 'unknown', never assumed 'slick'!)
+    eng.process_live_frame(_make_race_frame(game="GranTurismo7", current_lap=1, total_laps=7, speed_kmh=90.0, tyre_compound=""))
+    eng._race_start_mono -= 60.0  # Past 45s opening window
+
+    # 1. Corner-exit traction zone samples on wet track (95 km/h, throttle 80%, gear 2, cool tyres 60 C)
+    for _ in range(20):
+        eng.process_live_frame(
+            _make_race_frame(
+                game="GranTurismo7",
+                current_lap=2,
+                completed_laps=1,
+                total_laps=7,
+                speed_kmh=95.0,
+                throttle=80.0,
+                gear="2",
+                tyre_compound="",
+                tyre_temp_fl=60.0,
+                tyre_temp_fr=60.5,
+                tyre_temp_rl=59.5,
+                tyre_temp_rr=59.0,
+                accel_slip_pct=8.0,
+                tc_active=1,
+            )
+        )
+
+    # 2. High-speed straight (225 km/h, gear 5, 0% slip) MUST NOT flush buffer back to "dry"!
+    for _ in range(150):
+        eng.process_live_frame(
+            _make_race_frame(
+                game="GranTurismo7",
+                current_lap=2,
+                completed_laps=1,
+                total_laps=7,
+                speed_kmh=225.0,
+                throttle=100.0,
+                gear="5",
+                tyre_compound="",
+                tyre_temp_fl=60.0,
+                tyre_temp_fr=60.2,
+                tyre_temp_rl=59.8,
+                tyre_temp_rr=59.5,
+                accel_slip_pct=0.0,
+                tc_active=0,
+            )
+        )
+
+    st_straight = eng.get_state(lang="de")
+    assert st_straight.active_tyre_category == "unknown"
+    assert st_straight.weather_condition in ("damp", "wet")
+    assert st_straight.crossover_status == "switch_to_inters"
+    assert "momentan sind Intermediates die richtigen Reifen" in st_straight.crossover_recommendation
+
+    # 3. Gravel trap / off-track wheelspin spikes (42 km/h or 48% slip) MUST be ignored — NEVER call Full Wets!
+    for _ in range(40):
+        eng.process_live_frame(
+            _make_race_frame(
+                game="GranTurismo7",
+                current_lap=3,
+                completed_laps=2,
+                total_laps=7,
+                speed_kmh=75.0,
+                throttle=90.0,
+                gear="2",
+                tyre_compound="",
+                tyre_temp_fl=60.0,
+                tyre_temp_fr=60.0,
+                tyre_temp_rl=59.5,
+                tyre_temp_rr=59.5,
+                accel_slip_pct=48.0,
+                tc_active=1,
+            )
+        )
+    st_gravel = eng.get_state(lang="de")
+    assert st_gravel.weather_condition != "heavy_rain"
+    assert st_gravel.crossover_status != "switch_to_wets"
+
+    # 4. After 20s sustained persistence, radio speaks neutral GT7 wording ("momentan sind Intermediates...")
+    eng._pending_crossover_since_mono -= 25.0
+    alert_w = eng.process_live_frame(
+        _make_race_frame(
+            game="GranTurismo7",
+            current_lap=3,
+            completed_laps=2,
+            total_laps=7,
+            speed_kmh=140.0,
+            throttle=70.0,
+            gear="3",
+            tyre_compound="",
+            tyre_temp_fl=60.0,
+            tyre_temp_fr=60.0,
+            tyre_temp_rl=59.5,
+            tyre_temp_rr=59.5,
+        )
+    )
+    assert alert_w is not None
+    assert alert_w.kind == "WEATHER_CROSSOVER"
+    assert "momentan sind Intermediates die richtigen Reifen" in alert_w.radio_script
+    assert "Wechsel auf Intermediates" not in alert_w.radio_script
+
+    # 5. Final 2 laps MUST suppress all weather crossover calls
+    eng._last_crossover_announced = "optimal"
+    eng._alert_cooldowns.clear()
+    eng.update_config(RaceConfigUpdate(weather_override="heavy_rain", tyre_compound_override="slick"))
+    final_lap_alert = eng.process_live_frame(
+        _make_race_frame(
+            game="GranTurismo7",
+            current_lap=6,
+            completed_laps=5,
+            total_laps=7,
+            speed_kmh=140.0,
+        )
+    )
+    assert final_lap_alert is None
+
+
+def test_no_empty_position_gap_update_and_silence_after_race_finish(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race"))
+    eng._last_frame = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=4,
+        completed_laps=3,
+        position=14,
+        gap_ahead_s=None,
+        gap_behind_s=None,
+        tyre_temp_fl=62.0,
+        tyre_temp_fr=62.0,
+        tyre_temp_rl=61.0,
+        tyre_temp_rr=61.0,
+    )
+    eng._last_frame_mono = time.monotonic()
+    eng._lap1_summary_done = True
+
+    # Without opponent gaps or overheating tyres, never emit bare "Platz 14."!
+    assert eng.on_lap_finished(108.0, 3.5) is None
+
+    # After checkered flag / RACE_FINISH, stay completely silent
+    fin = eng.process_live_frame(_make_race_frame(current_lap=7, completed_laps=7, position=14, flag_checkered=True))
+    assert fin is not None and fin.kind == "RACE_FINISH"
+    assert eng.on_lap_finished(107.0, 3.5) is None
+    assert eng.check_post_lap_tactical_trigger(7) is None
+    assert eng.check_live_tactical_trigger(_make_race_frame(current_lap=8, flag_fcy=True)) is None
+
+
+def test_non_blocking_telemetry_worker_and_spatial_gap_resilience(tmp_path: Path):
+    # 1. Verify queue capacity & non-blocking alert dispatch (slow 0.4s callback must NOT stall frame ingestion)
+    db = Database(tmp_path / "test.db")
+    slicer = LapSlicer(db=db)
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race"))
+
+    started_alerts: list[str] = []
+
+    async def slow_alert(alert, muted: bool) -> None:
+        started_alerts.append(alert.kind)
+        await asyncio.sleep(0.4)
+
+    rec = TelemetryUDPReceiver(lap_slicer=slicer, race_engine=eng, on_urgent_race_alert=slow_alert)
+    assert rec._queue.maxsize >= 2048
+
+    async def _run() -> float:
+        worker = asyncio.create_task(rec._worker_loop())
+        t0 = time.monotonic()
+        for i in range(15):
+            rec.inject_external_frame(
+                _make_race_frame(
+                    ts_ms=1_000_000 + i * 20,
+                    current_lap=2,
+                    flag_yellow=(i == 0),
+                    speed_kmh=140.0,
+                )
+            )
+        while not rec._queue.empty():
+            await asyncio.sleep(0.01)
+        elapsed = time.monotonic() - t0
+        worker.cancel()
+        try:
+            await worker
+        except asyncio.CancelledError:
+            pass
+        for t in list(rec._bg_tasks):
+            t.cancel()
+        return elapsed
+
+    elapsed_s = asyncio.run(_run())
+    assert elapsed_s < 0.25, f"Worker loop blocked on slow callback ({elapsed_s:.2f}s)"
+    assert "FLAG_YELLOW" in started_alerts
+
+    # 2. Verify spatial gap detector & global forward re-sync in align_lap_spatially_to_reference
+    n = 500
+    angles = np.linspace(0.0, 2.0 * np.pi, n, endpoint=False)
+    r = 600.0
+    ref_dist = np.linspace(0.0, 2.0 * np.pi * r, n)
+    ref_df = pd.DataFrame(
+        {
+            "dist_m": ref_dist,
+            "lap_time_s": np.linspace(0.0, 100.0, n),
+            "speed_kmh": np.full(n, 160.0),
+            "pos_x": r * np.cos(angles),
+            "pos_y": np.zeros(n),
+            "pos_z": r * np.sin(angles),
+        }
+    )
+    assert has_trace_spatial_gap(ref_df, max_step_m=100.0) is False
+
+    # Construct a corrupted lap missing the first 450m (single huge 450m teleport right after Start/Finish!)
+    keep_idx = np.concatenate(([0], np.arange(65, n)))
+    corrupt_df = pd.DataFrame(
+        {
+            "dist_m": np.linspace(0.0, ref_dist[-1], len(keep_idx)),
+            "lap_time_s": np.linspace(0.0, 102.0, len(keep_idx)),
+            "speed_kmh": np.full(len(keep_idx), 155.0),
+            "pos_x": r * np.cos(angles[keep_idx]),
+            "pos_y": np.zeros(len(keep_idx)),
+            "pos_z": r * np.sin(angles[keep_idx]),
+        }
+    )
+    assert has_trace_spatial_gap(corrupt_df, max_step_m=100.0) is True
+
+    aligned_lap, clean_ref = align_lap_spatially_to_reference(corrupt_df, ref_df)
+    # After the initial gap (~500m), the aligned 2D coordinates must sit right on top of ref_df (< 10m error)!
+    tail_err = np.hypot(
+        aligned_lap["pos_x"].to_numpy()[100:] - clean_ref["pos_x"].to_numpy()[100:],
+        aligned_lap["pos_z"].to_numpy()[100:] - clean_ref["pos_z"].to_numpy()[100:],
+    )
+    assert float(np.median(tail_err)) < 10.0
