@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 import logging
 import math
 import time
@@ -161,10 +162,11 @@ class LapSlicer:
                     )
                     self._start_new_session(frame, session_key)
                 else:
-                    # No laps saved yet in this session: cleanly discard partial pre-restart buffer & reset GT7 track guess
+                    # No laps saved yet in this session: cleanly discard partial pre-restart buffer & reset counters
                     logger.info("Resetting active lap buffer (%s)", reason)
                     self._buf = None
                     self._last_frame = None
+                    self._lap_counter = 0
                     if self._is_gt7_session:
                         self._track_identified_partial = False
                         self._track_identified_full = False
@@ -377,6 +379,8 @@ class LapSlicer:
         frames = self._buf.frames
         cum_dist = self._buf.cum_dist_m
         if len(frames) < 60:
+            if self._saved_laps_in_session == 0:
+                self._lap_counter = 0
             return None
 
         # Trim GT7 rolling-start pre-approach (where Lap 1 starts 400-900m before Start/Finish!)
@@ -396,7 +400,23 @@ class LapSlicer:
             else max(frames[-1].current_lap_time_s, raw_elapsed)
         )
         if lap_time_s < 15.0:
+            if self._saved_laps_in_session == 0:
+                self._lap_counter = 0
             return None
+
+        # Resolve authoritative lap number from the actual driven frames (mode of current_lap > 0),
+        # preventing GT7 pre-start rolling approaches (current_lap=0) or discarded pre-race restarts
+        # from inflating the very first saved lap to #2, #3, or #5!
+        pos_laps = [f.current_lap for f in frames if f.current_lap > 0]
+        if pos_laps:
+            counts = Counter(pos_laps)
+            max_cnt = max(counts.values())
+            resolved_lap_num = min(k for k, v in counts.items() if v == max_cnt)
+        else:
+            resolved_lap_num = self._saved_laps_in_session + 1
+        if self._last_saved_lap_number > 0 and resolved_lap_num <= self._last_saved_lap_number:
+            resolved_lap_num = self._last_saved_lap_number + 1
+        self._buf.lap_number = resolved_lap_num
 
         # Full-lap GT7 track disambiguation + automatic session split if driver changed GT7 track under same DT__ id!
         if self._is_gt7_session:

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **Mobile Top-Bar Collision & Responsive Tyre Touch Grid:** Preserved the brand logo and simulator status pill (`GT7` / `ACC`) without overlap on narrow smartphones by rendering unique driver initials (e.g., `CH` / `CN`) on `< sm` viewports and switching the motorsport tyre selector to 2 wide columns per row on phones (`grid-cols-2 sm:grid-cols-3`).
 - **Self-Contained Simulator Switcher Cards & Mobile Scroll Fix:** Replaced local-only SimHub logo requests with bespoke motorsport SVG banners (consistent across Windows, Docker, and mobile with zero 404s) and decoupled the modal scroll container from the CSS grid so titles and subtitles are never clipped on iOS Safari.
+- **GT7 Session Lap-1 Numbering:** Reset internal lap counters on discarded pre-start approaches/teleports and resolved saved lap numbers from the mode of driven `current_lap > 0` frames so GT7 practice and race sessions always start cleanly at Lap 1 instead of Lap 2, 3, or 5.
 
 ---
 

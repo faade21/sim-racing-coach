@@ -340,3 +340,81 @@ def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path
         # Old login fails, new login works with unchanged password
         assert client.post("/api/auth/login", json={"username": "driver", "password": "secret"}).status_code == 401
         assert client.post("/api/auth/login", json={"username": "christian", "password": "secret"}).status_code == 200
+
+
+def test_gt7_rolling_start_and_pre_race_resets_always_start_at_lap_1(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = Database(tmp_path / "test.db")
+    slicer = LapSlicer(db=db)
+
+    def _gt7_frame(ts_ms: int, cur_lap: int, comp_laps: int, lap_t: float, x: float, z: float, last_lap_s: float = 0.0) -> TelemetryFrame:
+        return TelemetryFrame(
+            ts_ms=ts_ms,
+            game="GranTurismo7",
+            session_type="Race",
+            track_id="GT7_NATIVE",
+            track_name="GT7_NATIVE",
+            car_id="3218",
+            car_model="3218",
+            current_lap=cur_lap,
+            completed_laps=comp_laps,
+            current_lap_time_s=lap_t,
+            last_lap_time_s=last_lap_s,
+            speed_kmh=160.0,
+            pos_x=x,
+            pos_y=0.0,
+            pos_z=z,
+            fuel=80.0,
+            max_fuel=100.0,
+        )
+
+    async def _run():
+        ts = 1_000_000
+        # 1. Pre-race rolling approach (current_lap=0, 6s) + 2 pre-race teleport resets (previously inflated lap to #3/#5!)
+        for reset_idx in range(2):
+            for i in range(45):
+                ts += 100
+                await slicer.process_frame(_gt7_frame(ts, 0, 0, i * 0.1, float(reset_idx * 300 + i * 2), 0.0))
+
+        # Short discarded pre-start approach (< 15s) crossing Start/Finish (0 -> 1)
+        for i in range(50):
+            ts += 100
+            await slicer.process_frame(_gt7_frame(ts, 0, 0, i * 0.1, float(1000 + i * 4), 0.0))
+
+        # Real Lap 1: first frame still carries current_lap=0 (1-frame GT7 lag), remaining frames carry current_lap=1
+        for i in range(180):
+            ts += 500
+            cur_l = 0 if i == 0 else 1
+            ang = (i / 180.0) * 2.0 * np.pi
+            await slicer.process_frame(
+                _gt7_frame(ts, cur_l, 0, i * 0.5, 400.0 * float(np.cos(ang)), 400.0 * float(np.sin(ang)))
+            )
+
+        # Cross Start/Finish into Lap 2 -> finishes Lap 1!
+        for i in range(180):
+            ts += 500
+            ang = (i / 180.0) * 2.0 * np.pi
+            await slicer.process_frame(
+                _gt7_frame(
+                    ts,
+                    2,
+                    1,
+                    i * 0.5,
+                    400.0 * float(np.cos(ang)),
+                    400.0 * float(np.sin(ang)),
+                    last_lap_s=90.0 if i == 0 else 0.0,
+                )
+            )
+
+        # Cross Start/Finish into Lap 3 -> finishes Lap 2!
+        ts += 500
+        await slicer.process_frame(_gt7_frame(ts, 3, 2, 0.1, 400.0, 0.0, last_lap_s=89.5))
+
+    asyncio.run(_run())
+    sessions = db.list_sessions()
+    assert len(sessions) == 1
+    laps = db.list_laps(sessions[0].id)
+    assert [l.lap_number for l in laps] == [1, 2]
+
