@@ -909,6 +909,26 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
   return { full: raw, short: raw.slice(0, 10) }
 }
 
+function formatDriverInitials(name: string, allDrivers: string[] = []): string {
+  const clean = (name || '').trim()
+  if (!clean) return '—'
+  const baseFor = (n: string): string => {
+    const parts = n.trim().split(/[\s._-]+/).filter(Boolean)
+    if (parts.length >= 2) {
+      return (parts[0][0] + parts[1][0]).toUpperCase()
+    }
+    return n.replace(/[^a-zA-Z0-9ÄÖÜäöüß]/g, '').slice(0, 2).toUpperCase() || n.slice(0, 2).toUpperCase()
+  }
+  const base = baseFor(clean)
+  const lowerClean = clean.toLowerCase()
+  const hasCollision = allDrivers.some(
+    (other) => other.trim().toLowerCase() !== lowerClean && baseFor(other) === base
+  )
+  if (!hasCollision) return base
+  const alnum = clean.replace(/[^a-zA-Z0-9ÄÖÜäöüß]/g, '').toUpperCase()
+  return alnum.slice(0, 3) || base
+}
+
   const isMobile = viewportTier === 'mobile'
   const isTablet = viewportTier === 'tablet'
   const isDesktop = viewportTier === 'desktop'
@@ -1041,9 +1061,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
       {/* Top Bar — Clean, collision-free across Smartphone, Tablet & Desktop */}
-      <header className="min-h-[54px] shrink-0 border-b border-carbon-700 bg-carbon-900 px-2.5 sm:px-4 py-1.5 flex items-center justify-between gap-2 z-30">
+      <header className="min-h-[54px] shrink-0 border-b border-carbon-700 bg-carbon-900 px-2 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 z-30">
         {/* Left: Brand + Primary Mode Switcher + Compact Live Indicator */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
           <div className="flex items-center gap-2 shrink-0">
             <img src="/icons/icon-192.png" alt="AI Racing Coach Logo" className="w-7 h-7 sm:w-8 sm:h-8 rounded-md" />
             <h1 className="hidden xl:block text-sm font-bold tracking-tight text-slate-100 whitespace-nowrap">
@@ -1059,7 +1079,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             <button
               type="button"
               onClick={() => switchAppView('analysis')}
-              className={`inline-flex items-center gap-1.5 h-full px-2.5 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 h-full px-2 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'analysis'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -1071,7 +1091,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             <button
               type="button"
               onClick={() => switchAppView('race')}
-              className={`inline-flex items-center gap-1.5 h-full px-2.5 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
+              className={`inline-flex items-center gap-1 sm:gap-1.5 h-full px-2 sm:px-3 rounded-md text-xs sm:text-[13px] font-bold transition ${
                 appView === 'race'
                   ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
@@ -1087,7 +1107,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             type="button"
             onClick={() => canEdit && setShowGameSwitcher(true)}
             disabled={!canEdit}
-            className={`inline-flex items-center gap-1.5 h-10 px-2.5 lg:px-3 rounded-lg text-xs font-semibold border transition min-w-0 ${
+            className={`inline-flex items-center justify-center gap-1.5 h-10 px-2 sm:px-2.5 lg:px-3 rounded-lg text-xs font-semibold border transition shrink-0 ${
               simhubReady
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45 hover:bg-emerald-500/25'
                 : 'bg-rose-500/15 text-rose-300 border-rose-500/45 hover:bg-rose-500/25'
@@ -1137,11 +1157,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                       ? tr('GT7 Direkt (Bereit)', 'GT7 Direct (Ready)')
                       : `${activeSimHubGameLabel.full || tr('SimHub bereit', 'SimHub ready')}${live?.simhub_connected ? ' • Live' : ''}`}
                 </span>
-                <span className="lg:hidden truncate max-w-[84px]">
+                <span className="hidden min-[380px]:inline lg:hidden truncate max-w-[68px]">
                   {showingGt7Direct
-                    ? live?.simhub_connected
-                      ? 'GT7 Live'
-                      : 'GT7'
+                    ? 'GT7'
                     : activeSimHubGameLabel.short || tr('Bereit', 'Ready')}
                 </span>
               </>
@@ -1150,15 +1168,15 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                 <span className="hidden sm:inline whitespace-nowrap">
                   {tr('SimHub nicht bereit', 'SimHub not ready')}
                 </span>
-                <span className="sm:hidden whitespace-nowrap">Offline</span>
+                <span className="hidden min-[380px]:inline sm:hidden whitespace-nowrap">Off</span>
               </>
             )}
           </button>
         </div>
 
         {/* Right: PROMINENT Fast Driver Switcher + Unified Quick Settings Menu (identical h-10 height!) */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Fast, large-target Stint Driver Switcher (1-tap race-ready!) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Fast, large-target Stint Driver Switcher (initials on mobile, full name from sm:) */}
           <button
             type="button"
             onClick={() => {
@@ -1169,27 +1187,32 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             disabled={!canEdit}
             title={
               canEdit
-                ? tr('Schneller Fahrerwechsel am Lenkrad (Langstrecken-Stint)', 'Quick stint driver swap')
-                : tr('Aktueller Fahrer am Lenkrad', 'Current active driver')
+                ? `${tr('Schneller Fahrerwechsel', 'Quick driver swap')}${activeRigDriver ? `: ${activeRigDriver}` : ''}`
+                : `${tr('Aktueller Fahrer', 'Current driver')}${activeRigDriver ? `: ${activeRigDriver}` : ''}`
             }
-            className={`inline-flex items-center gap-1.5 sm:gap-2 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition shadow-sm ${
+            className={`inline-flex items-center gap-1 sm:gap-2 h-10 px-2 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition shadow-sm ${
               activeRigDriver
                 ? 'bg-carbon-800 text-slate-100 border-carbon-600 hover:border-cyan-400/70'
                 : 'bg-amber-500/15 text-amber-200 border-amber-400/50 hover:bg-amber-500/25'
             } ${!canEdit ? 'cursor-default' : ''}`}
           >
             {activeRigDriver ? (
-              <User className="w-4 h-4 text-cyan-400 shrink-0" />
+              <User className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-cyan-400 shrink-0" />
             ) : (
-              <UserX className="w-4 h-4 text-amber-300 shrink-0" />
+              <UserX className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-300 shrink-0" />
             )}
-            <span className="max-w-[90px] sm:max-w-[160px] truncate">
+            <span className="sm:hidden font-mono font-extrabold tracking-tight">
+              {activeRigDriver
+                ? formatDriverInitials(activeRigDriver, auth?.rig_drivers || [])
+                : '—'}
+            </span>
+            <span className="hidden sm:inline max-w-[160px] truncate">
               <span className="hidden md:inline text-slate-400 font-medium mr-1">
                 {tr('Fahrer', 'Driver')}:
               </span>
               <strong className="font-bold">{activeRigDriver || tr('Keiner', 'None')}</strong>
             </span>
-            {canEdit && <ChevronDown className="w-3.5 h-3.5 opacity-80 shrink-0" />}
+            {canEdit && <ChevronDown className="hidden sm:block w-3.5 h-3.5 opacity-80 shrink-0" />}
           </button>
 
           {/* Unified Quick Menu / Settings Button (holds Design, Wach, Audio, Funk, KI-Settings, Auth) */}
@@ -1199,7 +1222,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
               setShowDriverMenu(false)
               setShowQuickMenu((v) => !v)
             }}
-            className={`relative inline-flex items-center gap-1.5 h-10 px-3 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition ${
+            className={`relative inline-flex items-center gap-1 sm:gap-1.5 h-10 px-2 sm:px-3.5 rounded-lg text-xs sm:text-sm font-semibold border transition ${
               showQuickMenu
                 ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/60'
                 : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-slate-500 hover:text-white'

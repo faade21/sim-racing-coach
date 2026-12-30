@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Mobile Top-Bar Collision & Responsive Tyre Touch Grid:** Preserved the brand logo and simulator status pill (`GT7` / `ACC`) without overlap on narrow smartphones by rendering unique driver initials (e.g., `CH` / `CN`) on `< sm` viewports and switching the motorsport tyre selector to 2 wide columns per row on phones (`grid-cols-2 sm:grid-cols-3`).
+
 ---
 
 ## [1.0.0-alpha.3] - 2026-12-30
