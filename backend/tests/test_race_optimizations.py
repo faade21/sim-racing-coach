@@ -897,6 +897,20 @@ def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_m
         assert len(plan["variants"]) == 3
         assert "Medium (RM)" in plan["variants"][0]["tyre_action"]
 
+        # Switching to 2 mandatory stops (3 x 20 min stints) shifts Stint-1 recommendation to Soft (RS)!
+        r_2stops = client.put(
+            "/api/race/config",
+            json={
+                "mode": "race",
+                "distance_override_mode": "time_min",
+                "distance_override_value": 60,
+                "mandatory_pit_stops": 2,
+                "pit_stop_loss_s": 30,
+            },
+        )
+        assert r_2stops.status_code == 200
+        assert "Soft (RS)" in r_2stops.json()["latest_tactical_plan"]["variants"][0]["tyre_action"]
+
     # 2. Live game laps (e.g. GT7 7-lap race) automatically beat a stale manual Preflight override!
     eng = RaceStrategyEngine()
     eng.update_config(RaceConfigUpdate(mode="race", distance_override_mode="laps", distance_override_value=15))

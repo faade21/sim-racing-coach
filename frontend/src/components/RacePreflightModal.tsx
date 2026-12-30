@@ -337,12 +337,13 @@ export const RacePreflightModal: React.FC<Props> = ({
                 : distMode === 'laps' && distValue > 0
                   ? distValue * 2.0
                   : 30
-            const stopsEst = Math.max(mandatoryStops, estMin >= 45 ? 1 : 0)
+            const minFuelStops = estMin >= 110 ? 2 : estMin >= 55 ? 1 : 0
+            const stopsEst = Math.max(mandatoryStops, minFuelStops)
             const stintMin = estMin / (stopsEst + 1)
             const recKey: TyreCompoundKey =
-              stintMin <= 18 && pitLoss < 35
+              stintMin <= 22 && pitLoss < 40
                 ? 'soft'
-                : stintMin >= 40 || (stintMin >= 32 && pitLoss >= 35)
+                : stintMin > 36 || (stintMin > 30 && pitLoss >= 38)
                   ? 'hard'
                   : 'medium'
             const recLabel =
@@ -357,6 +358,7 @@ export const RacePreflightModal: React.FC<Props> = ({
                 : distMode === 'laps' && distValue > 0
                   ? `${distValue} ${tr('R', 'L')}`
                   : 'Auto'
+            const stintDesc = `~${Math.round(stintMin)} min/Stint`
             return (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -365,7 +367,7 @@ export const RacePreflightModal: React.FC<Props> = ({
                     {tr('3. Startreifen (GT7)', '3. Starting Tyre (GT7)')}
                   </div>
                   <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
-                    {tr('Empfehlung Stint 1', 'Stint 1 Rec')} ({distDesc}):{' '}
+                    {tr('Empfehlung Stint 1', 'Stint 1 Rec')} ({distDesc} · {stintDesc}):{' '}
                     <strong className="text-emerald-300">{recLabel}</strong>
                   </div>
                 </div>

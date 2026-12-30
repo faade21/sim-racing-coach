@@ -599,14 +599,15 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
         est_min = 30.0
         dist_lbl = "Auto (Sim)"
 
-    stops_est = max(mandatory, 1 if est_min >= 45.0 else 0)
+    min_fuel_stops = 2 if est_min >= 110.0 else (1 if est_min >= 55.0 else 0)
+    stops_est = max(mandatory, min_fuel_stops)
     stint_min = est_min / (stops_est + 1)
 
-    if stint_min <= 18.0 and pit_loss < 35.0:
+    if stint_min <= 22.0 and pit_loss < 40.0:
         rec_tyre_de, rec_tyre_en = "Soft (RS)", "Soft (RS)"
         b_tyre_de, b_tyre_en = "Medium (RM)", "Medium (RM)"
         c_tyre_de, c_tyre_en = "Hard (RH)", "Hard (RH)"
-    elif stint_min >= 40.0 or (stint_min >= 32.0 and pit_loss >= 35.0):
+    elif stint_min > 36.0 or (stint_min > 30.0 and pit_loss >= 38.0):
         rec_tyre_de, rec_tyre_en = "Hard (RH)", "Hard (RH)"
         b_tyre_de, b_tyre_en = "Medium (RM)", "Medium (RM)"
         c_tyre_de, c_tyre_en = "Soft (RS)", "Soft (RS)"
