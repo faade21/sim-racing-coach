@@ -163,7 +163,7 @@ class RaceStrategyState(BaseModel):
     stint_base_lap_s: Optional[float] = None
     tyre_deg_delta_s: float = 0.0
     tyre_deg_rate_s_per_lap: float = 0.0
-    tyre_deg_status: Literal["unknown", "fresh", "gradual", "cliff"] = "unknown"
+    tyre_deg_status: Literal["unknown", "fresh", "improving", "gradual", "cliff"] = "unknown"
     filtered_outliers_count: int = 0
     last_lap_incident_tag: str = ""
     change_tyres_recommended: bool = False
@@ -272,6 +272,7 @@ class RaceStrategyEngine:
         self._race_start_announced: bool = False
         self._race_start_mono: float = 0.0
         self._race_start_position: int = 0
+        self._race_start_pos1_since_mono: float = 0.0
         self._race_finish_announced: bool = False
         self._lap1_summary_done: bool = False
         self._stable_position: int = 0
@@ -706,6 +707,7 @@ class RaceStrategyEngine:
         self._race_start_announced = False
         self._race_start_mono = 0.0
         self._race_start_position = 0
+        self._race_start_pos1_since_mono = 0.0
         self._race_finish_announced = False
         self._lap1_summary_done = False
         self._stable_position = 0
@@ -758,10 +760,13 @@ class RaceStrategyEngine:
 
         self.reset_pit_confirm_on_pit_exit()
 
-    def _compute_pace_degradation(self) -> tuple[int, Optional[float], float, float, Literal["unknown", "fresh", "gradual", "cliff"]]:
+    def _compute_pace_degradation(
+        self,
+    ) -> tuple[int, Optional[float], float, float, Literal["unknown", "fresh", "improving", "gradual", "cliff"]]:
         """
         Estimates tyre degradation purely from stint lap-time progression (ideal for GT7 where
-        tyre wear telemetry is unavailable). Filters out single-lap traffic/spin outliers.
+        tyre wear telemetry is unavailable). Filters out single-lap traffic/spin outliers and detects
+        improving/drying tracks so lap-time-based wear estimation pauses instead of showing +0.00s.
         """
         n = len(self._stint_lap_times)
         if n == 0:
@@ -769,34 +774,44 @@ class RaceStrategyEngine:
         if n < 3:
             return (n, round(min(self._stint_lap_times), 3), 0.0, 0.0, "fresh")
 
-        # Stint fresh-tyre baseline = fastest lap in the opening 4 laps of the stint
-        opening = self._stint_lap_times[: min(4, n)]
-        base_s = min(opening)
-        base_idx = self._stint_lap_times.index(base_s)
+        # True stint best lap (updates dynamically when track is drying or driver settles in)
+        best_s = min(self._stint_lap_times)
+        best_idx = self._stint_lap_times.index(best_s)
+        opening_cnt = min(2, n)
+        opening_avg = sum(self._stint_lap_times[:opening_cnt]) / opening_cnt
 
         # Look at last 2-3 laps, filtering single-lap spin/traffic spikes (> +4.5s) unless persistent
         tail = self._stint_lap_times[-3:]
-        clean_tail = [t for t in tail if t <= base_s + 4.5]
+        clean_tail = [t for t in tail if t <= best_s + 4.5]
         if not clean_tail:
-            # All recent laps are >4.5s slower -> extreme tyre cliff or rain
             clean_tail = tail[-2:]
 
         recent_avg = sum(clean_tail) / len(clean_tail)
-        deg_delta = max(0.0, recent_avg - base_s)
-        laps_since_best = max(1, (n - 1) - base_idx)
-        deg_rate = deg_delta / laps_since_best
+        overall_delta = recent_avg - opening_avg  # negative = getting faster (drying track / track evolution)
+        overall_rate = overall_delta / max(1, n - 1)
+        laps_since_best = (n - 1) - best_idx
 
+        # Check for genuine post-peak tyre cliff (requires 2 consecutive worsening laps >= +0.85s off best)
         last_two = self._stint_lap_times[-2:]
-        persistent_cliff = len(last_two) == 2 and all(t >= base_s + 0.85 for t in last_two)
+        worsening_tail = len(last_two) == 2 and last_two[1] >= last_two[0] - 0.15
+        persistent_cliff = len(last_two) == 2 and all(t >= best_s + 0.85 for t in last_two) and worsening_tail
+        deg_from_best = max(0.0, recent_avg - best_s)
 
-        if deg_delta >= 1.1 and persistent_cliff:
-            status: Literal["unknown", "fresh", "gradual", "cliff"] = "cliff"
-        elif deg_delta >= 0.4:
-            status = "gradual"
+        if laps_since_best >= 2 and deg_from_best >= 1.1 and persistent_cliff:
+            deg_rate = deg_from_best / max(1, laps_since_best)
+            return (n, round(best_s, 3), round(deg_from_best, 2), round(deg_rate, 2), "cliff")
+
+        # Detect improving / drying track: recent pace is clearly faster than stint opening
+        if overall_delta <= -1.2 or overall_rate <= -0.35:
+            return (n, round(best_s, 3), round(overall_delta, 2), round(overall_rate, 2), "improving")
+
+        deg_rate = deg_from_best / max(1, laps_since_best) if laps_since_best > 0 else 0.0
+        if laps_since_best >= 2 and deg_from_best >= 0.4:
+            status: Literal["unknown", "fresh", "improving", "gradual", "cliff"] = "gradual"
         else:
             status = "fresh"
 
-        return (n, round(base_s, 3), round(deg_delta, 2), round(deg_rate, 2), status)
+        return (n, round(best_s, 3), round(deg_from_best, 2), round(deg_rate, 2), status)
 
     def process_live_frame(self, frame: TelemetryFrame) -> Optional[RaceAlert]:
         # Ignore empty GT7 pause/menu frames (fuel=0, max_fuel=0, speed=0) so Pitwall values stay frozen while paused!
@@ -1245,6 +1260,8 @@ class RaceStrategyEngine:
             return None
 
         # 2. Race Start motivation (Lap 1 rolling/standing start, once per race)
+        # Guard against GT7 sending a transient position=1 on the very first rolling-start frames
+        # before the real grid position settles (wait 2.0s when position==1 at lap start with opponents).
         if (
             not self._race_start_announced
             and frame.current_lap == 1
@@ -1253,29 +1270,39 @@ class RaceStrategyEngine:
             and frame.speed_kmh >= 25.0
             and not frame.flag_checkered
         ):
-            self._race_start_announced = True
-            self._race_start_mono = now
-            self._race_start_position = frame.position
-            self._stable_position = frame.position
-            pos_str = format_position_speech(frame.position, eff_lang) if frame.position > 0 else ""
-            if is_de:
-                pos_prefix = f"Start von {pos_str}. " if pos_str else ""
-                script = f"Grüne Flagge — gutes Rennen! {pos_prefix}Sauber durch Kurve eins und Reifen auf Temperatur bringen."
-                title = f"Rennstart ({pos_str})" if pos_str else "Rennstart — Grüne Flagge"
+            wait_pos1_settle = False
+            if frame.position == 1 and frame.opponents_count >= 2 and frame.current_lap_time_s < 4.0:
+                if self._race_start_pos1_since_mono == 0.0:
+                    self._race_start_pos1_since_mono = now
+                if (now - self._race_start_pos1_since_mono) < 2.0:
+                    wait_pos1_settle = True
             else:
-                pos_prefix = f"Starting {pos_str}. " if pos_str else ""
-                script = f"Green flag — have a great race! {pos_prefix}Keep it clean through Turn 1 and bring the tyres in."
-                title = f"Race Start ({pos_str})" if pos_str else "Race Start — Green Flag"
-            return self._record_alert(
-                RaceAlert(
-                    timestamp=_utc_hhmmss(),
-                    kind="RACE_START",
-                    severity="info",
-                    title=title,
-                    radio_script=script,
-                    urgent=False,
+                self._race_start_pos1_since_mono = 0.0
+
+            if not wait_pos1_settle:
+                self._race_start_announced = True
+                self._race_start_mono = now
+                self._race_start_position = frame.position
+                self._stable_position = frame.position
+                pos_str = format_position_speech(frame.position, eff_lang) if frame.position > 0 else ""
+                if is_de:
+                    pos_prefix = f"Start von {pos_str}. " if pos_str else ""
+                    script = f"Grüne Flagge — gutes Rennen! {pos_prefix}Sauber durch Kurve eins und Reifen auf Temperatur bringen."
+                    title = f"Rennstart ({pos_str})" if pos_str else "Rennstart — Grüne Flagge"
+                else:
+                    pos_prefix = f"Starting {pos_str}. " if pos_str else ""
+                    script = f"Green flag — have a great race! {pos_prefix}Keep it clean through Turn 1 and bring the tyres in."
+                    title = f"Race Start ({pos_str})" if pos_str else "Race Start — Green Flag"
+                return self._record_alert(
+                    RaceAlert(
+                        timestamp=_utc_hhmmss(),
+                        kind="RACE_START",
+                        severity="info",
+                        title=title,
+                        radio_script=script,
+                        urgent=False,
+                    )
                 )
-            )
 
         # 3. Weather / Rain Crossover callout (persistence-hysteresis guarded; never on opening 45s or final 2 laps!)
         weather_info = self._compute_weather_and_crossover(frame, is_de=is_de)
@@ -2532,6 +2559,11 @@ class RaceStrategyEngine:
                 )
             )
 
+        weather_info = self._compute_weather_and_crossover(f, is_de=is_de)
+        eff_compound_key, assumed_on_pit = self._resolve_effective_compound_key()
+        display_tyre_compound = f.tyre_compound or _TYRE_COMPOUND_LABELS.get(eff_compound_key, "")
+        is_wet_conditions = weather_info["weather_condition"] != "dry"
+
         stint_laps, stint_base_lap_s, tyre_deg_delta_s, tyre_deg_rate, tyre_deg_status = (
             self._compute_pace_degradation()
         )
@@ -2553,6 +2585,19 @@ class RaceStrategyEngine:
                     if is_de
                     else f"Tyre change RECOMMENDED ({', '.join(tyre_reasons[:2])} — wear estimated via lap times)."
                 )
+            elif tyre_deg_status == "improving":
+                if is_wet_conditions:
+                    tyre_rec = (
+                        f"Strecke trocknet ab / Grip steigt ({tyre_deg_rate:.2f}s/R schneller) — Verschleiß via Rundenzeit pausiert."
+                        if is_de
+                        else f"Track drying / grip improving ({tyre_deg_rate:.2f}s/lap quicker) — lap-time wear estimate paused."
+                    )
+                else:
+                    tyre_rec = (
+                        f"Pace wird schneller ({tyre_deg_rate:.2f}s/R Trend) — Reifen aktuell ohne erkennbaren Abbau."
+                        if is_de
+                        else f"Pace improving ({tyre_deg_rate:.2f}s/lap trend) — no tyre degradation visible yet."
+                    )
             elif tyre_deg_status == "gradual":
                 tyre_rec = (
                     f"Reifen bauen spürbar ab (+{tyre_deg_delta_s:.2f}s/R seit Stint-Basis • ~{tyre_deg_rate:.2f}s/R Verlust)."
@@ -2583,10 +2628,6 @@ class RaceStrategyEngine:
                 if is_de
                 else "Tyres in optimal window — fuel-only Splash & Dash is sufficient."
             )
-
-        weather_info = self._compute_weather_and_crossover(f, is_de=is_de)
-        eff_compound_key, assumed_on_pit = self._resolve_effective_compound_key()
-        display_tyre_compound = f.tyre_compound or _TYRE_COMPOUND_LABELS.get(eff_compound_key, "")
 
         return RaceStrategyState(
             active_mode=active_mode,

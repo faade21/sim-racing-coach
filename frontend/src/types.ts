@@ -468,7 +468,7 @@ export interface RaceStrategyState {
   stint_base_lap_s?: number | null
   tyre_deg_delta_s?: number
   tyre_deg_rate_s_per_lap?: number
-  tyre_deg_status?: 'unknown' | 'fresh' | 'gradual' | 'cliff'
+  tyre_deg_status?: 'unknown' | 'fresh' | 'improving' | 'gradual' | 'cliff'
   filtered_outliers_count?: number
   last_lap_incident_tag?: string
   change_tyres_recommended: boolean

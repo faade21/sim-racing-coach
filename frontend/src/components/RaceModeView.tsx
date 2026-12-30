@@ -934,10 +934,20 @@ export const RaceModeView: React.FC<Props> = ({
               </span>
               <span className="font-mono text-slate-200">
                 {(state.stint_laps ?? 0) >= 3
-                  ? tr(
-                      `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/R vs Basis (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R Abbau)`,
-                      `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/lap vs base (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/lap drop)`
-                    )
+                  ? state.tyre_deg_status === 'improving'
+                    ? state.weather_condition && state.weather_condition !== 'dry'
+                      ? tr(
+                          `Strecke trocknet ab (${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R schneller) — Verschleißmessung pausiert`,
+                          `Track drying (${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/lap quicker) — wear estimate paused`
+                        )
+                      : tr(
+                          `Pace steigt (${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R schneller vs Start)`,
+                          `Pace improving (${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/lap quicker vs start)`
+                        )
+                    : tr(
+                        `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/R vs Basis (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/R Abbau)`,
+                        `+${(state.tyre_deg_delta_s ?? 0).toFixed(2)}s/lap vs base (~+${(state.tyre_deg_rate_s_per_lap ?? 0).toFixed(2)}s/lap drop)`
+                      )
                   : tr('Sammelt Stint-Basispace (ab Runde 3)', 'Collecting stint baseline (from lap 3)')}
               </span>
               {(state.filtered_outliers_count ?? 0) > 0 && (
@@ -955,18 +965,24 @@ export const RaceModeView: React.FC<Props> = ({
                   ? 'bg-rose-500/20 text-rose-300 border border-rose-500/50'
                   : state.tyre_deg_status === 'gradual'
                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                    : state.tyre_deg_status === 'fresh'
-                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
-                      : 'bg-carbon-800 text-slate-400 border border-carbon-700'
+                    : state.tyre_deg_status === 'improving'
+                      ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-400/50'
+                      : state.tyre_deg_status === 'fresh'
+                        ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/40'
+                        : 'bg-carbon-800 text-slate-400 border border-carbon-700'
               }`}
             >
               {state.tyre_deg_status === 'cliff'
                 ? tr('REIFEN-CLIFF!', 'TYRE CLIFF!')
                 : state.tyre_deg_status === 'gradual'
                   ? tr('BAUT AB', 'DEGRADING')
-                  : state.tyre_deg_status === 'fresh'
-                    ? tr('FRISCH / STABIL', 'FRESH / STABLE')
-                    : tr('ERMITTLE', 'MEASURING')}
+                  : state.tyre_deg_status === 'improving'
+                    ? state.weather_condition && state.weather_condition !== 'dry'
+                      ? tr('TROCKNET AB', 'TRACK DRYING')
+                      : tr('PACE STEIGT', 'IMPROVING')
+                    : state.tyre_deg_status === 'fresh'
+                      ? tr('FRISCH / STABIL', 'FRESH / STABLE')
+                      : tr('ERMITTLE', 'MEASURING')}
             </span>
           </div>
         </div>

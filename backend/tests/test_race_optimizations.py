@@ -622,3 +622,63 @@ def test_dry_compounds_and_combined_pit_stop_tyre_auto_selection_with_manual_tru
     assert st_protected.effective_tyre_compound == "hard"
     assert st_protected.tyre_compound == "Hard (RH)"
     assert st_protected.tyre_compound_assumed_on_pit is False
+
+
+def test_drying_track_pace_improvement_pauses_wear_and_gt7_start_pos1_settles(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    # 1. Session #43 drying-track lap progression (115.3 -> 104.5 -> 107.0 -> 105.7) MUST report 'improving'
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race", weather_override="damp", tyre_compound_override="inter"))
+    eng._last_frame = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=7,
+        completed_laps=6,
+        tyre_wear_fl=0.0,
+        tyre_wear_fr=0.0,
+        tyre_wear_rl=0.0,
+        tyre_wear_rr=0.0,
+    )
+    eng._last_frame_mono = time.monotonic()
+    eng._stint_lap_times = [115.3, 111.752, 110.042, 107.281, 104.474, 106.96, 105.671]
+
+    st_dry = eng.get_state(lang="de")
+    assert st_dry.tyre_deg_status == "improving"
+    assert st_dry.tyre_deg_delta_s < -5.0
+    assert st_dry.tyre_deg_rate_s_per_lap < -0.5
+    assert "trocknet ab" in st_dry.tyre_recommendation
+
+    # Once tyres genuinely fall off AFTER the true stint best (104.474 -> 106.2 -> 107.5), cliff still triggers!
+    eng._stint_lap_times.extend([106.2, 107.5])
+    st_cliff = eng.get_state(lang="de")
+    assert st_cliff.tyre_deg_status == "cliff"
+    assert st_cliff.stint_base_lap_s == 104.474
+
+    # 2. GT7 transient position=1 glitch on rolling start waits 2s so true grid position (Platz 6) is announced!
+    eng2 = RaceStrategyEngine()
+    eng2.update_config(RaceConfigUpdate(mode="race"))
+    f_glitch = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=1,
+        completed_laps=0,
+        current_lap_time_s=0.4,
+        position=1,
+        opponents_count=16,
+        speed_kmh=90.0,
+    )
+    assert eng2.process_live_frame(f_glitch) is None  # Waits instead of announcing false "Platz 1"
+
+    f_real = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=1,
+        completed_laps=0,
+        current_lap_time_s=1.0,
+        position=6,
+        opponents_count=16,
+        speed_kmh=105.0,
+    )
+    start_alert = eng2.process_live_frame(f_real)
+    assert start_alert is not None and start_alert.kind == "RACE_START"
+    assert "Platz 6" in start_alert.radio_script
