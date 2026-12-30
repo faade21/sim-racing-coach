@@ -504,6 +504,7 @@ export interface RaceStrategyState {
   last_tactical_updated_at: string
   selected_plan_code?: string
   selected_plan_title?: string
+  tactical_sanity_checking?: boolean
 }
 
 export interface StrategyVariant {

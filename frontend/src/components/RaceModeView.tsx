@@ -1085,10 +1085,12 @@ export const RaceModeView: React.FC<Props> = ({
                     ? tr('AUTO-BETRIEB AKTIV (HANDS-FREE)', 'AUTO MODE ACTIVE (HANDS-FREE)')
                     : tr('AUTO AUS', 'AUTO OFF')}
                 </span>
-                {(loadingTactics || recomputingTactics) && (
+                {(loadingTactics || recomputingTactics || state.tactical_sanity_checking) && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-400/40">
                     <Loader2 className="w-3 h-3 animate-spin" />
-                    {tr('Aktualisiere Plan...', 'Recalculating...')}
+                    {state.tactical_sanity_checking
+                      ? tr('KI prüft Strategie…', 'AI sanity check…')
+                      : tr('Aktualisiere Plan...', 'Recalculating...')}
                   </span>
                 )}
               </div>

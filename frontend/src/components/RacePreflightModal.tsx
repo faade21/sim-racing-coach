@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { CheckCircle2, Flag, Fuel, Gamepad2, MapPin, Play, Radio, Search, Timer, Wrench, X } from 'lucide-react'
+import { CheckCircle2, CloudRain, Flag, Fuel, Gamepad2, MapPin, Play, Radio, Search, Timer, Wrench, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
 import type { RaceConfig, RaceTrackOption } from '../types'
@@ -84,6 +84,13 @@ export const RacePreflightModal: React.FC<Props> = ({
   const [mandatoryTyreChange, setMandatoryTyreChange] = useState<boolean>(Boolean(config.mandatory_tyre_change))
   const [pitLoss, setPitLoss] = useState<number>(config.pit_stop_loss_s ?? 30)
   const [safetyMargin, setSafetyMargin] = useState<number>(config.safety_margin_laps ?? 1.0)
+  const [startWeather, setStartWeather] = useState<'dry' | 'wet' | 'heavy_rain'>(() =>
+    config.tyre_compound_override === 'wet'
+      ? 'heavy_rain'
+      : config.tyre_compound_override === 'inter'
+        ? 'wet'
+        : 'dry'
+  )
   const [trackName, setTrackName] = useState<string>(config.preflight_track_name || '')
   const [trackLengthM, setTrackLengthM] = useState<number>(config.preflight_track_length_m || 0)
   const [trackQuery, setTrackQuery] = useState<string>('')
@@ -104,6 +111,13 @@ export const RacePreflightModal: React.FC<Props> = ({
       setMandatoryTyreChange(Boolean(config.mandatory_tyre_change))
       setPitLoss(config.pit_stop_loss_s ?? 30)
       setSafetyMargin(config.safety_margin_laps ?? 1.0)
+      setStartWeather(
+        config.tyre_compound_override === 'wet'
+          ? 'heavy_rain'
+          : config.tyre_compound_override === 'inter'
+            ? 'wet'
+            : 'dry'
+      )
       setTrackName(config.preflight_track_name || '')
       setTrackLengthM(config.preflight_track_length_m || 0)
       setTrackQuery('')
@@ -142,6 +156,37 @@ export const RacePreflightModal: React.FC<Props> = ({
     const earlyMin = Math.max(8, Math.round(estMin * 0.32))
     const midMin = Math.max(10, Math.round(estMin * 0.5))
     const lateMin = Math.max(12, Math.round(estMin * 0.68))
+
+    if (startWeather === 'wet' || startWeather === 'heavy_rain') {
+      const wetKey: TyreCompoundKey = startWeather === 'heavy_rain' ? 'wet' : 'inter'
+      const sLbl = wetKey === 'wet' ? 'Wet (W)' : 'Inter (IM)'
+      return [
+        {
+          code: 'Plan A',
+          recommended: true,
+          startTyre: wetKey,
+          title: tr(`Regen-Start (${sLbl} → Slicks)`, `Wet Start (${sLbl} → Slicks)`),
+          window: tr('Bei Crossover (~15% Nässe)', 'At crossover (~15% wet)'),
+          stint: `${sLbl} → RM / RS`,
+        },
+        {
+          code: 'Plan B',
+          recommended: false,
+          startTyre: wetKey,
+          title: tr(`Durchgehend Nass (${sLbl})`, `Stay Wet (${sLbl})`),
+          window: stopsEst >= 1 ? tr('Rennmitte / Tankfenster', 'Mid-race / fuel window') : tr('Kein Stopp', 'No stop'),
+          stint: `${sLbl} → ${sLbl}`,
+        },
+        {
+          code: 'Plan C',
+          recommended: false,
+          startTyre: wetKey,
+          title: tr('Früher Risiko-Undercut Slicks', 'Early Slick Undercut'),
+          window: tr('Erste trockene Linie', 'First drying line'),
+          stint: `${sLbl} → RS / RM`,
+        },
+      ]
+    }
 
     const autoRec: 'soft' | 'medium' | 'hard' =
       stintMin <= 22 && pitLoss < 40
@@ -235,13 +280,12 @@ export const RacePreflightModal: React.FC<Props> = ({
         stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
       },
     ]
-  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, tr])
+  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, startWeather, tr])
 
-  // Keep GT7 starting tyre live-synced when race parameters (laps/time/stops/pit loss) change,
-  // unless the driver explicitly picked a manual tyre override (e.g. IM/W for wet start).
+  // Keep GT7 starting tyre live-synced when race parameters (laps/time/stops/pit loss/start weather) change,
+  // unless the driver explicitly picked a manual tyre override in Step 4.
   useEffect(() => {
     if (!open || !isGt7 || tyreManuallyPickedRef.current) return
-    if (startTyre === 'inter' || startTyre === 'wet') return
     const activePlan = preflightPlans.find((p) => p.code === chosenPlanCode) || preflightPlans[0]
     if (activePlan && startTyre !== activePlan.startTyre) {
       setStartTyre(activePlan.startTyre)
@@ -274,6 +318,7 @@ export const RacePreflightModal: React.FC<Props> = ({
           mandatory_tyre_change: mandatoryTyreChange,
           pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
           safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
+          weather_override: 'auto',
           preflight_track_name: isGt7 ? trackName : '',
           preflight_track_length_m: isGt7 ? trackLengthM : 0,
         },
@@ -634,6 +679,37 @@ export const RacePreflightModal: React.FC<Props> = ({
                 />
               </div>
             </div>
+            <div className="pt-1 border-t border-carbon-800/80 flex flex-wrap items-center justify-between gap-2">
+              <div className="text-[10px] uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                <CloudRain className="w-3.5 h-3.5 text-cyan-400" />
+                {tr('Start-Wetter', 'Start Weather')}
+              </div>
+              <div className="inline-flex rounded-lg bg-carbon-900 border border-carbon-700 p-0.5 text-[11px] gap-0.5">
+                {(
+                  [
+                    { id: 'dry', label: tr('Trocken', 'Dry') },
+                    { id: 'wet', label: tr('Regen (IM)', 'Rain (IM)') },
+                    { id: 'heavy_rain', label: tr('Starkregen (W)', 'Heavy Rain (W)') },
+                  ] as const
+                ).map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => {
+                      setStartWeather(w.id)
+                      tyreManuallyPickedRef.current = false
+                    }}
+                    className={`px-2.5 py-1 rounded-md border transition ${
+                      startWeather === w.id
+                        ? activePillCls
+                        : 'border-transparent text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    {w.label}
+                  </button>
+                ))}
+              </div>
+            </div>
             {mandatoryStops > 0 && (
               <label className="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none pt-1">
                 <input
@@ -718,7 +794,11 @@ export const RacePreflightModal: React.FC<Props> = ({
                 ? 'Soft (RS)'
                 : recKey === 'hard'
                   ? 'Hard (RH)'
-                  : 'Medium (RM)'
+                  : recKey === 'inter'
+                    ? 'Inter (IM)'
+                    : recKey === 'wet'
+                      ? 'Wet (W)'
+                      : 'Medium (RM)'
             return (
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">

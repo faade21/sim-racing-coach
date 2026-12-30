@@ -1009,7 +1009,7 @@ class TacticalAdvisorService:
         AND the track is known (either live from ACC/iRacing/LMU or selected in GT7 Preflight).
         """
         track_name = (state.track_name or state.config.preflight_track_name or "").strip()
-        if not self.coach.is_configured or not track_name:
+        if not settings.has_valid_ai_key() or not track_name:
             return None
         eff_lang = settings.get_language(lang)
         is_de = eff_lang == "de"

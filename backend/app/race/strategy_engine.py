@@ -205,6 +205,7 @@ class RaceStrategyState(BaseModel):
     last_tactical_updated_at: str = ""
     selected_plan_code: str = ""
     selected_plan_title: str = ""
+    tactical_sanity_checking: bool = False
 
 
 def _utc_hhmmss() -> str:
@@ -260,6 +261,7 @@ class RaceStrategyEngine:
         self._last_recommended_plan: str = ""
         self._selected_plan_code: str = ""
         self._selected_plan_title: str = ""
+        self._tactical_sanity_checking: bool = False
         self._initial_plan_done: bool = False
         self._pit_window_plan_done: bool = False
         self._last_tactic_lap: int = 0
@@ -332,6 +334,9 @@ class RaceStrategyEngine:
         self._last_tactical_updated_at = _utc_hhmmss()
         self._tactic_cooldown_mono = time.monotonic()
         return changed
+
+    def set_tactical_sanity_checking(self, active: bool) -> None:
+        self._tactical_sanity_checking = bool(active)
 
     def select_tactical_plan(
         self,
@@ -2540,6 +2545,7 @@ class RaceStrategyEngine:
                 last_tactical_updated_at=self._last_tactical_updated_at,
                 selected_plan_code=self._selected_plan_code,
                 selected_plan_title=self._selected_plan_title,
+                tactical_sanity_checking=self._tactical_sanity_checking,
             )
 
         # Effective fuel level (resilient against transient fuel=0 during GT7 pause!)
@@ -3067,4 +3073,5 @@ class RaceStrategyEngine:
             last_tactical_updated_at=self._last_tactical_updated_at,
             selected_plan_code=self._selected_plan_code,
             selected_plan_title=self._selected_plan_title,
+            tactical_sanity_checking=self._tactical_sanity_checking,
         )

@@ -1326,9 +1326,11 @@ def build_api_router(
                 # Non-blocking AI sanity check in background if Pre-Race Briefing + AI key + known track!
                 if (
                     plan.model_used == "pre-race-briefing"
-                    and tactical_advisor.coach.is_configured
+                    and settings.has_valid_ai_key()
                     and (st.track_name or st.config.preflight_track_name)
                 ):
+                    race.set_tactical_sanity_checking(True)
+                    st = race.get_state(lang=eff_lang)
                     st_snapshot = st
 
                     async def _bg_pre_race_ai_check() -> None:
@@ -1345,12 +1347,14 @@ def build_api_router(
                                     else f"AI Pre-Race Sanity Check ({st_snapshot.track_name or st_snapshot.config.preflight_track_name})"
                                 )
                                 race.set_tactical_plan(ai_plan.model_dump(), trigger_reason=ai_reason)
-                        except Exception:
-                            pass
+                        except Exception as exc:
+                            logger.warning("Pre-Race AI sanity check failed: %s", exc)
+                        finally:
+                            race.set_tactical_sanity_checking(False)
 
                     asyncio.create_task(_bg_pre_race_ai_check())
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Immediate tactical plan recalculation failed: %s", exc)
         return st
 
     @router.post("/race/pit-confirm")
