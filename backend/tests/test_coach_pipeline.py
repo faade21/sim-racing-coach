@@ -551,7 +551,10 @@ def test_instant_wheel_udp_commands_in_standby(tmp_path: Path, monkeypatch):
     assert st.radio_muted_by_wheel is True
     assert st.wheel_event_id == 1
     assert st.wheel_event_kind == "toggle_radio_mute"
-    assert "stummgeschaltet" in st.wheel_event_message
+    assert "muted" in st.wheel_event_message.lower() or "stumm" in st.wheel_event_message.lower()
+    queued_ack = receiver._command_queue.get_nowait()
+    assert queued_ack["command"] == "toggle_radio_mute"
+    assert queued_ack["alert"].kind == "WHEEL_RADIO_MUTED"
 
     # 2. Instant RequestStrategyUpdate in Standby -> queues callback & prevents duplicate trigger
     receiver.handle_datagram(

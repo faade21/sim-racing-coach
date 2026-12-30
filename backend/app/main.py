@@ -140,8 +140,16 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             lang = settings.get_language()
             voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
-            # 0-ms local audio cache for fixed recurring flag & stay-out alerts (zero API latency & cost!)
-            cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE", "STAY_OUT", "PIT_EXIT_REMINDER"}
+            # 0-ms local audio cache for fixed recurring flag, stay-out & wheel mute ack alerts (zero API latency & cost!)
+            cacheable_flags = {
+                "FLAG_YELLOW",
+                "FLAG_FCY",
+                "FLAG_WHITE",
+                "STAY_OUT",
+                "PIT_EXIT_REMINDER",
+                "WHEEL_RADIO_MUTED",
+                "WHEEL_RADIO_UNMUTED",
+            }
             if alert.kind in cacheable_flags:
                 stem = f"cached_{alert.kind.lower()}_{lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
                 cached_wav = settings.audio_dir / f"{stem}.wav"

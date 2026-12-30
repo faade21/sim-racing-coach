@@ -1482,7 +1482,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
                     ) : (
                       <VolumeX className="w-4 h-4 text-slate-400 shrink-0" />
                     )}
-                    {tr('Boxenfunk nach Runde', 'Post-Lap Pit Radio')}
+                    {tr('Boxenfunk (Training & Rennen)', 'Pit Radio (Practice & Race)')}
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border ${
@@ -1723,6 +1723,9 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             geminiConfigured={Boolean(live?.gemini_configured)}
             canEdit={canEdit}
             activeRigDriver={activeRigDriver}
+            radioEnabled={Boolean(live?.radio_enabled)}
+            radioMutedByWheel={Boolean(live?.radio_muted_by_wheel)}
+            onToggleRadio={handleToggleRadio}
             onOpenDriverSwitcher={() => canEdit && setShowDriverMenu(true)}
           />
         </div>

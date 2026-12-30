@@ -190,22 +190,59 @@ class TelemetryUDPReceiver:
             self._wheel_radio_muted = muted
 
             if cmd == "toggle_radio_mute":
-                msg = (
-                    "Lenkrad: Boxenfunk stummgeschaltet"
-                    if muted
-                    else "Lenkrad: Boxenfunk wieder aktiv"
-                )
+                is_de = settings.get_language() == "de"
+                if muted:
+                    msg = (
+                        "Lenkrad: Boxenfunk stumm — du bist auf dich allein gestellt."
+                        if is_de
+                        else "Wheel: Pit radio muted — you're on your own."
+                    )
+                    script = (
+                        "Verstanden, Funkstille — du bist auf dich allein gestellt."
+                        if is_de
+                        else "Copy, radio off — you're on your own."
+                    )
+                else:
+                    msg = (
+                        "Lenkrad: Boxenfunk aktiv — die Box ist für dich da."
+                        if is_de
+                        else "Wheel: Pit radio active — pitwall is with you."
+                    )
+                    script = (
+                        "Boxenfunk wieder aktiv — die Box ist für dich da."
+                        if is_de
+                        else "Pit radio back online — pitwall is with you."
+                    )
                 self._record_wheel_event("toggle_radio_mute", msg)
                 self.send_simhub_feedback(tip=None, delta=None)
+                ack_alert = RaceAlert(
+                    timestamp=time.strftime("%H:%M:%S"),
+                    kind="WHEEL_RADIO_MUTED" if muted else "WHEEL_RADIO_UNMUTED",
+                    severity="info",
+                    title=msg,
+                    radio_script=script,
+                    urgent=True,
+                )
+                if self._command_queue.full():
+                    try:
+                        self._command_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        pass
+                self._command_queue.put_nowait(
+                    {"command": "toggle_radio_mute", "radio_muted": muted, "alert": ack_alert}
+                )
             elif cmd == "request_strategy_update":
                 if self.race_engine is not None and not self.race_engine.is_race_mode_active():
                     logger.debug("Ignored wheel request_strategy_update in practice/analysis mode.")
                     return
                 if self.race_engine is not None:
                     self.race_engine.mark_strategy_seq(seq)
+                is_de = settings.get_language() == "de"
                 self._record_wheel_event(
                     "request_strategy_update",
-                    "Lenkrad: KI-Strategie-Update (Plan A/B/C) ausgelöst",
+                    "Lenkrad: KI-Strategie-Update (Plan A/B/C) ausgelöst"
+                    if is_de
+                    else "Wheel: AI Strategy Update (Plan A/B/C) triggered",
                 )
                 self.send_simhub_feedback(tip=None, delta=None)
                 if self._command_queue.full():
@@ -320,6 +357,12 @@ class TelemetryUDPReceiver:
                     alert = cmd.get("alert")
                     if alert is not None:
                         await self.on_urgent_race_alert(alert, bool(cmd.get("radio_muted", False)))
+                elif cmd.get("command") == "toggle_radio_mute" and self.on_urgent_race_alert is not None:
+                    alert = cmd.get("alert")
+                    if alert is not None:
+                        # Pass radio_muted_by_wheel=False so the mute/unmute confirmation plays once
+                        # (still respects Master receiver.radio_enabled == False!).
+                        await self.on_urgent_race_alert(alert, False)
             except Exception as exc:
                 logger.exception("Error handling instant wheel command: %s", exc)
 

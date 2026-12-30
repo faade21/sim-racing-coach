@@ -15,6 +15,7 @@ import {
   Sparkles,
   Timer,
   Volume2,
+  VolumeX,
   Wrench,
 } from 'lucide-react'
 import { api, getAuthToken } from '../api'
@@ -25,6 +26,9 @@ interface Props {
   geminiConfigured: boolean
   canEdit: boolean
   activeRigDriver: string
+  radioEnabled: boolean
+  radioMutedByWheel: boolean
+  onToggleRadio?: () => void
   onOpenDriverSwitcher?: () => void
 }
 
@@ -76,6 +80,9 @@ export const RaceModeView: React.FC<Props> = ({
   geminiConfigured,
   canEdit,
   activeRigDriver,
+  radioEnabled,
+  radioMutedByWheel,
+  onToggleRadio,
   onOpenDriverSwitcher,
 }) => {
   const { lang, isDe, tr } = useI18n()
@@ -270,17 +277,53 @@ export const RaceModeView: React.FC<Props> = ({
             {flagInfo.label}
           </div>
 
-          <span
-            className={`px-2 py-1 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
-              state.active_mode === 'race'
-                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                : 'bg-rose-500/20 text-rose-300 border-rose-500/50'
-            }`}
-          >
-            {state.active_mode === 'race'
-              ? tr('RENN-FUNK AKTIV', 'RACE RADIO ACTIVE')
-              : tr('TRAININGS-MODUS', 'PRACTICE MODE')}
-          </span>
+          {state.active_mode !== 'race' ? (
+            <span className="px-2 py-1 rounded text-[10px] font-extrabold uppercase tracking-wider border bg-rose-500/20 text-rose-300 border-rose-500/50">
+              {tr('TRAININGS-MODUS', 'PRACTICE MODE')}
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={!canEdit || !onToggleRadio}
+              onClick={() => canEdit && onToggleRadio?.()}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-extrabold uppercase tracking-wider border transition ${
+                !radioEnabled
+                  ? 'bg-carbon-800 text-slate-400 border-carbon-600 hover:border-cyan-400/70 hover:text-slate-200'
+                  : radioMutedByWheel
+                    ? 'bg-amber-500/15 text-amber-300 border-amber-500/45 hover:border-amber-400'
+                    : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/45 hover:border-emerald-400'
+              } disabled:cursor-default`}
+              title={
+                !radioEnabled
+                  ? tr(
+                      'Boxenfunk ist AUS (Master-Schalter) — klicken zum Einschalten',
+                      'Pit radio is OFF (master switch) — click to enable'
+                    )
+                  : radioMutedByWheel
+                    ? tr(
+                        'Am Lenkrad stummgeschaltet (ToggleRadioMute) — klicken um Master-Schalter auszuschalten',
+                        'Muted on steering wheel (ToggleRadioMute) — click to toggle master switch'
+                      )
+                    : tr(
+                        'Renn-Funk ist EIN — klicken zum Ausschalten (synchron mit Menü)',
+                        'Race radio is ON — click to turn OFF (synced with Menu)'
+                      )
+              }
+            >
+              {radioEnabled && !radioMutedByWheel ? (
+                <Radio className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 shrink-0" />
+              )}
+              <span>
+                {!radioEnabled
+                  ? tr('RENN-FUNK: AUS', 'RACE RADIO: OFF')
+                  : radioMutedByWheel
+                    ? tr('RENN-FUNK: MUTE (LENKRAD)', 'RACE RADIO: MUTED (WHEEL)')
+                    : tr('RENN-FUNK: EIN', 'RACE RADIO: ON')}
+              </span>
+            </button>
+          )}
 
           <div className="text-xs min-w-0">
             <div className="font-bold text-slate-100 truncate">
