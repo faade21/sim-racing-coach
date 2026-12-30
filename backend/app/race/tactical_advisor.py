@@ -1046,6 +1046,9 @@ class TacticalAdvisorService:
         )
         context = {
             "track": state.track_name,
+            "track_length_m": state.config.preflight_track_length_m or None,
+            "preflight_distance_mode": state.config.distance_override_mode,
+            "preflight_distance_value": state.config.distance_override_value,
             "car": state.car_model,
             "game": state.game,
             "position": state.position,
@@ -1130,7 +1133,7 @@ class TacticalAdvisorService:
                 "Strategie-Varianten: Plan A, Plan B und Plan C (z. B. Optimal/Undercut, Konservativ/Overcut/Fuel-Save, Opportunistisch/FCY/Wetter-Crossover).\n"
                 "Strenge Regeln:\n"
                 "1. Verwende AUSSCHLIESSLICH die mathematisch berechneten Zahlen aus dem Kontext (Liter, Runden, Abstände, Pflichtstopps, Pace-Degradation, Nässe/Crossover) – erfinde keine neuen Werte.\n"
-                "2. Wenn `mandatory_stops_remaining > 0`, darfst du NIEMALS 'durchfahren ohne Stopp' empfehlen – plane den Pflichtstopp (inkl. `mandatory_tyre_change` falls true) taktisch optimal ein.\n"
+                "2. Wenn `mandatory_stops_remaining > 0`, darfst du NIEMALS 'durchfahren ohne Stopp' empfehlen – plane den Pflichtstopp (inkl. `mandatory_tyre_change` falls true) taktisch optimal ein. Wenn `mandatory_pit_stops_total == 0` und `mandatory_tyre_change == false`, erfinde KEINE Boxenstopp- oder Reifenwechsel-Pflicht — bei kurzer/mittlerer Distanz (z. B. ≤ 18 Runden oder ≤ 35 min) ist 'Ohne Stopp durchfahren' ausdrücklich eine Top-Option!\n"
                 "3. Wenn `weather_and_crossover.crossover_status` gleich `switch_to_inters`, `switch_to_wets` oder `switch_to_slicks` ist (und noch > 2 Runden offen sind): Ist `active_tyre_category` bekannt (`slick`/`inter`/`wet`), mache den Wetter-Reifenwechsel klar zu Plan A. Ist `active_tyre_category == 'unknown'` (z. B. GT7), weißt du NICHT, welche Reifen montiert sind — empfiehl dann neutral den passenden Reifentyp ('Aktuell sind Intermediates richtig — nur stoppen, falls noch auf Slicks') statt blind einen Wechsel zu fordern!\n"
                 "4. WICHTIG — Gesamtrennen-Stopp-Optimierung vs. Boxenstopp-Dauer (`pit_stop_loss_s`): Wenn `fuel_save_possible == true` (und kein dringender Regen-Crossover vorliegt), empfiehl IMMER **Plan A = Sprit sparen mit dem exakten Zielverbrauch (`fuel_target_per_lap_l` L/Runde)** und nenne den Netto-Zeitgewinn (`fuel_save_net_gain_s` s vs. `pit_stop_loss_s` s Boxenstopp)!\n"
                 "5. Wenn `wear_sensor_available == false` (z. B. GT7), bewerte den Reifenverschleiß gezielt über `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap` und `pace_degradation_status` (`fresh` / `improving` / `gradual` / `cliff`) – erfinde keine Verschleiß-Prozentwerte. Bei `improving` im Nassen trocknet die Strecke spürbar ab (Grip steigt, Verschleiß via Rundenzeit pausiert)!\n"
@@ -1166,7 +1169,7 @@ class TacticalAdvisorService:
                 "Plan A, Plan B, and Plan C (e.g. Optimal/Undercut, Conservative/Overcut/Fuel-Save, Opportunistic/FCY/Splash&Dash).\n"
                 "Strict rules:\n"
                 "1. Use ONLY the mathematically computed values from the context (liters, laps, gaps, mandatory stops, pace degradation, wetness/crossover) — never invent numbers.\n"
-                "2. If `mandatory_stops_remaining > 0`, NEVER recommend running to the end without stopping — schedule the mandatory stop (including `mandatory_tyre_change` if true) optimally.\n"
+                "2. If `mandatory_stops_remaining > 0`, NEVER recommend running to the end without stopping — schedule the mandatory stop (including `mandatory_tyre_change` if true) optimally. If `mandatory_pit_stops_total == 0` and `mandatory_tyre_change == false`, NEVER invent a mandatory stop or tyre change — for short/medium races (e.g. <= 18 laps or <= 35 min), running non-stop is a prime option!\n"
                 "3. If `weather_and_crossover.crossover_status` is `switch_to_inters`, `switch_to_wets`, or `switch_to_slicks` (with > 2 laps left): when `active_tyre_category` is known (`slick`/`inter`/`wet`), make the weather tyre switch Plan A. When `active_tyre_category == 'unknown'` (e.g. GT7), you do NOT know which tyre is mounted — state neutrally which tyre fits current conditions ('Intermediates are currently right — box only if still on slicks') rather than assuming a switch.\n"
                 "4. IMPORTANT — Full-race stop optimization vs. pit loss (`pit_stop_loss_s`): if `fuel_save_possible == true` (and no urgent rain crossover is active), ALWAYS recommend **Plan A = Fuel Save at exact `fuel_target_per_lap_l` L/lap** and cite the net gain (`fuel_save_net_gain_s` s vs `pit_stop_loss_s` s pit stop)!\n"
                 "5. If `wear_sensor_available == false` (e.g. GT7), evaluate tyre life via `pace_degradation_delta_s`, `pace_degradation_rate_s_per_lap`, and `pace_degradation_status` (`fresh` / `improving` / `gradual` / `cliff`) — never invent wear percentages. If `improving` on a damp/wet track, the track is drying out (grip improving, lap-time wear estimate paused)!\n"

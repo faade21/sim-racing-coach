@@ -940,6 +940,22 @@ def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_m
         assert r_hard.status_code == 200
         assert "Hard (RH) → Soft (RS)" in r_hard.json()["latest_tactical_plan"]["variants"][0]["title"]
 
+        # Switching to 0 mandatory stops clears stale mandatory_tyre_change & exposes standby laps_remaining_in_race!
+        r_nostop = client.put(
+            "/api/race/config",
+            json={
+                "distance_override_mode": "laps",
+                "distance_override_value": 15,
+                "mandatory_pit_stops": 0,
+                "mandatory_tyre_change": True,
+            },
+        )
+        assert r_nostop.status_code == 200
+        ns = r_nostop.json()
+        assert ns["config"]["mandatory_tyre_change"] is False
+        assert ns["laps_remaining_in_race"] == 15.0
+        assert ns["distance_source"] == "manual_laps"
+
         # GT7 track picker endpoint returns recent + catalog arrays
         r_tracks = client.get("/api/race/tracks")
         assert r_tracks.status_code == 200

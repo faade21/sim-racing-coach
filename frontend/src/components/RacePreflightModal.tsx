@@ -315,7 +315,7 @@ export const RacePreflightModal: React.FC<Props> = ({
           distance_override_value: distMode === 'auto' ? 0 : Math.max(1, distValue || 1),
           tyre_compound_override: isGt7 ? startTyre : 'auto',
           mandatory_pit_stops: mandatoryStops,
-          mandatory_tyre_change: mandatoryTyreChange,
+          mandatory_tyre_change: mandatoryStops > 0 ? mandatoryTyreChange : false,
           pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
           safety_margin_laps: Math.max(0.2, Math.min(5, safetyMargin || 1.0)),
           weather_override: 'auto',
@@ -641,7 +641,10 @@ export const RacePreflightModal: React.FC<Props> = ({
                     <button
                       key={n}
                       type="button"
-                      onClick={() => setMandatoryStops(n)}
+                      onClick={() => {
+                        setMandatoryStops(n)
+                        if (n === 0) setMandatoryTyreChange(false)
+                      }}
                       className={`flex-1 py-1.5 rounded-lg text-xs font-mono border transition ${
                         mandatoryStops === n ? activePillCls : idleBtnCls
                       }`}

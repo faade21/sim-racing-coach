@@ -195,22 +195,20 @@ export const RaceModeView: React.FC<Props> = ({
         // SimHub may not be running locally (e.g. GT7 Direct / Docker) — continue saving race config
       }
     }
-    await updateCfg(patch)
     if (chosenPlan) {
       try {
-        const res = await api.selectTacticalPlan(chosenPlan.code, chosenPlan.title, false)
-        setState(res.state)
+        await api.selectTacticalPlan(chosenPlan.code, chosenPlan.title, false)
       } catch {
         // non-blocking
       }
     } else if (state?.selected_plan_code) {
       try {
-        const res = await api.selectTacticalPlan('', '', false)
-        setState(res.state)
+        await api.selectTacticalPlan('', '', false)
       } catch {
         // non-blocking
       }
     }
+    await updateCfg(patch)
     setShowPreflight(false)
   }
 

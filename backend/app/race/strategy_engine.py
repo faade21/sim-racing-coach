@@ -571,6 +571,8 @@ class RaceStrategyEngine:
             self._pit_stops_completed = max(0, int(updates.pop("pit_stops_completed")))
         merged = self.config.model_dump()
         merged.update(updates)
+        if int(merged.get("mandatory_pit_stops") or 0) <= 0:
+            merged["mandatory_tyre_change"] = False
         self.config = RaceConfig.model_validate(merged)
         if "preflight_track_length_m" in updates and float(updates["preflight_track_length_m"] or 0.0) > 300.0:
             if self._est_track_length_m <= 300.0:
@@ -2523,12 +2525,29 @@ class RaceStrategyEngine:
                 if eff_compound_key in ("hard", "medium", "soft", "slick")
                 else ("inter" if eff_compound_key == "inter" else ("wet" if eff_compound_key == "wet" else "unknown"))
             )
+            standby_laps_rem: Optional[float] = None
+            standby_dist_source = "auto"
+            if self.config.distance_override_mode == "laps" and self.config.distance_override_value > 0:
+                standby_laps_rem = float(self.config.distance_override_value)
+                standby_dist_source = "manual_laps"
+            elif self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
+                est_lap_s = (
+                    max(60.0, min(195.0, (self.config.preflight_track_length_m / 2900.0) * 60.0))
+                    if self.config.preflight_track_length_m > 300.0
+                    else 120.0
+                )
+                standby_laps_rem = float(math.ceil((self.config.distance_override_value * 60.0) / est_lap_s))
+                standby_dist_source = "manual_time"
+            standby_mandatory_rem = max(0, self.config.mandatory_pit_stops - self._pit_stops_completed)
             return RaceStrategyState(
                 active_mode=active_mode,
                 config=self.config,
                 simhub_connected=False,
                 is_simulated_demo=False,
                 track_name=self.config.preflight_track_name or "",
+                laps_remaining_in_race=standby_laps_rem,
+                distance_source=standby_dist_source,
+                mandatory_stops_remaining=standby_mandatory_rem,
                 tyre_compound=_TYRE_COMPOUND_LABELS.get(eff_compound_key, ""),
                 active_tyre_category=standby_tyre_cat,
                 effective_tyre_compound=eff_compound_key,
