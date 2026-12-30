@@ -181,6 +181,12 @@ class RaceStrategyState(BaseModel):
     tyre_compound_assumed_on_pit: bool = False
     crossover_status: Literal["optimal", "stay_slicks", "switch_to_inters", "switch_to_wets", "switch_to_slicks"] = "optimal"
     crossover_recommendation: str = ""
+    recommended_dry_compound: Literal["", "hard", "medium", "soft"] = ""
+    recommended_dry_compound_reason: str = ""
+
+    # Race finish lifecycle (used by frontend to re-open Pre-Race Preflight 2 min after finish)
+    race_finished: bool = False
+    race_finished_ago_s: Optional[float] = None
 
     # Recent Race Engineer Radio Alerts
     recent_alerts: list[RaceAlert] = Field(default_factory=list)
@@ -274,6 +280,8 @@ class RaceStrategyEngine:
         self._race_start_position: int = 0
         self._race_start_pos1_since_mono: float = 0.0
         self._race_finish_announced: bool = False
+        self._race_finished_mono: float = 0.0
+        self._last_pit_exit_mono: float = 0.0
         self._lap1_summary_done: bool = False
         self._stable_position: int = 0
         self._pending_position: int = 0
@@ -287,7 +295,12 @@ class RaceStrategyEngine:
         self._accel_slip_samples: deque[float] = deque(maxlen=900)
         self._tc_samples: deque[int] = deque(maxlen=900)
         self._tyre_temp_samples: deque[float] = deque(maxlen=600)
+        self._dry_tyre_temp_c: Optional[float] = None
         self._dry_base_lap_s: Optional[float] = None
+        self._last_dry_stint_compound: str = ""
+        self._last_dry_stint_laps: int = 0
+        self._last_dry_stint_deg_status: str = "unknown"
+        self._last_dry_stint_deg_rate: float = 0.0
         self._last_crossover_announced: str = "optimal"
         self._crossover_tactic_triggered: str = "optimal"
         self._pending_crossover_status: str = "optimal"
@@ -709,6 +722,8 @@ class RaceStrategyEngine:
         self._race_start_position = 0
         self._race_start_pos1_since_mono = 0.0
         self._race_finish_announced = False
+        self._race_finished_mono = 0.0
+        self._last_pit_exit_mono = 0.0
         self._lap1_summary_done = False
         self._stable_position = 0
         self._pending_position = 0
@@ -719,7 +734,12 @@ class RaceStrategyEngine:
         self._accel_slip_samples.clear()
         self._tc_samples.clear()
         self._tyre_temp_samples.clear()
+        self._dry_tyre_temp_c = None
         self._dry_base_lap_s = None
+        self._last_dry_stint_compound = ""
+        self._last_dry_stint_laps = 0
+        self._last_dry_stint_deg_status = "unknown"
+        self._last_dry_stint_deg_rate = 0.0
         self._last_crossover_announced = "optimal"
         self._crossover_tactic_triggered = "optimal"
         self._pending_crossover_status = "optimal"
@@ -737,8 +757,24 @@ class RaceStrategyEngine:
         if now - self._last_pit_count_mono < 30.0:
             return
         self._last_pit_count_mono = now
+        self._last_pit_exit_mono = now
         self._pit_stops_completed += 1
         self._entered_pit_after_racing = False
+
+        # Snapshot completed dry-stint wear before resetting stint data so later Inter -> Slick
+        # crossover calls can choose Hard/Medium/Soft based on real measured wear!
+        eff_prev, _ = self._resolve_effective_compound_key()
+        if eff_prev in ("soft", "medium", "hard") and len(self._stint_lap_times) >= 2:
+            st_laps, _, _, deg_rate, deg_st = self._compute_pace_degradation()
+            self._last_dry_stint_compound = eff_prev
+            self._last_dry_stint_laps = st_laps
+            self._last_dry_stint_deg_status = deg_st
+            self._last_dry_stint_deg_rate = deg_rate
+
+        # Synchronize position silently on pit stop so pit-lane position loss never triggers OVERTAKE_LOST
+        if self._last_frame is not None and self._last_frame.position > 0:
+            self._stable_position = self._last_frame.position
+            self._pending_position = 0
 
         # Combined pit-stop tyre tracking: if a weather crossover recommendation was active and the driver
         # did NOT manually pick a tyre within the last 60s (pit lane), auto-assume the recommended target tyre!
@@ -748,7 +784,7 @@ class RaceStrategyEngine:
             target_map = {
                 "switch_to_inters": "inter",
                 "switch_to_wets": "wet",
-                "switch_to_slicks": "medium",
+                "switch_to_slicks": w_info.get("recommended_dry_compound") or "medium",
             }
             if x_st in target_map:
                 self._pit_assumed_tyre_compound = target_map[x_st]
@@ -881,7 +917,26 @@ class RaceStrategyEngine:
                 if 15.0 < t < 160.0
             ]
             if t_vals:
-                self._tyre_temp_samples.append(sum(t_vals) / len(t_vals))
+                t_mean = sum(t_vals) / len(t_vals)
+                self._tyre_temp_samples.append(t_mean)
+                # Learn car/track dry slick operating temperature baseline (e.g. ~81 C at Spa)
+                # so a sudden -6 C rain-cooling drop is caught immediately instead of waiting for < 68 C!
+                cur_cat = self._resolve_active_tyre_category(frame)
+                cur_slip = (
+                    (sum(self._accel_slip_samples) / len(self._accel_slip_samples))
+                    if len(self._accel_slip_samples) >= 8
+                    else 0.0
+                )
+                cur_tc = (
+                    (sum(self._tc_samples) / len(self._tc_samples))
+                    if len(self._tc_samples) >= 10
+                    else 0.0
+                )
+                if cur_cat in ("slick", "unknown") and t_mean >= 72.0 and cur_slip < 4.5 and cur_tc < 0.25:
+                    if self._dry_tyre_temp_c is None:
+                        self._dry_tyre_temp_c = t_mean
+                    else:
+                        self._dry_tyre_temp_c = self._dry_tyre_temp_c * 0.985 + t_mean * 0.015
 
         in_traction_zone = (
             not in_pit_sample
@@ -918,6 +973,10 @@ class RaceStrategyEngine:
             if len(self._stint_lap_times) >= 1 or self._stint_dist_m >= 800.0 or frame.completed_laps >= 1:
                 self._entered_pit_after_racing = True
         if self._was_in_pit_lane and not in_pit_now:
+            self._last_pit_exit_mono = time.monotonic()
+            if frame.position > 0:
+                self._stable_position = frame.position
+                self._pending_position = 0
             if self._entered_pit_after_racing:
                 self._register_completed_pit_stop()
                 exited_pit_lane_now = True
@@ -1214,6 +1273,7 @@ class RaceStrategyEngine:
             )
         ):
             self._race_finish_announced = True
+            self._race_finished_mono = now
             pos_str = format_position_speech(frame.position, eff_lang) if frame.position > 0 else ""
             delta_pos = (
                 (self._race_start_position - frame.position)
@@ -1320,8 +1380,14 @@ class RaceStrategyEngine:
             if x_status != self._pending_crossover_status:
                 self._pending_crossover_status = x_status
                 self._pending_crossover_since_mono = now
-            # Require >= 20s sustained condition for physics-estimated wetness (immediate for demo/manual/sim)
-            req_hold_s = 0.0 if (self._is_demo or w_source in ("manual", "sim")) else 20.0
+            # Require sustained condition for physics-estimated wetness (12s when actively on slicks
+            # as rain arrives so pit entry on long tracks like Spa isn't missed; 20s otherwise; 0s demo/manual/sim)
+            if self._is_demo or w_source in ("manual", "sim"):
+                req_hold_s = 0.0
+            elif x_status == "switch_to_inters" and tyre_cat == "slick":
+                req_hold_s = 12.0
+            else:
+                req_hold_s = 20.0
             held_long_enough = (now - self._pending_crossover_since_mono) >= req_hold_s
             if (
                 not near_finish_w
@@ -1331,6 +1397,21 @@ class RaceStrategyEngine:
                 and self._can_fire_alert("WEATHER_CROSSOVER", 150.0)
             ):
                 self._last_crossover_announced = x_status
+                eff_c_key, _ = self._resolve_effective_compound_key()
+                eff_c_name_de = {
+                    "hard": "Hards",
+                    "medium": "Mediums",
+                    "soft": "Softs",
+                }.get(eff_c_key, "Slicks")
+                eff_c_name_en = {
+                    "hard": "Hards",
+                    "medium": "Mediums",
+                    "soft": "Softs",
+                }.get(eff_c_key, "slicks")
+                rec_dry = weather_info.get("recommended_dry_compound") or ""
+                rec_dry_reason = weather_info.get("recommended_dry_compound_reason") or ""
+                rec_dry_de = {"hard": "Hard", "medium": "Medium", "soft": "Soft"}.get(rec_dry, "Slicks")
+                rec_dry_en = {"hard": "Hard", "medium": "Medium", "soft": "Soft"}.get(rec_dry, "slicks")
                 if tyre_cat == "unknown":
                     if x_status == "switch_to_inters":
                         title_w = "Strecke nass — Intermediates" if is_de else "Wet Track — Intermediates"
@@ -1347,18 +1428,19 @@ class RaceStrategyEngine:
                             else "Heavy water on track — Full Wets are currently the right tyre."
                         )
                     else:
-                        title_w = "Strecke trocknet ab — Slicks" if is_de else "Track Drying — Slicks"
+                        title_w = f"Strecke trocknet ab — {rec_dry_de}" if is_de else f"Track Drying — {rec_dry_en}"
+                        reason_tail = f" ({rec_dry_reason})" if rec_dry_reason else ""
                         script_w = (
-                            "Die Strecke trocknet spürbar ab — bald sind Slicks wieder die schnellsten Reifen."
+                            f"Die Strecke trocknet spürbar ab — bald sind {rec_dry_de}-Slicks wieder die schnellsten Reifen{reason_tail}."
                             if is_de
-                            else "Track is drying out noticeably — Slicks will soon be the fastest tyre again."
+                            else f"Track is drying out noticeably — {rec_dry_en} slicks will soon be fastest{reason_tail}."
                         )
                 elif x_status == "switch_to_inters":
-                    title_w = "Crossover: Intermediates"
+                    title_w = "Crossover: Box auf Intermediates" if is_de else "Crossover: Box for Intermediates"
                     script_w = (
-                        "Crossover-Punkt erreicht — die Strecke wird zu nass für Slicks. Wechsel auf Intermediates empfohlen!"
+                        f"Crossover erreicht — die Strecke wird zu nass für deine {eff_c_name_de}. Diese Runde rein auf Intermediates!"
                         if is_de
-                        else "Crossover reached — track is too wet for slicks. Recommend switching to Intermediates!"
+                        else f"Crossover reached — track is too wet for your {eff_c_name_en}. Box this lap for Intermediates!"
                     )
                 elif x_status == "switch_to_wets":
                     title_w = "Crossover: Full Wets"
@@ -1368,11 +1450,12 @@ class RaceStrategyEngine:
                         else "Heavy-rain crossover reached — standing water on track, recommend Full Wets!"
                     )
                 else:
-                    title_w = "Crossover: Trockenreifen (Slicks)" if is_de else "Crossover: Dry Slicks"
+                    title_w = f"Crossover: {rec_dry_de} (Slicks)" if is_de else f"Crossover: {rec_dry_en} (Slicks)"
+                    reason_tail = f" {rec_dry_reason}." if rec_dry_reason else ""
                     script_w = (
-                        "Die Strecke trocknet ab und deine Regenreifen überhitzen — Crossover erreicht, zurück auf Slicks!"
+                        f"Die Strecke trocknet ab — Crossover erreicht! Rein auf {rec_dry_de}.{reason_tail}"
                         if is_de
-                        else "Track is drying and your wet tyres are overheating — crossover reached, time for slicks!"
+                        else f"Track is drying — crossover reached! Box for {rec_dry_en} slicks.{reason_tail}"
                     )
                 return self._record_alert(
                     RaceAlert(
@@ -1416,14 +1499,21 @@ class RaceStrategyEngine:
                 )
             )
 
-        # 5. Stable Overtake / Overtaken motivational calls (ONLY from Lap 2+, >= 5s stability, out of pits)
-        if (
+        # 5. Stable Overtake / Overtaken motivational calls (ONLY from Lap 2+, >= 5s stability, out of pits & pit cooldown!)
+        in_pit_cooldown = (
+            (self._last_pit_count_mono > 0.0 and (now - self._last_pit_count_mono) < 45.0)
+            or (self._last_pit_exit_mono > 0.0 and (now - self._last_pit_exit_mono) < 45.0)
+        )
+        if in_pit_now or in_pit_cooldown or self._pit_confirmed:
+            if frame.position > 0:
+                self._stable_position = frame.position
+                self._pending_position = 0
+        elif (
             frame.current_lap >= 2
             and frame.position > 0
-            and not in_pit_now
             and not frame.flag_fcy
             and not frame.flag_checkered
-            and frame.speed_kmh >= 40.0
+            and frame.speed_kmh >= 95.0
         ):
             if self._stable_position <= 0:
                 self._stable_position = frame.position
@@ -2000,6 +2090,135 @@ class RaceStrategyEngine:
             return "inter"
         return "slick"
 
+    def _recommend_dry_compound(
+        self,
+        f: TelemetryFrame,
+        *,
+        is_de: bool,
+    ) -> tuple[Literal["hard", "medium", "soft"], str]:
+        """
+        Recommends Soft (RS), Medium (RM), or Hard (RH) when switching from wet tyres to slicks.
+        Dynamically combines:
+          1. Remaining race distance & fuel-split stint length in km (track_length_m * target_stint_laps),
+          2. Real measured tyre wear from an earlier dry stint in the same race (compound, laps, cliff/deg_rate),
+          3. Pit stop time loss (pit_stop_loss_s — high loss favors durable tyres to avoid an extra stop),
+          4. Car class wear sensitivity (Formula/LMP/Hypercar vs GT3 vs Road).
+        """
+        now = time.monotonic()
+        avg_lap_s = (
+            sum(self._lap_times_s) / len(self._lap_times_s)
+            if self._lap_times_s
+            else (f.last_lap_time_s if f.last_lap_time_s > 20.0 else (f.best_lap_time_s if f.best_lap_time_s > 20.0 else 120.0))
+        )
+
+        # Estimate remaining race laps
+        laps_rem: Optional[float] = None
+        if self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
+            rem_s = max(0.0, self.config.distance_override_value * 60.0 - max(0.0, now - self._manual_start_mono))
+            laps_rem = max(1.0, float(math.ceil(rem_s / max(avg_lap_s, 30.0))))
+        elif self.config.distance_override_mode == "laps" and self.config.distance_override_value > 0:
+            done = max(0, f.current_lap - self._manual_start_lap)
+            laps_rem = max(1.0, float(self.config.distance_override_value - done))
+        elif f.session_time_left_s > 1.0:
+            laps_rem = max(1.0, float(math.ceil(f.session_time_left_s / max(avg_lap_s, 30.0))))
+        elif f.total_laps > 0 and f.current_lap > 0:
+            laps_rem = max(1.0, float(f.total_laps - f.current_lap + 1))
+
+        # Estimate if additional fuel stops will divide the remaining distance into shorter stints
+        fuel_per_lap = (
+            (sum(self._fuel_burns_l) / len(self._fuel_burns_l))
+            if self._fuel_burns_l
+            else (self._live_fuel_per_lap_l or 0.0)
+        )
+        max_fuel = f.max_fuel if f.max_fuel > 1.0 else self._last_valid_max_fuel_l
+        full_tank_laps = (max_fuel / fuel_per_lap) if (max_fuel > 1.0 and fuel_per_lap > 0.2) else 0.0
+
+        eff_laps_rem = laps_rem if laps_rem is not None else 8.0
+        extra_stops = 0
+        if full_tank_laps > 1.5 and eff_laps_rem > full_tank_laps:
+            extra_stops = max(0, int(math.ceil(eff_laps_rem / full_tank_laps)) - 1)
+        mandatory_rem = max(0, self.config.mandatory_pit_stops - self._pit_stops_completed - 1)
+        stops_after_this = max(extra_stops, mandatory_rem)
+
+        target_stint_laps = max(1.0, eff_laps_rem / (stops_after_this + 1))
+        track_len_km = (
+            self._est_track_length_m
+            if self._est_track_length_m > 300.0
+            else (f.track_length_m if f.track_length_m > 300.0 else 5000.0)
+        ) / 1000.0
+        target_stint_km = target_stint_laps * track_len_km
+        pit_loss_s = float(self.config.pit_stop_loss_s or 30.0)
+
+        car_txt = f"{f.car_class} {f.car_model}".lower()
+        high_wear_car = any(tok in car_txt for tok in ("formula", "f1", "super formula", "lmp", "hypercar", "gr.1", "gr1", "proto"))
+
+        compounds: tuple[Literal["soft", "medium", "hard"], ...] = ("soft", "medium", "hard")
+
+        # Case A: We already measured a real dry stint earlier in THIS race!
+        if self._last_dry_stint_compound in ("soft", "medium", "hard") and self._last_dry_stint_laps >= 3:
+            prev_idx = compounds.index(self._last_dry_stint_compound)  # type: ignore[arg-type]
+            prev_laps = float(self._last_dry_stint_laps)
+            had_heavy_wear = self._last_dry_stint_deg_status == "cliff" or self._last_dry_stint_deg_rate >= 0.35
+
+            if had_heavy_wear:
+                if target_stint_laps >= prev_laps * 0.85 and (pit_loss_s >= 28.0 or stops_after_this == 0):
+                    rec_idx = min(2, prev_idx + 1)
+                else:
+                    rec_idx = prev_idx
+            else:
+                if target_stint_laps <= max(4.0, prev_laps * 0.60) and target_stint_km <= 32.0:
+                    rec_idx = max(0, prev_idx - 1)
+                elif target_stint_laps > prev_laps * 1.65 and target_stint_km >= 65.0 and pit_loss_s >= 32.0:
+                    rec_idx = min(2, prev_idx + 1)
+                else:
+                    rec_idx = prev_idx
+
+            rec = compounds[rec_idx]
+            prev_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[self._last_dry_stint_compound]
+            if is_de:
+                if rec_idx > prev_idx:
+                    reason = (
+                        f"Vorheriger {prev_lbl}-Stint ({self._last_dry_stint_laps} R) baute ab; "
+                        f"~{target_stint_km:.0f} km Rest-Stint bei {pit_loss_s:.0f} s Boxenverlust"
+                    )
+                elif rec_idx < prev_idx:
+                    reason = f"Kurzer Rest-Stint (~{target_stint_laps:.0f} R / {target_stint_km:.0f} km) — genug Grip für weichere Mischung"
+                else:
+                    reason = f"Bewährt aus erstem {prev_lbl}-Stint ({self._last_dry_stint_laps} R) für ~{target_stint_laps:.0f} R Rest-Stint"
+            else:
+                if rec_idx > prev_idx:
+                    reason = (
+                        f"Earlier {prev_lbl} stint ({self._last_dry_stint_laps} laps) degraded; "
+                        f"~{target_stint_km:.0f} km stint with {pit_loss_s:.0f}s pit loss"
+                    )
+                elif rec_idx < prev_idx:
+                    reason = f"Short final stint (~{target_stint_laps:.0f} laps / {target_stint_km:.0f} km) — softer sprint compound fits"
+                else:
+                    reason = f"Proven in earlier {prev_lbl} stint ({self._last_dry_stint_laps} laps) for ~{target_stint_laps:.0f}-lap stint"
+            return rec, reason
+
+        # Case B: Started in wet (no prior dry stint measured yet) -> distance, pit loss & car class
+        durability_factor = 1.0
+        if pit_loss_s >= 35.0:
+            durability_factor *= 0.88
+        if high_wear_car:
+            durability_factor *= 0.88
+        soft_max_km = 28.0 * durability_factor
+        med_max_km = 68.0 * durability_factor
+
+        if target_stint_km <= soft_max_km:
+            rec = "soft"
+        elif target_stint_km <= med_max_km:
+            rec = "medium"
+        else:
+            rec = "hard"
+
+        if is_de:
+            reason = f"~{target_stint_km:.0f} km Ziel-Stint ({target_stint_laps:.0f} R) bei {pit_loss_s:.0f} s Boxenverlust"
+        else:
+            reason = f"~{target_stint_km:.0f} km target stint ({target_stint_laps:.0f} laps) with {pit_loss_s:.0f}s pit loss"
+        return rec, reason
+
     def _compute_weather_and_crossover(self, f: TelemetryFrame, *, is_de: bool) -> dict:
         """
         Hybrid rain & tyre crossover detector supporting:
@@ -2052,24 +2271,35 @@ class RaceStrategyEngine:
             wetness_pct = max(float(f.track_wetness_pct or 0.0), float(f.rain_intensity_pct or 0.0) * 0.8)
         else:
             # Physics-based grip/wetness estimation (AWD-safe corner-exit traction + tyre temp + pace)
-            slip_score = min(38.0, (slip_avg - 3.5) * 4.2) if slip_avg >= 4.5 else 0.0
-            tc_score = min(22.0, tc_rate * 35.0) if tc_rate >= 0.20 else 0.0
+            # On GT3/TC cars, TC cuts wheelspin so tc_rate rises strongly even when raw slip stays moderate!
+            slip_onset = 3.5 if tc_rate >= 0.18 else 4.5
+            slip_score = min(38.0, (slip_avg - 2.8) * 4.5) if slip_avg >= slip_onset else 0.0
+            tc_score = min(30.0, tc_rate * 48.0) if tc_rate >= 0.18 else 0.0
             pace_score = min(30.0, pace_drop_pct * 2.8) if pace_drop_pct >= 3.5 else 0.0
 
-            # Water-cooled tyre temperature is the strongest continuous wet-track indicator on straights!
-            # (Dry tyres warm past 75 C by Lap 2; wet-track GT7 tyres sit steadily at 55-66 C.)
+            # Water-cooled tyre temperature is the strongest continuous wet-track indicator on straights:
+            # 1) Absolute cold-water band (<= 68 C after warmup), AND
+            # 2) Relative drop >= 4.5 C below this car's own dry operating baseline (e.g. Spa 82 C -> 73 C!).
             temp_score = 0.0
             past_warmup = f.current_lap >= 2 or f.completed_laps >= 1 or len(self._tyre_temp_samples) >= 40
+            temp_drop_c = (
+                (self._dry_tyre_temp_c - avg_temp)
+                if (self._dry_tyre_temp_c is not None and avg_temp > 15.0)
+                else 0.0
+            )
             if 15.0 < avg_temp <= 68.0:
                 if past_warmup and (avg_temp <= 63.0 or slip_avg >= 2.5 or tc_rate >= 0.12 or pace_drop_pct >= 3.0):
                     temp_score = min(32.0, (68.0 - avg_temp) * 3.5)
                 elif slip_avg >= 4.5 or tc_rate >= 0.25 or pace_drop_pct >= 3.5:
                     temp_score = min(24.0, (67.0 - avg_temp) * 2.5)
+            if temp_drop_c >= 4.5 and (slip_avg >= 2.2 or tc_rate >= 0.14 or temp_drop_c >= 7.0):
+                rel_temp_score = min(30.0, (temp_drop_c - 3.5) * 4.5)
+                temp_score = max(temp_score, rel_temp_score)
 
             phys_score = slip_score + tc_score + temp_score + pace_score
 
-            # Warm tyres (>= 76 C) indicate drying / dry asphalt — damp stray slip noise
-            if avg_temp >= 76.0 and pace_drop_pct < 3.5:
+            # Warm tyres (>= 76 C) indicate drying / dry asphalt — damp stray slip noise ONLY if tyres are NOT actively cooling in rain
+            if avg_temp >= 76.0 and pace_drop_pct < 3.5 and temp_drop_c < 4.5 and tc_rate < 0.35:
                 phys_score *= 0.65
 
             # Never claim Heavy Rain (Full Wets >= 68%) from physics unless multiple severe wet indicators agree!
@@ -2135,6 +2365,14 @@ class RaceStrategyEngine:
             else:
                 x_status = "optimal"
 
+        rec_dry_compound: Literal["", "hard", "medium", "soft"] = ""
+        rec_dry_reason = ""
+        if x_status == "switch_to_slicks":
+            rec_dry_compound, rec_dry_reason = self._recommend_dry_compound(f, is_de=is_de)
+
+        rec_dry_lbl = {"hard": "Hard (RH)", "medium": "Medium (RM)", "soft": "Soft (RS)"}.get(rec_dry_compound, "Slicks")
+        rec_dry_tail = f" ({rec_dry_reason})" if rec_dry_reason else ""
+
         if tyre_cat == "unknown":
             if is_de:
                 rec_map = {
@@ -2142,7 +2380,7 @@ class RaceStrategyEngine:
                     "stay_slicks": f"Leicht feucht (~{wetness_pct:.0f} %) — Bedingungen beobachten.",
                     "switch_to_inters": f"Strecke nass (~{wetness_pct:.0f} %) — momentan sind Intermediates die richtigen Reifen.",
                     "switch_to_wets": f"Starkregen (~{wetness_pct:.0f} %) — momentan sind Full Wets die richtigen Reifen.",
-                    "switch_to_slicks": "Strecke trocknet ab — bald sind Slicks wieder die schnellsten Reifen.",
+                    "switch_to_slicks": f"Strecke trocknet ab — Empfehlung: {rec_dry_lbl}{rec_dry_tail}.",
                 }
             else:
                 rec_map = {
@@ -2150,23 +2388,23 @@ class RaceStrategyEngine:
                     "stay_slicks": f"Slightly damp (~{wetness_pct:.0f}%) — monitor conditions.",
                     "switch_to_inters": f"Track is wet (~{wetness_pct:.0f}%) — Intermediates are currently the right tyre.",
                     "switch_to_wets": f"Heavy rain (~{wetness_pct:.0f}%) — Full Wets are currently the right tyre.",
-                    "switch_to_slicks": "Track is drying — Slicks will soon be the fastest tyre again.",
+                    "switch_to_slicks": f"Track is drying — recommend {rec_dry_lbl}{rec_dry_tail}.",
                 }
         elif is_de:
             rec_map = {
                 "optimal": "Reifenwahl passt zu den Streckenbedingungen.",
                 "stay_slicks": f"Leicht feucht (~{wetness_pct:.0f} %) — Slicks noch schneller, Crossover beobachten.",
-                "switch_to_inters": f"Crossover erreicht (~{wetness_pct:.0f} % Nässe) — Wechsel auf Intermediates empfohlen!",
+                "switch_to_inters": f"Crossover erreicht (~{wetness_pct:.0f} % Nässe) — diese Runde rein auf Intermediates!",
                 "switch_to_wets": f"Starkregen-Crossover (~{wetness_pct:.0f} % Nässe) — Full Wets empfohlen!",
-                "switch_to_slicks": "Strecke trocknet ab / Regenreifen überhitzen — Crossover auf Slicks erreicht!",
+                "switch_to_slicks": f"Crossover auf Trockenreifen — Empfehlung: {rec_dry_lbl}{rec_dry_tail}!",
             }
         else:
             rec_map = {
                 "optimal": "Tyre choice matches current track conditions.",
                 "stay_slicks": f"Slightly damp (~{wetness_pct:.0f}%) — slicks still faster, monitor crossover.",
-                "switch_to_inters": f"Crossover reached (~{wetness_pct:.0f}% wetness) — switch to Intermediates!",
+                "switch_to_inters": f"Crossover reached (~{wetness_pct:.0f}% wetness) — box this lap for Intermediates!",
                 "switch_to_wets": f"Heavy-rain crossover (~{wetness_pct:.0f}% wetness) — switch to Full Wets!",
-                "switch_to_slicks": "Track drying / wet tyres overheating — crossover to slicks reached!",
+                "switch_to_slicks": f"Crossover to slicks — recommend {rec_dry_lbl}{rec_dry_tail}!",
             }
 
         return {
@@ -2178,6 +2416,8 @@ class RaceStrategyEngine:
             "active_tyre_category": tyre_cat,
             "crossover_status": x_status,
             "crossover_recommendation": rec_map[x_status],
+            "recommended_dry_compound": rec_dry_compound,
+            "recommended_dry_compound_reason": rec_dry_reason,
         }
 
     def get_state(self, lang: Optional[str] = None) -> RaceStrategyState:
@@ -2192,6 +2432,12 @@ class RaceStrategyEngine:
         f = self._last_frame if has_recent_frame else None
         active_mode: Literal["practice", "race"] = "race" if self.is_race_mode_active() else "practice"
 
+        race_finished_ago_s = (
+            round(max(0.0, now - self._race_finished_mono), 1)
+            if (self._race_finish_announced and self._race_finished_mono > 0.0)
+            else None
+        )
+
         if f is None:
             return RaceStrategyState(
                 active_mode=active_mode,
@@ -2200,6 +2446,8 @@ class RaceStrategyEngine:
                 is_simulated_demo=False,
                 pit_recommendation="Warte auf Telemetriedaten..." if is_de else "Waiting for telemetry data...",
                 tyre_recommendation="Reifendaten werden gesammelt..." if is_de else "Collecting tyre data...",
+                race_finished=self._race_finish_announced,
+                race_finished_ago_s=race_finished_ago_s,
                 recent_alerts=list(self._recent_alerts),
                 pit_confirmed=self._pit_confirmed,
                 pit_confirm_checklist=self._pit_confirm_checklist,
@@ -2713,6 +2961,10 @@ class RaceStrategyEngine:
             tyre_compound_assumed_on_pit=assumed_on_pit,
             crossover_status=weather_info["crossover_status"],
             crossover_recommendation=weather_info["crossover_recommendation"],
+            recommended_dry_compound=weather_info["recommended_dry_compound"],
+            recommended_dry_compound_reason=weather_info["recommended_dry_compound_reason"],
+            race_finished=self._race_finish_announced,
+            race_finished_ago_s=race_finished_ago_s,
             recent_alerts=list(self._recent_alerts),
             pit_confirmed=self._pit_confirmed,
             pit_confirm_checklist=self._pit_confirm_checklist,

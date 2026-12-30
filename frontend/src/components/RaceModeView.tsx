@@ -5,6 +5,7 @@ import {
   ArrowUp,
   Bot,
   CheckCircle2,
+  ClipboardCheck,
   CloudRain,
   Droplets,
   Flag,
@@ -24,11 +25,13 @@ import {
 import { api, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 import type { RaceConfig, RaceStrategyState, TacticalPlanResponse } from '../types'
+import { RacePreflightModal } from './RacePreflightModal'
 
 interface Props {
   geminiConfigured: boolean
   canEdit: boolean
   activeRigDriver: string
+  activeSimGame?: string
   radioEnabled: boolean
   radioMutedByWheel: boolean
   onToggleRadio?: () => void
@@ -83,6 +86,7 @@ export const RaceModeView: React.FC<Props> = ({
   geminiConfigured,
   canEdit,
   activeRigDriver,
+  activeSimGame = '',
   radioEnabled,
   radioMutedByWheel,
   onToggleRadio,
@@ -91,6 +95,9 @@ export const RaceModeView: React.FC<Props> = ({
   const { lang, isDe, tr } = useI18n()
   const tacticalPresets = isDe ? TACTICAL_PRESETS_DE : TACTICAL_PRESETS_EN
   const [state, setState] = useState<RaceStrategyState | null>(null)
+  const [showPreflight, setShowPreflight] = useState(false)
+  const preflightInitDoneRef = useRef(false)
+  const reopenedAfterFinishRef = useRef(false)
   const [simulating, setSimulating] = useState<string | null>(null)
   const [togglingPitConfirm, setTogglingPitConfirm] = useState(false)
   const [demoAudioUrl, setDemoAudioUrl] = useState<string | null>(null)
@@ -148,6 +155,46 @@ export const RaceModeView: React.FC<Props> = ({
       api.updateRaceConfig({ mode: 'race' }).then(setState).catch(() => {})
     }
   }, [canEdit, state?.active_mode])
+
+  // Show Pre-Race Preflight overlay initially when entering Race Mode (unless a race is already actively underway)
+  useEffect(() => {
+    if (!canEdit || !state || preflightInitDoneRef.current) return
+    preflightInitDoneRef.current = true
+    const activelyRacing = Boolean(state.simhub_connected && state.current_lap >= 1 && !state.race_finished)
+    if (!activelyRacing) {
+      setShowPreflight(true)
+    }
+  }, [canEdit, state])
+
+  // Auto re-open Pre-Race Preflight 2 minutes (120s) after race finish so the next race is always configured cleanly
+  useEffect(() => {
+    if (!canEdit || !state) return
+    if (!state.race_finished) {
+      reopenedAfterFinishRef.current = false
+      return
+    }
+    const ago = state.race_finished_ago_s ?? 0
+    if (ago >= 120 && !reopenedAfterFinishRef.current) {
+      reopenedAfterFinishRef.current = true
+      setShowPreflight(true)
+    }
+  }, [canEdit, state?.race_finished, state?.race_finished_ago_s])
+
+  const handlePreflightConfirm = async (
+    selectedGame: 'GranTurismo7' | 'AssettoCorsaCompetizione' | 'IRacing' | 'LeMansUltimate',
+    patch: Partial<RaceConfig>
+  ) => {
+    const currentGame = (activeSimGame || state?.game || '').toLowerCase()
+    if (!currentGame.includes(selectedGame.toLowerCase())) {
+      try {
+        await api.switchSimHubGame(selectedGame)
+      } catch {
+        // SimHub may not be running locally (e.g. GT7 Direct / Docker) — continue saving race config
+      }
+    }
+    await updateCfg(patch)
+    setShowPreflight(false)
+  }
 
   const updateCfg = async (patch: Partial<RaceConfig> & { pit_stops_completed?: number }) => {
     const triggersRecalc = Boolean(
@@ -252,6 +299,16 @@ export const RaceModeView: React.FC<Props> = ({
 
   return (
     <div className="p-2.5 sm:p-4 space-y-3 sm:space-y-4 max-w-[1600px] mx-auto pb-8">
+      <RacePreflightModal
+        open={showPreflight && canEdit}
+        activeGame={activeSimGame || state.game || ''}
+        config={state.config}
+        simhubConnected={state.simhub_connected}
+        radioEnabled={radioEnabled}
+        onConfirm={handlePreflightConfirm}
+        onDismiss={() => setShowPreflight(false)}
+      />
+
       {/* Loud Guardrail Banner if Backend is still in Practice/Coaching Mode (zero silent surprises!) */}
       {state.active_mode !== 'race' && (
         <div className="bg-rose-500/20 border-2 border-rose-500 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3">
@@ -342,6 +399,18 @@ export const RaceModeView: React.FC<Props> = ({
                     ? tr('RENN-FUNK: MUTE (LENKRAD)', 'RACE RADIO: MUTED (WHEEL)')
                     : tr('RENN-FUNK: EIN', 'RACE RADIO: ON')}
               </span>
+            </button>
+          )}
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => setShowPreflight(true)}
+              title={tr('Pre-Race Preflight erneut öffnen', 'Re-open Pre-Race Preflight')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70 transition"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+              <span>Preflight</span>
             </button>
           )}
 

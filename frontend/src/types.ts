@@ -484,6 +484,10 @@ export interface RaceStrategyState {
   tyre_compound_assumed_on_pit?: boolean
   crossover_status?: 'optimal' | 'stay_slicks' | 'switch_to_inters' | 'switch_to_wets' | 'switch_to_slicks'
   crossover_recommendation?: string
+  recommended_dry_compound?: '' | 'hard' | 'medium' | 'soft'
+  recommended_dry_compound_reason?: string
+  race_finished?: boolean
+  race_finished_ago_s?: number | null
   recent_alerts: RaceAlert[]
   pit_confirmed: boolean
   pit_confirm_checklist: string

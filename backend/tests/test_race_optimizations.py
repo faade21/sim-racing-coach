@@ -682,3 +682,162 @@ def test_drying_track_pace_improvement_pauses_wear_and_gt7_start_pos1_settles(tm
     start_alert = eng2.process_live_frame(f_real)
     assert start_alert is not None and start_alert.kind == "RACE_START"
     assert "Platz 6" in start_alert.radio_script
+
+
+def test_no_pit_lane_or_post_pit_overtakes_and_race_finish_timer(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race"))
+
+    # Lap 1 start on P5
+    assert eng.process_live_frame(_make_race_frame(current_lap=1, position=5, speed_kmh=140.0)).kind == "RACE_START"
+    eng.process_live_frame(_make_race_frame(current_lap=2, completed_laps=1, position=5, speed_kmh=160.0))
+
+    # 1. Pit-lane speed (< 95 km/h) while losing places from P5 -> P11 must NEVER trigger OVERTAKE_LOST
+    eng.process_live_frame(_make_race_frame(current_lap=3, completed_laps=2, position=11, speed_kmh=78.0))
+    eng._pending_position_since_mono = time.monotonic() - 10.0
+    assert eng.process_live_frame(_make_race_frame(current_lap=3, completed_laps=2, position=11, speed_kmh=78.0)) is None
+
+    # 2. Pit stop & exit: 45s post-pit cooldown silently syncs position to P12 without OVERTAKE_LOST
+    eng.process_live_frame(_make_race_frame(current_lap=3, completed_laps=2, position=12, speed_kmh=60.0, is_in_pit_lane=True))
+    exit_alert = eng.process_live_frame(_make_race_frame(current_lap=4, completed_laps=3, position=12, speed_kmh=150.0, is_in_pit_lane=False))
+    assert exit_alert is None or exit_alert.kind == "PIT_EXIT_REMINDER"
+    # Even 10s later at 180 km/h changing P12 -> P10 (others pitting) stays silent during 45s cooldown
+    eng.process_live_frame(_make_race_frame(current_lap=4, completed_laps=3, position=10, speed_kmh=180.0))
+    eng._pending_position_since_mono = time.monotonic() - 10.0
+    assert eng.process_live_frame(_make_race_frame(current_lap=4, completed_laps=3, position=10, speed_kmh=180.0)) is None
+
+    # 3. Race Finish sets race_finished=True and tracks race_finished_ago_s for 2-min preflight auto-reopen
+    fin = eng.process_live_frame(_make_race_frame(current_lap=10, completed_laps=10, position=8, flag_checkered=True, speed_kmh=140.0))
+    assert fin is not None and fin.kind == "RACE_FINISH"
+    eng._race_finished_mono = time.monotonic() - 125.0
+    st = eng.get_state(lang="de")
+    assert st.race_finished is True
+    assert st.race_finished_ago_s is not None and st.race_finished_ago_s >= 120.0
+
+
+def test_spa_dry_baseline_rain_cooling_and_dynamic_dry_compound_recommendation(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    eng = RaceStrategyEngine()
+    eng.update_config(
+        RaceConfigUpdate(
+            mode="race",
+            tyre_compound_override="medium",
+            distance_override_mode="laps",
+            distance_override_value=23,
+            pit_stop_loss_s=36.0,
+        )
+    )
+    eng._race_start_mono = time.monotonic() - 300.0
+    eng._est_track_length_m = 7004.0  # Spa-Francorchamps
+
+    # 1. Dry stint on Mediums at ~81 C builds dry temperature baseline (like Session #44!)
+    for i in range(25):
+        eng.process_live_frame(
+            _make_race_frame(
+                game="GranTurismo7",
+                current_lap=5,
+                completed_laps=4,
+                speed_kmh=130.0,
+                throttle=80.0,
+                gear="3",
+                accel_slip_pct=1.8,
+                tc_active=False,
+                tyre_temp_fl=81.0,
+                tyre_temp_fr=81.5,
+                tyre_temp_rl=81.0,
+                tyre_temp_rr=81.5,
+                tyre_compound="",
+            )
+        )
+    assert eng._dry_tyre_temp_c is not None and eng._dry_tyre_temp_c >= 79.0
+
+    # 2. Rain hits on Spa: tyres cool from 81 C -> 73 C (-8 C relative drop) & GT3 TC works hard while raw slip stays moderate
+    eng._tyre_temp_samples.clear()
+    eng._accel_slip_samples.clear()
+    eng._tc_samples.clear()
+    for _ in range(20):
+        eng.process_live_frame(
+            _make_race_frame(
+                game="GranTurismo7",
+                current_lap=11,
+                completed_laps=10,
+                speed_kmh=115.0,
+                throttle=80.0,
+                gear="3",
+                accel_slip_pct=4.2,
+                tc_active=True,
+                tyre_temp_fl=73.0,
+                tyre_temp_fr=73.0,
+                tyre_temp_rl=73.5,
+                tyre_temp_rr=73.5,
+                tyre_compound="",
+            )
+        )
+    st_rain = eng.get_state(lang="de")
+    assert st_rain.crossover_status == "switch_to_inters"
+    # 12s persistence on slicks triggers concrete Mediums -> Intermediates box call
+    eng._pending_crossover_since_mono = time.monotonic() - 13.0
+    rain_alert = eng.process_live_frame(
+        _make_race_frame(
+            game="GranTurismo7",
+            current_lap=11,
+            completed_laps=10,
+            speed_kmh=115.0,
+            throttle=80.0,
+            gear="3",
+            accel_slip_pct=4.2,
+            tc_active=True,
+            tyre_temp_fl=73.0,
+            tyre_temp_fr=73.0,
+            tyre_temp_rl=73.5,
+            tyre_temp_rr=73.5,
+            tyre_compound="",
+        )
+    )
+    assert rain_alert is not None and rain_alert.kind == "WEATHER_CROSSOVER"
+    assert "Intermediates" in rain_alert.radio_script
+    assert "Mediums" in rain_alert.radio_script
+
+    # 3. Dynamic Inter -> Slick compound recommendation:
+    # Earlier 7-lap Medium stint degraded (cliff) + 10 Spa laps (~70 km) remaining + 36s pit loss -> recommends HARD (RH)!
+    eng._last_dry_stint_compound = "medium"
+    eng._last_dry_stint_laps = 7
+    eng._last_dry_stint_deg_status = "cliff"
+    eng._last_dry_stint_deg_rate = 0.45
+    eng.update_config(RaceConfigUpdate(tyre_compound_override="inter", weather_override="dry"))
+    eng._last_frame = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=14,
+        completed_laps=13,
+        total_laps=23,
+        speed_kmh=150.0,
+        tyre_temp_fl=88.0,
+        tyre_temp_fr=88.0,
+        tyre_temp_rl=88.0,
+        tyre_temp_rr=88.0,
+    )
+    st_hard = eng.get_state(lang="de")
+    assert st_hard.crossover_status == "switch_to_slicks"
+    assert st_hard.recommended_dry_compound == "hard"
+    assert "Hard (RH)" in st_hard.crossover_recommendation
+
+    # Short 3-lap sprint (~21 km) after a healthy 7-lap Medium stint -> recommends SOFT (RS)!
+    eng._last_dry_stint_deg_status = "fresh"
+    eng._last_dry_stint_deg_rate = 0.05
+    eng._last_frame = _make_race_frame(
+        game="GranTurismo7",
+        current_lap=21,
+        completed_laps=20,
+        total_laps=23,
+        speed_kmh=150.0,
+        tyre_temp_fl=88.0,
+        tyre_temp_fr=88.0,
+        tyre_temp_rl=88.0,
+        tyre_temp_rr=88.0,
+    )
+    st_soft = eng.get_state(lang="de")
+    assert st_soft.crossover_status == "switch_to_slicks"
+    assert st_soft.recommended_dry_compound == "soft"
+    assert "Soft (RS)" in st_soft.crossover_recommendation
+

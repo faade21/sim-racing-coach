@@ -1781,6 +1781,7 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
             geminiConfigured={Boolean(live?.gemini_configured)}
             canEdit={canEdit}
             activeRigDriver={activeRigDriver}
+            activeSimGame={activeSimHubGameRaw}
             radioEnabled={Boolean(live?.radio_enabled)}
             radioMutedByWheel={Boolean(live?.radio_muted_by_wheel)}
             onToggleRadio={handleToggleRadio}
