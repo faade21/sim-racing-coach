@@ -18,6 +18,7 @@ from app.coach.gemini_coach import GeminiCoachService
 from app.coach.pit_radio import PitRadioService
 from app.coach.radio_queue import PitRadioQueue, RadioQueueItem
 from app.config import PROJECT_ROOT, settings
+from app.diagnostics import install_diagnostic_log_handler
 from app.ingest.demo_generator import seed_demo_session_if_empty
 from app.ingest.gt7_udp_receiver import GT7NativeUDPReceiver
 from app.ingest.lap_slicer import LapSlicer
@@ -47,6 +48,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     handlers=_log_handlers,
 )
+install_diagnostic_log_handler()
 logger = logging.getLogger(__name__)
 
 

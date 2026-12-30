@@ -395,6 +395,41 @@ export const api = {
         history,
       }),
     }),
+
+  downloadDiagnosticBundle: async (
+    opts: { sessionId?: number | null; includeTraces?: boolean } = {}
+  ): Promise<string> => {
+    const params = new URLSearchParams()
+    if (opts.sessionId != null) params.set('session_id', String(opts.sessionId))
+    params.set('include_traces', String(opts.includeTraces ?? true))
+    const headers: Record<string, string> = {
+      'X-App-Language': getCurrentLanguage(),
+    }
+    const token = getAuthToken()
+    if (token) headers.Authorization = `Bearer ${token}`
+
+    const res = await fetch(`/api/diagnostics/bundle?${params.toString()}`, { headers })
+    if (!res.ok) {
+      const txt = await res.text()
+      throw new Error(`${res.status}: ${txt || res.statusText}`)
+    }
+    const cd = res.headers.get('Content-Disposition') || ''
+    const match = cd.match(/filename="?([^"]+)"?/i)
+    const filename = match ? match[1] : 'coach-diagnostic.zip'
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    try {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    } finally {
+      window.setTimeout(() => URL.revokeObjectURL(url), 2000)
+    }
+    return filename
+  },
 }
 
 export function formatLapTime(seconds: number | null | undefined): string {

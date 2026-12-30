@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Extended the SimHub C# plugin (`CoachBridgePlugin.cs` / `TelemetryFrame.cs`) with `track_wetness_pct` and `rain_intensity_pct` telemetry for ACC, iRacing, and LMU.
   - Added AWD-safe wheel-vs-ground traction slip computation (`accel_slip_pct`) in the native GT7 UDP receiver plus a physics-based wetness/grip fallback estimator (traction slip + TC activity + cooling slicks + uniform pace loss).
   - Added 1-click Pitwall **Weather** (`Auto` / `Dry` / `Damp` / `Wet` / `Heavy`) and direct Tyre-Card **Mounted Tyre** (`Auto` / `Hard` / `Med` / `Soft` / `Inter` / `Wet`) selectors with combined pit-stop auto-assumption (auto-selects recommended crossover tyre after a stop unless manually overridden in the pit lane) and a *Rain Crossover* demo scenario in `RaceModeView`.
+- **1-Click Diagnostic Session Dump (`.zip`) for Troubleshooting (#12):**
+  - Added driver-authenticated `GET /api/diagnostics/bundle` generating a compact in-memory `.zip` containing `meta.json`, `settings_sanitized.json`, `race_state.json` (with full Race Radio log & Plan A/B/C), `session_summary.json`, compressed `traces/*.parquet` (up to 15 laps, optional toggle), and `backend_recent.log` (via an in-memory log ring buffer).
+  - Strict automatic redaction removes all API keys, passwords, password hashes, login tokens, and private LAN/PlayStation IPv4 addresses across JSON and log entries.
+  - Added a **Support & Diagnostic Bundle** card in Settings (visible in Basic & Expert mode) and a `.github/ISSUE_TEMPLATE/bug_report.md` pointing users to the 1-click export.
 - **Instant Plan A/B/C Recalculation on Strategy Config Changes (#11):**
   - Toggling mandatory pit stops, mandatory tyre changes, race distance overrides, pit stop loss, fuel margin, or weather/tyre overrides (`PUT /api/race/config`) now immediately recalculates Plan A/B/C silently and updates the live Pitwall UI with a compact recalculating badge.
 
@@ -26,7 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stable Wet-Track Detection, Gravel-Spike Immunity & GT7 Unknown-Compound Radio (#11):**
   - Restricted physics-based traction-slip sampling strictly to corner-exit traction zones (`55–165 km/h`, `≥ 50 %` throttle, gears `1–4`) while ignoring > 25 % gravel/off-track spikes and high-speed straights (`> 165 km/h`), combined with sustained water-cooled tyre temperatures (`< 68 °C`) and a 20 s persistence hysteresis so weather status stays stable on straights and gravel excursions never call Full Wets.
   - Introduced explicit `unknown` active-tyre handling when a simulator omits the mounted compound (e.g., GT7 on `Auto`): radio and Pitwall now state neutrally which tyre fits current conditions instead of commanding a false switch, and crossover calls are suppressed during the opening 45 s and final 2 laps.
-  - Eliminated bare position-only `GAP_UPDATE` calls (when no opponent gaps are available) and silenced post-finish radio/tactic triggers after the checkered flag.
+  - Eliminated bare position-only `GAP_UPDATE` calls (when no opponent gaps are available), silenced post-finish radio/tactic triggers after the checkered flag, auto-reset per-race lifecycle locks on same-race restarts, and added a 2 s rolling-start position-settle guard against transient GT7 `P1` start frames.
+  - Improved pace-based tyre degradation to detect drying/improving tracks (`tyre_deg_status: "improving"`, dynamically tracking true stint best lap and pausing lap-time wear alerts while lap times drop).
 - **German TTS Position Pronunciation (#11):** Race radio alerts and German tactical `radio_summary` scripts now consistently format positions as `Platz X` (e.g., `Platz 10`) instead of `P10` so German TTS no longer pronounces positions in English (*"P ten"*).
 
 ---

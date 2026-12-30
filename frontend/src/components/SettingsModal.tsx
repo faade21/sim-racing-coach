@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Cpu,
   Database,
+  Download,
   KeyRound,
   Pencil,
   Radio,
@@ -103,6 +104,9 @@ export const SettingsModal: React.FC<Props> = ({
   const [newUserPass, setNewUserPass] = useState('')
   const [newUserRole, setNewUserRole] = useState<'spectator' | 'driver'>('spectator')
   const [authMsg, setAuthMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  const [diagIncludeTraces, setDiagIncludeTraces] = useState(true)
+  const [downloadingDiag, setDownloadingDiag] = useState(false)
+  const [diagMsg, setDiagMsg] = useState<{ ok: boolean; text: string } | null>(null)
 
   const [gt7Catalog, setGt7Catalog] = useState<{
     cars_count: number
@@ -1848,6 +1852,81 @@ export const SettingsModal: React.FC<Props> = ({
                     </button>
                   </div>
                 </div>
+              </div>
+
+              {/* Support & Diagnostics Export (always visible in Basic & Expert mode) */}
+              <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-slate-100">
+                      {tr('Support & Diagnose-Paket (.zip)', 'Support & Diagnostic Bundle (.zip)')}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {tr(
+                        'Exportiert letzte Session, Rennfunk-Protokoll & aktuelle Logs für Fehlerberichte (GitHub Issues).',
+                        'Exports latest session, race radio log & recent backend logs for troubleshooting (GitHub Issues).'
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={downloadingDiag}
+                    onClick={async () => {
+                      setDownloadingDiag(true)
+                      setDiagMsg(null)
+                      try {
+                        const filename = await api.downloadDiagnosticBundle({
+                          includeTraces: diagIncludeTraces,
+                        })
+                        setDiagMsg({
+                          ok: true,
+                          text: tr(`Heruntergeladen: ${filename}`, `Downloaded: ${filename}`),
+                        })
+                      } catch (err) {
+                        setDiagMsg({
+                          ok: false,
+                          text: err instanceof Error ? err.message : String(err),
+                        })
+                      } finally {
+                        setDownloadingDiag(false)
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-100 font-semibold hover:border-cyan-400/70 disabled:opacity-40 transition shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5 text-cyan-400" />
+                    {downloadingDiag
+                      ? tr('Erstelle ZIP...', 'Building ZIP...')
+                      : tr('Diagnose-Paket (.zip)', 'Download Diagnostic (.zip)')}
+                  </button>
+                </div>
+
+                <label className="flex items-center gap-2 cursor-pointer text-[11px] text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={diagIncludeTraces}
+                    onChange={(e) => setDiagIncludeTraces(e.target.checked)}
+                    className="rounded border-carbon-600 bg-carbon-900 text-cyan-400"
+                  />
+                  {tr(
+                    'Telemetrie-Traces der letzten Session einschließen (.parquet, max. 15 Runden)',
+                    'Include telemetry traces of latest session (.parquet, up to 15 laps)'
+                  )}
+                </label>
+
+                <div className="text-[11px] text-emerald-300/90">
+                  {tr(
+                    'Datenschutz: Alle API-Keys, Passwörter, Login-Tokens und LAN-IPs werden automatisch entfernt.',
+                    'Privacy: All API keys, passwords, login tokens, and LAN IPs are automatically redacted.'
+                  )}
+                </div>
+
+                {diagMsg && (
+                  <div
+                    className={`text-[11px] ${diagMsg.ok ? 'text-emerald-400' : 'text-rose-400'}`}
+                  >
+                    {diagMsg.text}
+                  </div>
+                )}
               </div>
 
               {/* Expert Mode: Re-open Setup Wizard shortcut */}

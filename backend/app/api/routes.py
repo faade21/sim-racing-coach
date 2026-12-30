@@ -10,7 +10,7 @@ from typing import Optional
 
 import pandas as pd
 from fastapi import APIRouter, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, Response, JSONResponse
 from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
@@ -1339,6 +1339,35 @@ def build_api_router(
             trigger_reason=req.focus_note.strip() or ("Manuell / Co-Pilot abgefragt" if eff_lang == "de" else "Manual / Co-Pilot request"),
         )
         return plan
+
+    @router.get("/diagnostics/bundle")
+    def download_diagnostic_bundle(
+        request: Request,
+        session_id: Optional[int] = Query(default=None),
+        include_traces: bool = Query(default=True),
+    ) -> Response:
+        auth.require_driver(request)
+        from app.diagnostics import build_diagnostic_bundle_zip
+
+        eff_lang = _resolve_req_lang(request)
+        zip_bytes, filename = build_diagnostic_bundle_zip(
+            db=db,
+            receiver=receiver,
+            race=race,
+            auth=auth,
+            gt7_udp=gt7_udp,
+            session_id=session_id,
+            include_traces=include_traces,
+            lang=eff_lang,
+        )
+        return Response(
+            content=zip_bytes,
+            media_type="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+                "Cache-Control": "no-store",
+            },
+        )
 
     @router.websocket("/ws/race")
     async def websocket_race(ws: WebSocket) -> None:
