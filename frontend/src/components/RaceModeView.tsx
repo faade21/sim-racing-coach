@@ -26,6 +26,7 @@ import { api, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 import type { RaceConfig, RaceStrategyState, TacticalPlanResponse } from '../types'
 import { RacePreflightModal } from './RacePreflightModal'
+import { TyreCompoundSelector } from './TyreCompoundSelector'
 
 interface Props {
   geminiConfigured: boolean
@@ -939,113 +940,10 @@ export const RaceModeView: React.FC<Props> = ({
                     {state.tyre_compound || tr('Auto', 'Auto')}
                   </span>
                 </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {(
-                    [
-                      {
-                        id: 'hard',
-                        code: 'RH',
-                        label: tr('Hart', 'Hard'),
-                        ring: '#ffffff',
-                        ringOutline: '#64748b',
-                        activeCls:
-                          'tyre-btn-hard-active bg-slate-100/15 border-slate-200 text-slate-100 shadow-[0_0_12px_rgba(248,250,252,0.18)]',
-                      },
-                      {
-                        id: 'medium',
-                        code: 'RM',
-                        label: tr('Mittel', 'Med'),
-                        ring: '#facc15',
-                        ringOutline: '#a16207',
-                        activeCls:
-                          'bg-amber-400/20 border-amber-400 text-amber-200 shadow-[0_0_12px_rgba(250,204,21,0.22)]',
-                      },
-                      {
-                        id: 'soft',
-                        code: 'RS',
-                        label: tr('Weich', 'Soft'),
-                        ring: '#f43f5e',
-                        ringOutline: '#be123c',
-                        activeCls:
-                          'bg-rose-500/20 border-rose-500 text-rose-200 shadow-[0_0_12px_rgba(244,63,94,0.24)]',
-                      },
-                      {
-                        id: 'inter',
-                        code: 'IM',
-                        label: 'Inter',
-                        ring: '#10b981',
-                        ringOutline: '#047857',
-                        activeCls:
-                          'bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.24)]',
-                      },
-                      {
-                        id: 'wet',
-                        code: 'W',
-                        label: 'Wet',
-                        ring: '#38bdf8',
-                        ringOutline: '#0369a1',
-                        activeCls:
-                          'bg-sky-500/20 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.24)]',
-                      },
-                      {
-                        id: 'auto',
-                        code: 'AUTO',
-                        label: tr('Sim / Auto', 'Sim / Auto'),
-                        ring: '#22d3ee',
-                        ringOutline: '#0e7490',
-                        activeCls:
-                          'bg-cyan-500/15 border-cyan-400 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.2)]',
-                      },
-                    ] as const
-                  ).map((opt) => {
-                    const activeKey = state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'
-                    const isActive = activeKey === opt.id || (activeKey === 'slick' && opt.id === 'medium')
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => updateCfg({ tyre_compound_override: opt.id })}
-                        className={`flex items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left transition active:scale-[0.98] ${
-                          isActive
-                            ? opt.activeCls
-                            : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
-                        }`}
-                      >
-                        {opt.id === 'auto' ? (
-                          <span
-                            className="w-7 h-7 rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center text-xs font-extrabold shrink-0"
-                            aria-hidden="true"
-                          >
-                            A
-                          </span>
-                        ) : (
-                          <span
-                            className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                            style={{
-                              backgroundColor: '#111827',
-                              border: `3.5px solid ${opt.ring}`,
-                              boxShadow: `0 0 0 1px ${opt.ringOutline}`,
-                            }}
-                            aria-hidden="true"
-                          >
-                            <span className="w-2 h-2 rounded-full bg-slate-500" />
-                          </span>
-                        )}
-                        <span className="min-w-0 leading-tight">
-                          <span className="block text-sm font-extrabold font-mono tracking-tight">
-                            {opt.code}
-                          </span>
-                          <span className="block text-[11px] opacity-85 truncate">{opt.label}</span>
-                        </span>
-                        {isActive && (
-                          <span className="ml-auto text-xs font-extrabold shrink-0" aria-hidden="true">
-                            ✓
-                          </span>
-                        )}
-                      </button>
-                    )
-                  })}
-                </div>
+                <TyreCompoundSelector
+                  value={state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'}
+                  onChange={(id) => updateCfg({ tyre_compound_override: id })}
+                />
                 {state.tyre_compound_assumed_on_pit && (
                   <div className="text-[11px] font-medium px-2.5 py-1.5 rounded-md bg-amber-500/15 border border-amber-400/45 text-amber-200">
                     {tr(

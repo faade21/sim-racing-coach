@@ -418,3 +418,114 @@ def test_gt7_rolling_start_and_pre_race_resets_always_start_at_lap_1(tmp_path: P
     laps = db.list_laps(sessions[0].id)
     assert [l.lap_number for l in laps] == [1, 2]
 
+
+def test_offset_start_finish_lap1_excluded_from_pb_and_repaired_retroactively(tmp_path: Path, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    db = Database(tmp_path / "test.db")
+    slicer = LapSlicer(db=db)
+
+    def _frame(ts_ms: int, cur_lap: int, comp_laps: int, lap_t: float, x: float, z: float, last_lap_s: float = 0.0) -> TelemetryFrame:
+        return TelemetryFrame(
+            ts_ms=ts_ms,
+            game="GranTurismo7",
+            session_type="Race",
+            track_id="gt7_spa_24h",
+            track_name="Circuit de Spa-Francorchamps",
+            track_length_m=7004.0,
+            car_id="3218",
+            car_model="BMW M6 GT3",
+            current_lap=cur_lap,
+            completed_laps=comp_laps,
+            current_lap_time_s=lap_t,
+            last_lap_time_s=last_lap_s,
+            speed_kmh=170.0,
+            pos_x=x,
+            pos_y=0.0,
+            pos_z=z,
+            fuel=80.0,
+            max_fuel=100.0,
+        )
+
+    async def _run():
+        ts = 2_000_000
+        # Lap 1: Spa 24h offset start (starts at angle 0.8 rad instead of 0.0 -> ~600m open start/finish gap & ~129.5s!)
+        for i in range(160):
+            ts += 500
+            ang = 0.8 + (i / 160.0) * (2.0 * np.pi - 0.8)
+            await slicer.process_frame(_frame(ts, 1, 0, i * 0.5, 1114.0 * float(np.cos(ang)), 1114.0 * float(np.sin(ang))))
+        # Lap 2: full closed lap (143.0s)
+        for i in range(200):
+            ts += 500
+            ang = (i / 200.0) * 2.0 * np.pi
+            await slicer.process_frame(
+                _frame(
+                    ts,
+                    2,
+                    1,
+                    i * 0.5,
+                    1114.0 * float(np.cos(ang)),
+                    1114.0 * float(np.sin(ang)),
+                    last_lap_s=129.53 if i == 0 else 0.0,
+                )
+            )
+        # Lap 3 trigger -> saves Lap 2
+        ts += 500
+        await slicer.process_frame(_frame(ts, 3, 2, 0.2, 1114.0, 0.0, last_lap_s=143.0))
+
+    asyncio.run(_run())
+    sessions = db.list_sessions()
+    assert len(sessions) == 1
+    laps = db.list_laps(sessions[0].id)
+    assert len(laps) == 2
+    assert laps[0].lap_number == 1
+    assert laps[0].is_valid is False
+    assert laps[0].is_outlap is True
+    assert laps[0].incident_tag == "short_start_lap"
+    assert laps[1].lap_number == 2
+    assert laps[1].is_valid is True
+
+    # Retroactive startup repair test (like existing Session #44!)
+    sid2 = db.create_session(
+        game="GranTurismo7",
+        track_id="gt7_spa_24h",
+        track_name="Circuit de Spa-Francorchamps",
+        track_length_m=7004.0,
+        car_id="3218",
+        car_model="BMW M6 GT3",
+    )
+    db.insert_lap(
+        session_id=sid2, lap_number=1, lap_time_s=129.53,
+        s1_s=36.99, s2_s=55.06, s3_s=37.48,
+        is_valid=True, is_outlap=False, is_inlap=False,
+        max_speed_kmh=260.0, avg_tyre_temp_c=73.5, max_tyre_temp_c=78.0,
+        fuel_used=3.0, parquet_path="",
+    )
+    db.insert_lap(
+        session_id=sid2, lap_number=2, lap_time_s=143.68,
+        s1_s=49.68, s2_s=55.69, s3_s=38.31,
+        is_valid=True, is_outlap=False, is_inlap=False,
+        incident_tag="off_track",
+        max_speed_kmh=265.0, avg_tyre_temp_c=80.0, max_tyre_temp_c=84.0,
+        fuel_used=3.2, parquet_path="",
+    )
+    db.insert_lap(
+        session_id=sid2, lap_number=3, lap_time_s=140.03,
+        s1_s=48.97, s2_s=55.60, s3_s=35.46,
+        is_valid=True, is_outlap=False, is_inlap=False,
+        incident_tag="off_track",
+        max_speed_kmh=268.0, avg_tyre_temp_c=81.0, max_tyre_temp_c=85.0,
+        fuel_used=3.2, parquet_path="",
+    )
+
+    fixed = db.repair_short_start_laps()
+    assert fixed == 1
+    repaired_laps = db.list_laps(sid2)
+    assert repaired_laps[0].is_valid is False
+    assert repaired_laps[0].is_outlap is True
+    assert repaired_laps[0].incident_tag == "short_start_lap"
+    assert repaired_laps[2].is_valid is True
+    assert repaired_laps[2].incident_tag == ""
+
+

@@ -91,6 +91,7 @@ function getIncidentBadge(tag: string, isDe: boolean): { label: string; cls: str
   const map: Record<string, { label: string; cls: string }> = {
     pit_in: { label: isDe ? 'BOX IN' : 'PIT IN', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
     pit_out: { label: isDe ? 'BOX OUT' : 'PIT OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+    short_start_lap: { label: isDe ? 'START' : 'START', cls: 'bg-carbon-800 text-slate-300 border-carbon-600' },
     pit_stop: { label: isDe ? 'BOX IN/OUT' : 'PIT STOP', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
     spin: { label: isDe ? 'DREHER' : 'SPIN', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
     off_track: { label: isDe ? 'ABFLUG' : 'OFF-TRACK', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },

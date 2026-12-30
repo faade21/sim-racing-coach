@@ -315,6 +315,87 @@ class Database:
                     )
         return repaired
 
+    def repair_short_start_laps(self) -> int:
+        """
+        Retroactively marks shortened / offset start-finish Lap 1 entries (e.g., Spa 24h layout where
+        Start & Finish are ~650m apart so Lap 1 is ~11s shorter than full laps) as `short_start_lap`
+        (`is_outlap = 1, is_valid = 0`) and triggers sector/incident recomputation for affected sessions
+        so Lap 1 never becomes a bogus PB or corrupts off-track detection for subsequent laps.
+        """
+        import math
+        from app.storage.parquet_store import load_lap_trace
+
+        repaired = 0
+        affected_sessions: set[int] = set()
+
+        for s in self.list_sessions():
+            with self._connect() as conn:
+                rows = [
+                    dict(r)
+                    for r in conn.execute(
+                        "SELECT * FROM laps WHERE session_id = ? ORDER BY lap_number ASC, id ASC",
+                        (s.id,),
+                    ).fetchall()
+                ]
+            if not rows:
+                continue
+            lap1 = next((r for r in rows if int(r["lap_number"]) == 1 and int(r["is_valid"]) == 1), None)
+            if lap1 is None:
+                continue
+
+            is_short = False
+            # Criterion A: open start/finish loop in stored Parquet trace (> 180m start-to-end gap)
+            p_str = str(lap1.get("parquet_path") or "")
+            if p_str and Path(p_str).exists():
+                try:
+                    df = load_lap_trace(p_str)
+                    if "pos_x" in df.columns and "pos_z" in df.columns and len(df) >= 20:
+                        x0, z0 = float(df["pos_x"].iloc[0]), float(df["pos_z"].iloc[0])
+                        x1, z1 = float(df["pos_x"].iloc[-1]), float(df["pos_z"].iloc[-1])
+                        if (abs(x0) + abs(z0) > 1.0) and (abs(x1) + abs(z1) > 1.0):
+                            if math.hypot(x1 - x0, z1 - z0) > 180.0:
+                                is_short = True
+                except Exception:
+                    pass
+
+            # Criterion B: Lap 1 is impossibly faster (> 5.5% faster) than the median of subsequent laps
+            if not is_short:
+                other_times = sorted(
+                    float(r["lap_time_s"])
+                    for r in rows
+                    if int(r["lap_number"]) >= 2 and float(r["lap_time_s"]) > 15.0 and not int(r["is_outlap"])
+                )
+                if len(other_times) >= 2:
+                    med_other = other_times[len(other_times) // 2]
+                    if float(lap1["lap_time_s"]) < med_other * 0.945:
+                        is_short = True
+
+            if is_short:
+                with self._connect() as conn:
+                    conn.execute(
+                        """
+                        UPDATE laps
+                        SET is_valid = 0,
+                            is_outlap = 1,
+                            incident_tag = 'short_start_lap',
+                            incident_detail = 'Verkürzte Startrunde (versetzte Start-/Ziellinie) — von PB & Referenz ausgeschlossen'
+                        WHERE id = ?
+                        """,
+                        (int(lap1["id"]),),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE laps
+                        SET sectors_source = '', incident_tag = '', incident_detail = ''
+                        WHERE session_id = ? AND id != ?
+                        """,
+                        (s.id, int(lap1["id"])),
+                    )
+                affected_sessions.add(s.id)
+                repaired += 1
+
+        return repaired
+
     def backfill_lap_sectors_and_incidents(self) -> int:
         """
         Retroactively computes exact 2m-trace sectors (crucial for GT7 where S2/S3 are NULL
@@ -406,6 +487,23 @@ class Database:
             for r in rows:
                 lid = r["id"]
                 s1, s2, s3, src = resolved[lid]
+                if (r.get("incident_tag") or "") == "short_start_lap":
+                    self.update_lap_analysis_fields(
+                        lid,
+                        s1_s=s1,
+                        s2_s=s2,
+                        s3_s=s3,
+                        sectors_source=src,
+                        is_outlap=True,
+                        is_inlap=bool(r["is_inlap"]),
+                        incident_tag="short_start_lap",
+                        incident_detail=str(
+                            r.get("incident_detail")
+                            or "Verkürzte Startrunde (versetzte Start-/Ziellinie) — von PB & Referenz ausgeschlossen"
+                        ),
+                    )
+                    updated_laps += 1
+                    continue
                 df = dfs[lid]
                 tag, detail, det_out, det_in = detect_lap_incident(
                     df,

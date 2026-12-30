@@ -507,6 +507,29 @@ class LapSlicer:
         is_inlap = next_frame.is_in_pit or next_frame.is_in_pit_lane or frames[-1].is_in_pit_lane
         is_outlap = self._buf.started_in_pit
 
+        # Detect shortened / offset start-finish opening laps (e.g., Spa 24h Endurance layout where
+        # Lap 1 starts ~650m after the F1 timing line -> ~11s shorter than a real lap!).
+        # Keep Lap 1 visible in the session list, but exclude it from PB & spatial reference traces.
+        is_short_start_lap = False
+        if self._buf.lap_number == 1 and len(frames) >= 2:
+            f0, f1 = frames[0], frames[-1]
+            if (
+                f0.pos_x is not None
+                and f0.pos_z is not None
+                and f1.pos_x is not None
+                and f1.pos_z is not None
+                and (abs(f0.pos_x) + abs(f0.pos_z) > 1.0)
+                and (abs(f1.pos_x) + abs(f1.pos_z) > 1.0)
+            ):
+                sf_gap_m = math.hypot(f1.pos_x - f0.pos_x, f1.pos_z - f0.pos_z)
+                if sf_gap_m > 180.0:
+                    is_short_start_lap = True
+            driven_m = cum_dist[-1] if cum_dist else 0.0
+            if not is_short_start_lap and track_len > 500.0 and driven_m > 200.0 and driven_m < track_len * 0.93:
+                is_short_start_lap = True
+        if is_short_start_lap:
+            is_outlap = True
+
         # Compare against session's existing clean laps (excluding pit/spin/off-track laps!)
         existing_laps = self.db.list_laps(session_id)
         clean_prev = [
@@ -587,7 +610,11 @@ class LapSlicer:
         )
         is_outlap = is_outlap or det_outlap
         is_inlap = is_inlap or det_inlap
-        is_valid = (not self._buf.invalidated) and (not is_outlap) and (not is_inlap)
+        if is_short_start_lap:
+            incident_tag = "short_start_lap"
+            incident_detail = "Verkürzte Startrunde (versetzte Start-/Ziellinie) — von PB & Referenz ausgeschlossen"
+            is_outlap = True
+        is_valid = (not self._buf.invalidated) and (not is_outlap) and (not is_inlap) and (not is_short_start_lap)
 
         tyre_cols = ["tyre_temp_fl", "tyre_temp_fr", "tyre_temp_rl", "tyre_temp_rr"]
         tyre_vals = df[tyre_cols].to_numpy()

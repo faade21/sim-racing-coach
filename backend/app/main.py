@@ -341,6 +341,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         except Exception as exc:
             logger.warning("Rolling-start trace repair skipped: %s", exc)
         try:
+            short_start_n = db.repair_short_start_laps()
+            if short_start_n:
+                logger.info("Marked %s shortened/offset start lap(s) as non-PB start laps", short_start_n)
+        except Exception as exc:
+            logger.warning("Short start-lap repair skipped: %s", exc)
+        try:
             laps_enriched = db.backfill_lap_sectors_and_incidents()
             if laps_enriched:
                 logger.info("Computed virtual sectors & incident flags for %s existing lap(s)", laps_enriched)
