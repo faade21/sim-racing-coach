@@ -271,9 +271,58 @@ def _http_json(
 ) -> dict | list | None:
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read().decode("utf-8", errors="replace").strip()
-        return json.loads(raw) if raw else None
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            return json.loads(raw) if raw else None
+    except urllib.error.HTTPError as exc:
+        err_body = ""
+        try:
+            err_body = exc.read().decode("utf-8", errors="replace")[:600]
+        except Exception:
+            pass
+        exc.reason = f"{exc.reason} | {err_body}" if err_body else exc.reason
+        raise
+
+
+def discover_fallback_gemini_models(api_key: str) -> list[str]:
+    """Lists available Gemini Flash models supporting generateContent via the API key."""
+    url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100"
+    headers = {"x-goog-api-key": api_key}
+    try:
+        resp = _http_json(url, method="GET", headers=headers, timeout=30)
+    except Exception:
+        return []
+    if not isinstance(resp, dict):
+        return []
+
+    excluded = ("tts", "image", "audio", "embedding", "live", "vision", "robotics", "thinking-exp")
+    candidates: list[str] = []
+    for item in resp.get("models") or []:
+        if not isinstance(item, dict):
+            continue
+        methods = item.get("supportedGenerationMethods") or []
+        if "generateContent" not in methods:
+            continue
+        name = str(item.get("name") or "").removeprefix("models/")
+        low = name.lower()
+        if not low.startswith("gemini-") or "flash" not in low:
+            continue
+        if any(bad in low for bad in excluded):
+            continue
+        candidates.append(name)
+
+    def _rank(model_name: str) -> tuple[int, int, str]:
+        m = re.search(r"gemini-(\d+)\.(\d+)", model_name.lower())
+        major = int(m.group(1)) if m else 0
+        minor = int(m.group(2)) if m else 0
+        # Prefer standard flash over -lite and stable over -preview/-exp at same version
+        is_lite = 1 if "lite" in model_name.lower() else 0
+        is_preview = 1 if ("preview" in model_name.lower() or "exp" in model_name.lower()) else 0
+        return (major * 100 + minor, -(is_lite * 2 + is_preview), model_name)
+
+    candidates.sort(key=_rank, reverse=True)
+    return candidates
 
 
 def call_gemini(
@@ -281,9 +330,7 @@ def call_gemini(
     api_key: str,
     model: str,
     user_prompt: str,
-) -> str:
-    safe_model = urllib.parse.quote(model.strip(), safe="")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
+) -> tuple[str, str]:
     payload = {
         "system_instruction": {"parts": [{"text": SYSTEM_INSTRUCTION}]},
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
@@ -296,17 +343,45 @@ def call_gemini(
         "Content-Type": "application/json",
         "x-goog-api-key": api_key,
     }
-    resp = _http_json(url, method="POST", headers=headers, payload=payload, timeout=90)
-    if not isinstance(resp, dict):
-        raise RuntimeError("Unexpected empty response from Gemini API.")
-    candidates = resp.get("candidates") or []
-    if not candidates:
-        raise RuntimeError(f"Gemini returned no candidates: {json.dumps(resp)[:400]}")
-    parts = ((candidates[0].get("content") or {}).get("parts")) or []
-    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-    if not text:
-        raise RuntimeError("Gemini returned empty text content.")
-    return text
+
+    tried: list[str] = []
+    queue: list[str] = [model.strip()]
+    discovered = False
+    last_err: Exception | None = None
+
+    while queue:
+        cur_model = queue.pop(0)
+        if not cur_model or cur_model in tried:
+            continue
+        tried.append(cur_model)
+        safe_model = urllib.parse.quote(cur_model, safe="")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
+        try:
+            resp = _http_json(url, method="POST", headers=headers, payload=payload, timeout=90)
+        except urllib.error.HTTPError as exc:
+            last_err = exc
+            if exc.code == 404:
+                print(f"Model '{cur_model}' returned HTTP 404 — checking available Gemini Flash models...", file=sys.stderr)
+                if not discovered:
+                    discovered = True
+                    for fallback in discover_fallback_gemini_models(api_key):
+                        if fallback not in tried and fallback not in queue:
+                            queue.append(fallback)
+                continue
+            raise
+
+        if not isinstance(resp, dict):
+            raise RuntimeError("Unexpected empty response from Gemini API.")
+        candidates = resp.get("candidates") or []
+        if not candidates:
+            raise RuntimeError(f"Gemini returned no candidates: {json.dumps(resp)[:400]}")
+        parts = ((candidates[0].get("content") or {}).get("parts")) or []
+        text = "".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+        if not text:
+            raise RuntimeError("Gemini returned empty text content.")
+        return text, cur_model
+
+    raise RuntimeError(f"All Gemini models failed ({', '.join(tried)}): {last_err}")
 
 
 def github_headers(token: str) -> dict[str, str]:
@@ -360,7 +435,7 @@ def main() -> int:
     issue_title = os.environ.get("ISSUE_TITLE", "").strip()
     issue_body = os.environ.get("ISSUE_BODY", "").strip()
     issue_labels = os.environ.get("ISSUE_LABELS", "").strip()
-    model = os.environ.get("AI_TRIAGE_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+    model = os.environ.get("AI_TRIAGE_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
 
     if not gemini_key:
         print(
@@ -385,11 +460,11 @@ def main() -> int:
         repo_context=repo_context,
     )
 
-    proposal_md = call_gemini(api_key=gemini_key, model=model, user_prompt=prompt)
+    proposal_md, used_model = call_gemini(api_key=gemini_key, model=model, user_prompt=prompt)
     comment_body = (
         f"{proposal_md}\n\n"
         f"---\n"
-        f"*🤖 Automated AI Triage Proposal (`{model}`) — triggered by repository owner via `ai-triage`.*"
+        f"*🤖 Automated AI Triage Proposal (`{used_model}`) — triggered by repository owner via `ai-triage`.*"
     )
 
     comment_url = post_issue_comment(repo, issue_number, gh_token, comment_body)

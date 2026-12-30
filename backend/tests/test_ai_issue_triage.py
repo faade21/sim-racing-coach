@@ -73,3 +73,33 @@ def test_ai_issue_triage_selects_real_repo_files_for_settings_issue():
     selected = mod.select_relevant_files(files, keywords, root=repo_root)
     selected_posix = [p.as_posix() for p in selected]
     assert "frontend/src/components/SettingsModal.tsx" in selected_posix
+
+
+def test_call_gemini_auto_discovers_fallback_model_on_404(monkeypatch):
+    import urllib.error
+
+    mod = _load_triage_module()
+    calls: list[str] = []
+
+    def fake_http_json(url, *, method="GET", headers=None, payload=None, timeout=60):
+        calls.append(url)
+        if "gemini-old-404:generateContent" in url:
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        if "/v1beta/models?pageSize=100" in url:
+            return {
+                "models": [
+                    {"name": "models/gemini-2.5-flash-preview-tts", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                    {"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]},
+                ]
+            }
+        if "gemini-3.8-flash:generateContent" in url:
+            return {"candidates": [{"content": {"parts": [{"text": "### Proposal\nWorks!"}]}}]}
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    monkeypatch.setattr(mod, "_http_json", fake_http_json)
+    text, used_model = mod.call_gemini(api_key="test-key", model="gemini-old-404", user_prompt="hello")
+    assert used_model == "gemini-3.8-flash"
+    assert "Works!" in text
+    assert len(calls) == 3
+
