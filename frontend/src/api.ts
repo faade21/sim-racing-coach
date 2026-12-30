@@ -4,6 +4,7 @@ import type {
   AISettingsUpdate,
   AuthMeResponse,
   CoachDebriefResponse,
+  FirstSetupPayload,
   GT7UDPStatus,
   GT7UDPUpdate,
   ImportedReferenceLap,
@@ -89,6 +90,17 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),
+
+  authFirstSetup: async (payload: FirstSetupPayload) => {
+    const res = await req<{ token: string | null; auth: AuthMeResponse }>('/api/auth/first-setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+    if (res.token) {
+      setAuthToken(res.token)
+    }
+    return res
+  },
 
   authCreateUser: (username: string, password: string, role: 'driver' | 'spectator') =>
     req<AuthMeResponse>('/api/auth/users', {

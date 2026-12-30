@@ -43,6 +43,7 @@ import { useScreenWakeLock } from './hooks/useScreenWakeLock'
 import { CoachPanel } from './components/CoachPanel'
 import { CornerTable } from './components/CornerTable'
 import { GameSwitcherModal } from './components/GameSwitcherModal'
+import { SetupWizardModal } from './components/SetupWizardModal'
 import { LiveBoard } from './components/LiveBoard'
 import { LoginModal } from './components/LoginModal'
 import { RaceModeView } from './components/RaceModeView'
@@ -322,6 +323,7 @@ export default function App() {
   const wakeLock = useScreenWakeLock()
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
+  const [showSetupWizard, setShowSetupWizard] = useState(false)
   const [wheelToast, setWheelToast] = useState<{ kind: string; message: string } | null>(null)
   const lastWheelEventIdRef = useRef<number | null>(null)
   const lastLiveLapIdRef = useRef<number | null>(null)
@@ -361,6 +363,7 @@ export default function App() {
 
   const canEdit = auth ? auth.can_edit : true
   const isLocked = Boolean(auth && auth.role === 'anonymous')
+  const showFirstRunWizard = Boolean(auth?.setup_required || showSetupWizard)
   const activeRigDriver =
     (typeof live?.active_rig_driver === 'string' ? live.active_rig_driver : auth?.active_rig_driver) || ''
   const activeDriverUsername =
@@ -1174,25 +1177,40 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           >
             <Menu className="w-4 h-4 shrink-0" />
             <span className="hidden sm:inline">{tr('Menü', 'Menu')}</span>
-            {/* Tiny live-status dots so active toggles are visible even when menu is closed */}
-            {(browserAudioEnabled || wakeLock.enabled || (canEdit && !live?.gemini_configured)) && (
+            {/* Live-status dots for all 3 Live & Audio toggles (+ missing AI key alert) */}
+            {(wakeLock.enabled ||
+              browserAudioEnabled ||
+              (canEdit && Boolean(live?.radio_enabled)) ||
+              (canEdit && !live?.gemini_configured)) && (
               <span className="flex items-center gap-0.5 ml-0.5">
+                {wakeLock.enabled && (
+                  <span
+                    className="w-1.5 h-1.5 rounded-full bg-emerald-400"
+                    title={tr('Bildschirm wach halten: EIN', 'Keep screen awake: ON')}
+                  />
+                )}
                 {browserAudioEnabled && (
                   <span
                     className="w-1.5 h-1.5 rounded-full bg-emerald-400"
-                    title={tr('Browser-Ton EIN', 'Browser audio ON')}
+                    title={tr('Browser-Ton (Live-Funk): EIN', 'Browser Audio (Live Radio): ON')}
                   />
                 )}
-                {wakeLock.enabled && (
+                {canEdit && live?.radio_enabled && (
                   <span
-                    className="w-1.5 h-1.5 rounded-full bg-amber-400"
-                    title={tr('Bildschirm wach EIN', 'Keep screen awake ON')}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      live.radio_muted_by_wheel ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                    title={
+                      live.radio_muted_by_wheel
+                        ? tr('Boxenfunk nach Runde: STUMM (Lenkrad)', 'Post-Lap Pit Radio: MUTED (Wheel)')
+                        : tr('Boxenfunk nach Runde: EIN', 'Post-Lap Pit Radio: ON')
+                    }
                   />
                 )}
                 {canEdit && !live?.gemini_configured && (
                   <span
                     className="w-1.5 h-1.5 rounded-full bg-rose-500"
-                    title={tr('KI-Key fehlt', 'AI API key missing')}
+                    title={tr('KI-API-Key fehlt', 'AI API key missing')}
                   />
                 )}
               </span>
@@ -2681,6 +2699,7 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           live={live}
           onClose={() => setSettingsTab(null)}
           onSaved={handleSettingsSaved}
+          onOpenSetupWizard={() => setShowSetupWizard(true)}
         />
       )}
 
@@ -2705,8 +2724,22 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
         />
       )}
 
+      {/* First-Run Setup Wizard (automatic on fresh installation, or re-opened via Expert Settings) */}
+      {showFirstRunWizard && (
+        <SetupWizardModal
+          allowClose={!auth?.setup_required}
+          initialAuth={auth}
+          onClose={auth?.setup_required ? undefined : () => setShowSetupWizard(false)}
+          onCompleted={async () => {
+            setShowSetupWizard(false)
+            await handleAuthChanged()
+            await handleSettingsSaved()
+          }}
+        />
+      )}
+
       {/* Login Modal (mandatory lock-screen when public spectator is off, or on-demand) */}
-      {(isLocked || showLoginModal) && (
+      {!showFirstRunWizard && (isLocked || showLoginModal) && (
         <LoginModal
           mandatory={isLocked}
           onClose={isLocked ? undefined : () => setShowLoginModal(false)}

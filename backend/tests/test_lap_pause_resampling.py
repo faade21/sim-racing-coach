@@ -289,7 +289,7 @@ def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path
         assert (
             client.post(
                 "/api/auth/users",
-                json={"username": "spotter", "password": "pw2", "role": "spectator"},
+                json={"username": "spotter", "password": "pw234", "role": "spectator"},
                 headers=headers,
             ).status_code
             == 200

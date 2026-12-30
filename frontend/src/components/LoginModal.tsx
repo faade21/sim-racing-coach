@@ -1,5 +1,5 @@
 import React, { useState } from 'react'
-import { Lock, LogIn, X } from 'lucide-react'
+import { HelpCircle, Lock, LogIn, Terminal, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
 
@@ -23,6 +23,7 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showRecovery, setShowRecovery] = useState(false)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -113,6 +114,52 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
               <LogIn className="w-3.5 h-3.5" />
               {loading ? tr('Prüft...', 'Signing in...') : tr('Anmelden', 'Sign In')}
             </button>
+          </div>
+
+          <div className="pt-2 border-t border-carbon-800">
+            <button
+              type="button"
+              onClick={() => setShowRecovery((v) => !v)}
+              className="inline-flex items-center gap-1.5 text-[11px] text-slate-400 hover:text-cyan-300 transition"
+            >
+              <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+              {tr('Passwort vergessen?', 'Forgot password?')}
+            </button>
+
+            {showRecovery && (
+              <div className="mt-2 p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2 text-[11px] text-slate-300 leading-relaxed">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-100">
+                  <Terminal className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                  {tr('Passwort sicher lokal zurücksetzen', 'Reset password securely on host')}
+                </div>
+                <p className="text-[10px] text-slate-400">
+                  {tr(
+                    'Aus Sicherheitsgründen können Passwörter nur mit direktem Server-/PC-Zugriff oder durch einen anderen angemeldeten Fahrer in den Einstellungen zurückgesetzt werden. Sessions und Runden bleiben erhalten:',
+                    'For security, passwords can only be reset with direct host/container shell access (or by another signed-in driver in Settings). All sessions and laps are preserved:'
+                  )}
+                </p>
+                <div className="space-y-1.5">
+                  <div>
+                    <div className="text-[10px] font-semibold text-slate-400">Docker / Homeserver:</div>
+                    <code className="block mt-0.5 px-2 py-1 rounded bg-carbon-900 border border-carbon-800 font-mono text-[10px] text-cyan-300 break-all select-all">
+                      docker exec -it sim-racing-coach python -m app.reset_password {username.trim() || '<username>'}
+                    </code>
+                  </div>
+                  <div>
+                    <div className="text-[10px] font-semibold text-slate-400">Windows (Lokal):</div>
+                    <code className="block mt-0.5 px-2 py-1 rounded bg-carbon-900 border border-carbon-800 font-mono text-[10px] text-cyan-300 break-all select-all">
+                      .\backend\.venv\Scripts\python.exe -m app.reset_password {username.trim() || '<username>'}
+                    </code>
+                  </div>
+                  <div className="text-[10px] text-slate-500">
+                    {tr(
+                      'Alternativ mit --disable-auth den Login-Schutz vorübergehend deaktivieren.',
+                      'Or pass --disable-auth to temporarily disable login protection.'
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </form>
       </div>

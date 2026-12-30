@@ -8,12 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Full English & German Internationalization (`EN / DE`):**
+- **First-Run Setup Wizard & Local Password Recovery (#4):**
+  - Guided 3-step onboarding wizard on fresh installations (`POST /api/auth/first-setup`) covering primary driver account creation (min. 5-character passwords, optional LAN login/spectator toggles), optional AI provider + API token setup, and Local vs. Homeserver/Docker installation variant (with optional GT7 PlayStation Direct UDP & 1:1 relay setup).
+  - Existing deployments upgrading to v1.0 are automatically preserved (`setup_required = false`) and never interrupted.
+  - Added secure local host/container password recovery CLI (`python -m app.reset_password <username>` / `--disable-auth` / `--list`) with an expandable *"Forgot password?"* help section in the Login modal.
+- **Basic vs. Expert Settings Mode (#5):**
+  - Global persistent **Expert Mode** toggle switch in the Settings header (default: Basic view) separating everyday controls (provider, API key, language, voice, PS5 IP, access control) from advanced model IDs, custom endpoints, UDP ports, packet formats, and catalog management.
+- **Full English & German Internationalization (`EN / DE`) (#3):**
   - Automatic browser language detection (`de*` → German, otherwise English) with instant live switching in the Quick Menu and Settings (zero page reload).
   - Synchronized backend language setting (`language: "en" | "de"`) plus `X-App-Language` header support so telemetry corner/straight/tyre diagnostics, AI race engineer debriefs & chat, tactical Plan A/B/C strategist, live pit-radio alerts, and audio caches all match the active language.
   - Translated the native SimHub C# plugin settings UI (`CoachSettingsControl.cs`) to English.
   - Published English primary [README.md](README.md) with German translation in [README.de.md](README.de.md).
 - Automated two-track release pipeline (`dev` → Docker `:beta`, stable `vX.Y.Z` on `main` → Docker `:latest` + GitHub Release with SimHub plugin ZIP).
+
+### Fixed
+- **Menu Button Status Indicators (#7):** Header Menu button now displays consistent status dots for all 3 *Live & Audio* toggles (*Keep screen awake*, *Browser Audio*, *Post-Lap Pit Radio* including wheel-mute state) in addition to the missing-API-key warning dot.
 
 ---
 

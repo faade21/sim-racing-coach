@@ -15,6 +15,8 @@ from app.config import settings
 
 
 RoleType = Literal["driver", "spectator", "anonymous"]
+InstallVariantType = Literal["local", "docker"]
+MIN_PASSWORD_LEN = 5
 
 
 class StoredUser(BaseModel):
@@ -27,6 +29,8 @@ class StoredUser(BaseModel):
 class AuthStoreState(BaseModel):
     auth_enabled: bool = False
     allow_public_spectator: bool = True
+    setup_completed: bool = False
+    installation_variant: InstallVariantType = "local"
     active_rig_driver: str = ""
     rig_drivers: list[str] = Field(default_factory=list)
     users: dict[str, StoredUser] = Field(default_factory=dict)
@@ -35,6 +39,9 @@ class AuthStoreState(BaseModel):
 class AuthMeResponse(BaseModel):
     auth_enabled: bool
     allow_public_spectator: bool
+    setup_completed: bool = False
+    setup_required: bool = False
+    installation_variant: InstallVariantType = "local"
     authenticated: bool
     username: str
     role: RoleType
@@ -42,6 +49,21 @@ class AuthMeResponse(BaseModel):
     active_rig_driver: str = ""
     rig_drivers: list[str] = Field(default_factory=list)
     users: list[dict[str, str]] = Field(default_factory=list)
+
+
+class FirstSetupRequest(BaseModel):
+    username: str
+    password: str = ""
+    auth_enabled: bool = True
+    allow_public_spectator: bool = True
+    language: Literal["de", "en"] = "en"
+    ai_provider: Literal["gemini", "openai_compatible"] = "gemini"
+    ai_api_key: str = ""
+    installation_variant: InstallVariantType = "local"
+    gt7_udp_enabled: bool = False
+    gt7_playstation_ip: str = ""
+    gt7_relay_enabled: bool = False
+    gt7_relay_target_host: str = ""
 
 
 class ActiveRigDriverRequest(BaseModel):
@@ -256,6 +278,25 @@ class AuthManager:
             return (False, "Beobachter", "spectator")
         return (False, "", "anonymous")
 
+    def is_setup_required(self) -> bool:
+        """
+        Returns True ONLY on a genuinely fresh, unconfigured installation so existing
+        deployments upgrading to v1.0 are never unexpectedly interrupted by the wizard.
+        """
+        st = self._load()
+        if st.setup_completed:
+            return False
+        if st.users or st.active_rig_driver.strip() or st.rig_drivers:
+            return False
+        try:
+            if settings.get_public_ai_settings().ai_api_key_set:
+                return False
+            if settings.get_gt7_udp_settings().enabled:
+                return False
+        except Exception:
+            pass
+        return True
+
     def get_me(self, request: Request) -> AuthMeResponse:
         st = self._load()
         authenticated, username, role = self.resolve_identity(request)
@@ -265,9 +306,13 @@ class AuthManager:
             if can_edit
             else []
         )
+        setup_req = self.is_setup_required()
         return AuthMeResponse(
             auth_enabled=st.auth_enabled,
             allow_public_spectator=st.allow_public_spectator,
+            setup_completed=st.setup_completed or (not setup_req),
+            setup_required=setup_req,
+            installation_variant=st.installation_variant,
             authenticated=authenticated,
             username=username,
             role=role,
@@ -360,14 +405,22 @@ class AuthManager:
             self.require_driver(request)
 
         if req.driver_password is not None and req.driver_password.strip():
+            pw = req.driver_password.strip()
+            if len(pw) < MIN_PASSWORD_LEN:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Passwort muss mindestens {MIN_PASSWORD_LEN} Zeichen lang sein.",
+                )
             uname = (req.driver_username or "driver").strip()
+            if len(uname) < 2:
+                raise HTTPException(status_code=400, detail="Benutzername (min. 2 Zeichen) erforderlich.")
             key = uname.lower()
             salt = secrets.token_hex(16)
             st.users[key] = StoredUser(
                 username=uname,
                 role="driver",
                 salt=salt,
-                password_hash=_hash_password(req.driver_password.strip(), salt),
+                password_hash=_hash_password(pw, salt),
             )
 
         if req.allow_public_spectator is not None:
@@ -381,16 +434,146 @@ class AuthManager:
                 )
             st.auth_enabled = req.auth_enabled
 
+        st.setup_completed = True
         self._save()
         return self.get_me(request)
+
+    def complete_first_setup(
+        self,
+        req: FirstSetupRequest,
+        request: Request,
+    ) -> tuple[AuthMeResponse, Optional[str]]:
+        """
+        Atomically completes the First-Run Setup Wizard (creates primary driver account,
+        configures login/spectator flags, stores installation variant, and returns an
+        active Bearer session token when login protection is enabled).
+        """
+        st = self._load()
+        if not self.is_setup_required() and st.auth_enabled:
+            self.require_driver(request)
+
+        uname = req.username.strip()[:48]
+        if len(uname) < 2:
+            raise HTTPException(
+                status_code=400,
+                detail="Fahrer-/Benutzername muss mindestens 2 Zeichen lang sein.",
+            )
+
+        pw = req.password.strip()
+        key = uname.lower()
+        existing_user = st.users.get(key)
+
+        if req.auth_enabled:
+            if pw:
+                if len(pw) < MIN_PASSWORD_LEN:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Passwort muss mindestens {MIN_PASSWORD_LEN} Zeichen lang sein.",
+                    )
+            elif existing_user is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Bitte ein Passwort (mind. {MIN_PASSWORD_LEN} Zeichen) festlegen oder Login-Schutz abwählen.",
+                )
+
+        if pw:
+            if len(pw) < MIN_PASSWORD_LEN:
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Passwort muss mindestens {MIN_PASSWORD_LEN} Zeichen lang sein.",
+                )
+            salt = secrets.token_hex(16)
+            st.users[key] = StoredUser(
+                username=uname,
+                role="driver",
+                salt=salt,
+                password_hash=_hash_password(pw, salt),
+            )
+
+        st.active_rig_driver = uname
+        if not any(d.lower() == key for d in st.rig_drivers):
+            st.rig_drivers.append(uname)
+
+        st.auth_enabled = bool(req.auth_enabled)
+        st.allow_public_spectator = bool(req.allow_public_spectator)
+        st.installation_variant = req.installation_variant
+        st.setup_completed = True
+        self._save()
+
+        issued_token: Optional[str] = None
+        if st.auth_enabled and key in st.users:
+            sessions = self._load_sessions()
+            issued_token = secrets.token_urlsafe(32)
+            sessions[issued_token] = (key, "driver", time.time() + 30 * 86400)
+            self._active_driver_key = key
+            self._save_sessions()
+
+        # Build response reflecting the newly authenticated driver immediately
+        me = AuthMeResponse(
+            auth_enabled=st.auth_enabled,
+            allow_public_spectator=st.allow_public_spectator,
+            setup_completed=True,
+            setup_required=False,
+            installation_variant=st.installation_variant,
+            authenticated=True,
+            username=uname if st.auth_enabled else "driver",
+            role="driver",
+            can_edit=True,
+            active_rig_driver=st.active_rig_driver.strip(),
+            rig_drivers=self.get_all_rig_drivers(),
+            users=[{"username": u.username, "role": u.role} for u in st.users.values()],
+        )
+        return me, issued_token
+
+    def reset_password_cli(self, username: str, new_password: str, role: Literal["driver", "spectator"] = "driver") -> str:
+        """Local host/container recovery helper: resets or creates a user password without touching sessions/data."""
+        uname = username.strip()[:48]
+        pw = new_password.strip()
+        if len(uname) < 2:
+            raise ValueError("Username must be at least 2 characters.")
+        if len(pw) < MIN_PASSWORD_LEN:
+            raise ValueError(f"Password must be at least {MIN_PASSWORD_LEN} characters.")
+        st = self._load()
+        key = uname.lower()
+        existing = st.users.get(key)
+        target_role = existing.role if existing is not None else role
+        display_name = existing.username if existing is not None else uname
+        salt = secrets.token_hex(16)
+        st.users[key] = StoredUser(
+            username=display_name,
+            role=target_role,
+            salt=salt,
+            password_hash=_hash_password(pw, salt),
+        )
+        st.setup_completed = True
+        self._save()
+        # Invalidate old sessions for that user so compromised tokens stop working
+        sessions = self._load_sessions()
+        changed = False
+        for tok, (u_key, _, _) in list(sessions.items()):
+            if u_key == key:
+                sessions.pop(tok, None)
+                changed = True
+        if changed:
+            self._save_sessions()
+        return display_name
+
+    def disable_auth_cli(self) -> None:
+        """Local host/container recovery helper: disables login requirement while preserving all accounts & data."""
+        st = self._load()
+        st.auth_enabled = False
+        self._save()
 
     def add_user(self, req: CreateUserRequest, request: Request) -> AuthMeResponse:
         st = self._load()
         if st.auth_enabled:
             self.require_driver(request)
         uname = req.username.strip()
-        if not uname or len(req.password.strip()) < 3:
-            raise HTTPException(status_code=400, detail="Benutzername und Passwort (min. 3 Zeichen) erforderlich.")
+        if len(uname) < 2 or len(req.password.strip()) < MIN_PASSWORD_LEN:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Benutzername (min. 2 Zeichen) und Passwort (min. {MIN_PASSWORD_LEN} Zeichen) erforderlich.",
+            )
         key = uname.lower()
         salt = secrets.token_hex(16)
         st.users[key] = StoredUser(
@@ -399,6 +582,7 @@ class AuthManager:
             salt=salt,
             password_hash=_hash_password(req.password.strip(), salt),
         )
+        st.setup_completed = True
         self._save()
         return self.get_me(request)
 

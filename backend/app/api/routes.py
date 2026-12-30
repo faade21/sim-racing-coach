@@ -22,6 +22,7 @@ from app.auth import (
     AuthMeResponse,
     AuthSetupRequest,
     CreateUserRequest,
+    FirstSetupRequest,
     LoginRequest,
     RenameUserRequest,
     RigDriverNameRequest,
@@ -438,6 +439,60 @@ def build_api_router(
     @router.put("/auth/config", response_model=AuthMeResponse)
     def auth_configure(req: AuthSetupRequest, request: Request) -> AuthMeResponse:
         return auth.configure(req, request)
+
+    @router.post("/auth/first-setup")
+    async def auth_first_setup(req: FirstSetupRequest, request: Request) -> dict:
+        # Validate GT7 IPs before mutating anything if GT7 Direct UDP was requested
+        ps_ip = req.gt7_playstation_ip.strip()
+        relay_host = req.gt7_relay_target_host.strip()
+        if req.gt7_udp_enabled and not ps_ip:
+            raise HTTPException(
+                status_code=400,
+                detail="Bitte die PlayStation-IP-Adresse angeben, wenn GT7 Direkt-UDP aktiviert ist.",
+            )
+        if req.gt7_udp_enabled and req.gt7_relay_enabled and not relay_host:
+            raise HTTPException(
+                status_code=400,
+                detail="Bitte die Ziel-IP für das 1:1 UDP-Relay angeben.",
+            )
+
+        me, token = auth.complete_first_setup(req, request)
+
+        # Apply language + AI provider & optional token with sensible pre-filled defaults
+        ai_update_kwargs: dict = {
+            "language": req.language,
+            "ai_provider": req.ai_provider,
+            "ai_model": "gemini-3.8-flash" if req.ai_provider == "gemini" else "gpt-4o-mini",
+            "ai_base_url": "" if req.ai_provider == "gemini" else "https://api.openai.com/v1",
+            "tts_provider": req.ai_provider,
+            "tts_model": "gemini-2.5-flash-preview-tts" if req.ai_provider == "gemini" else "tts-1",
+            "tts_voice_name": "Charon" if req.ai_provider == "gemini" else "onyx",
+        }
+        if req.ai_api_key.strip():
+            ai_update_kwargs["ai_api_key"] = req.ai_api_key.strip()
+        settings.update_ai_settings(AISettingsUpdate(**ai_update_kwargs))
+
+        # Apply GT7 Direct UDP settings when chosen during setup
+        if req.gt7_udp_enabled:
+            updated_gt7 = settings.update_gt7_udp_settings(
+                GT7UDPSettingsUpdate(
+                    enabled=True,
+                    playstation_ip=ps_ip,
+                    heartbeat_port=33739,
+                    listen_port=33740,
+                    packet_type="~",
+                    forward_enabled=bool(req.gt7_relay_enabled),
+                    forward_host=relay_host if req.gt7_relay_enabled else "127.0.0.1",
+                    forward_port=33741,
+                )
+            )
+            if gt7_udp is not None:
+                try:
+                    await gt7_udp.reconfigure(updated_gt7)
+                except Exception as exc:
+                    logger.warning("GT7 UDP reconfigure during first-setup failed: %s", exc)
+
+        return {"token": token, "auth": me.model_dump()}
 
     @router.post("/auth/users", response_model=AuthMeResponse)
     def auth_add_user(req: CreateUserRequest, request: Request) -> AuthMeResponse:

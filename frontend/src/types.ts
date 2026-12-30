@@ -504,6 +504,9 @@ export interface TacticalPlanResponse {
 export interface AuthMeResponse {
   auth_enabled: boolean
   allow_public_spectator: boolean
+  setup_completed?: boolean
+  setup_required?: boolean
+  installation_variant?: 'local' | 'docker'
   authenticated: boolean
   username: string
   role: 'driver' | 'spectator' | 'anonymous'
@@ -511,4 +514,19 @@ export interface AuthMeResponse {
   active_rig_driver: string
   rig_drivers: string[]
   users: Array<{ username: string; role: 'driver' | 'spectator' }>
+}
+
+export interface FirstSetupPayload {
+  username: string
+  password: string
+  auth_enabled: boolean
+  allow_public_spectator: boolean
+  language: 'de' | 'en'
+  ai_provider: 'gemini' | 'openai_compatible'
+  ai_api_key: string
+  installation_variant: 'local' | 'docker'
+  gt7_udp_enabled: boolean
+  gt7_playstation_ip: string
+  gt7_relay_enabled: boolean
+  gt7_relay_target_host: string
 }

@@ -10,6 +10,8 @@ import {
   RefreshCw,
   Save,
   Shield,
+  SlidersHorizontal,
+  Sparkles,
   Trash2,
   UserPlus,
   Volume2,
@@ -33,7 +35,11 @@ interface Props {
   live: LiveStatus | null
   onClose: () => void
   onSaved: () => Promise<void>
+  onOpenSetupWizard?: () => void
 }
+
+const EXPERT_MODE_KEY = 'simcoach_expert_settings_v1'
+const MIN_PASSWORD_LEN = 5
 
 const GEMINI_LLM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 const OPENAI_LLM_PRESETS = ['gpt-4o-mini', 'gpt-4.1-mini']
@@ -41,9 +47,34 @@ const GEMINI_TTS_PRESETS = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-li
 const OPENAI_TTS_PRESETS = ['tts-1', 'gpt-4o-mini-tts']
 const IMAGE_MODEL_PRESETS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'imagen-3.0-generate-002']
 
-export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSaved }) => {
+export const SettingsModal: React.FC<Props> = ({
+  initialTab,
+  live,
+  onClose,
+  onSaved,
+  onOpenSetupWizard,
+}) => {
   const { lang, locale, setLang, tr } = useI18n()
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const [expertMode, setExpertMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(EXPERT_MODE_KEY) === 'true'
+    } catch {
+      return false
+    }
+  })
+
+  const toggleExpertMode = () => {
+    setExpertMode((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(EXPERT_MODE_KEY, String(next))
+      } catch {
+        // ignore storage errors
+      }
+      return next
+    })
+  }
   const [cfg, setCfg] = useState<AISettingsPublic | null>(null)
   const [tokenInput, setTokenInput] = useState('')
   const [ttsTokenInput, setTtsTokenInput] = useState('')
@@ -192,11 +223,11 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
     try {
       const hasDriverAccount = authInfo.users.some((u) => u.role === 'driver')
       const needsFirstAdmin = authInfo.auth_enabled && !hasDriverAccount
-      if (needsFirstAdmin && (!firstAdminUser.trim() || firstAdminPass.trim().length < 3)) {
+      if (needsFirstAdmin && (firstAdminUser.trim().length < 2 || firstAdminPass.trim().length < MIN_PASSWORD_LEN)) {
         setSaveMsg(
           tr(
-            'Fehler: Bitte Benutzername & Passwort (min. 3 Zeichen) für das erste Fahrer-Konto angeben.',
-            'Error: Please enter a username & password (min. 3 characters) for the first driver account.'
+            `Fehler: Bitte Benutzername (min. 2 Zeichen) & Passwort (min. ${MIN_PASSWORD_LEN} Zeichen) für das erste Fahrer-Konto angeben.`,
+            `Error: Please enter a username (min. 2 chars) & password (min. ${MIN_PASSWORD_LEN} chars) for the first driver account.`
           )
         )
         return false
@@ -312,21 +343,53 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
     <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
       <div className="bg-carbon-900 border border-carbon-600 rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
-        <div className="px-3.5 sm:px-5 py-3 border-b border-carbon-700 flex items-center justify-between bg-carbon-950/60">
-          <div>
+        <div className="px-3.5 sm:px-5 py-3 border-b border-carbon-700 flex flex-wrap items-center justify-between gap-2 bg-carbon-950/60">
+          <div className="min-w-0">
             <h3 className="text-sm font-bold text-slate-100">
-              {tr('KI-API, Boxenfunk, SimHub & GT7', 'AI API, Pit Radio, SimHub & GT7')}
+              {tr('Einstellungen — KI, Boxenfunk, SimHub & Zugang', 'Settings — AI, Pit Radio, SimHub & Access')}
             </h3>
             <p className="text-[11px] text-slate-400">
-              {tr(
-                'Änderungen werden lokal gespeichert und sind sofort ohne Neustart aktiv.',
-                'Changes are saved locally and take effect immediately without restarting.'
-              )}
+              {expertMode
+                ? tr(
+                    'Expertenmodus aktiv — alle erweiterten Modelle, Endpunkte, Ports & Kataloge sichtbar.',
+                    'Expert Mode active — all advanced models, endpoints, ports & catalogs visible.'
+                  )
+                : tr(
+                    'Basic-Ansicht — Modelle & Ports sind optimal vorbelegt (Expertenmodus oben umschaltbar).',
+                    'Basic view — models & ports use optimal defaults (toggle Expert Mode anytime).'
+                  )}
             </p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1.5">
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              role="switch"
+              aria-checked={expertMode}
+              onClick={toggleExpertMode}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition ${
+                expertMode
+                  ? 'bg-cyan-500/20 text-cyan-200 border-cyan-400/70'
+                  : 'bg-carbon-800 text-slate-300 border-carbon-600 hover:border-cyan-400/60 hover:text-slate-100'
+              }`}
+              title={tr(
+                'Erweiterte Modelle, Endpunkte, Ports und Katalog-Optionen ein- oder ausblenden',
+                'Show or hide advanced models, endpoints, ports, and catalog options'
+              )}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span>{tr('Experte', 'Expert')}</span>
+              <span
+                className={`w-6 h-3.5 rounded-full p-0.5 flex items-center transition ${
+                  expertMode ? 'bg-cyan-400 justify-end' : 'bg-carbon-700 justify-start'
+                }`}
+              >
+                <span className="w-2.5 h-2.5 rounded-full bg-carbon-950 block" />
+              </span>
+            </button>
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-200 p-1.5">
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Tabs (horizontally scrollable on narrow smartphones) */}
@@ -397,7 +460,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className={`grid grid-cols-1 ${expertMode ? 'md:grid-cols-2' : ''} gap-3`}>
                 <div>
                   <label className="block text-slate-400 font-semibold mb-1">
                     {tr('API-Key / Token', 'API Key / Token')}{' '}
@@ -416,89 +479,34 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     }
                     className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
                   />
+                  {!expertMode && (
+                    <div className="mt-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
+                      <span>
+                        {tr('Aktives Standard-Modell:', 'Active default model:')}{' '}
+                        <code className="text-cyan-300 font-mono">{cfg.ai_model}</code>
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        {tr('Modell/Endpunkt im Expertenmodus anpassbar', 'Customize model/endpoint in Expert Mode')}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">{tr('Modell-Name', 'Model Name')}</label>
-                  <input
-                    type="text"
-                    value={cfg.ai_model}
-                    onChange={(e) => setCfg({ ...cfg, ai_model: e.target.value })}
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                  />
-                  <div className="flex flex-wrap gap-1 mt-1.5">
-                    {(cfg.ai_provider === 'gemini' ? GEMINI_LLM_PRESETS : OPENAI_LLM_PRESETS).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setCfg({ ...cfg, ai_model: m })}
-                        className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div className="md:col-span-2">
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    {tr('Endpunkt / Base URL', 'Endpoint / Base URL')}{' '}
-                    {cfg.ai_provider === 'gemini'
-                      ? tr('(optional, leer = Google Standard)', '(optional, empty = Google default)')
-                      : ''}
-                  </label>
-                  <input
-                    type="text"
-                    value={cfg.ai_base_url}
-                    onChange={(e) => setCfg({ ...cfg, ai_base_url: e.target.value })}
-                    placeholder={
-                      cfg.ai_provider === 'gemini'
-                        ? 'https://generativelanguage.googleapis.com'
-                        : 'https://api.openai.com/v1'
-                    }
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                  />
-                </div>
-
-                {cfg.ai_provider === 'gemini' && (
+                {expertMode && (
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1">API-Version</label>
-                    <select
-                      value={cfg.ai_api_version}
-                      onChange={(e) => setCfg({ ...cfg, ai_api_version: e.target.value as 'v1beta' | 'v1' })}
-                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400"
-                    >
-                      <option value="v1beta">{tr('v1beta (empfohlen)', 'v1beta (recommended)')}</option>
-                      <option value="v1">v1</option>
-                    </select>
-                  </div>
-                )}
-              </div>
-
-              {/* Car Garage Image Generation Settings */}
-              <div className="pt-3 border-t border-carbon-800 space-y-2">
-                <div className="font-semibold text-slate-200">
-                  {tr('KI-Fahrzeug-Garage (Autobilder, 1× lokal gecacht)', 'AI Car Garage (Showroom photos, cached locally once)')}
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">
-                      {tr('Bild-Modell (Gemini / Imagen)', 'Image Model (Gemini / Imagen)')}
-                    </label>
+                    <label className="block text-slate-400 font-semibold mb-1">{tr('Modell-Name', 'Model Name')}</label>
                     <input
                       type="text"
-                      value={cfg.image_model}
-                      onChange={(e) => setCfg({ ...cfg, image_model: e.target.value })}
-                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                      value={cfg.ai_model}
+                      onChange={(e) => setCfg({ ...cfg, ai_model: e.target.value })}
+                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
                     />
-                    <div className="flex flex-wrap gap-1 mt-1">
-                      {IMAGE_MODEL_PRESETS.map((m) => (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {(cfg.ai_provider === 'gemini' ? GEMINI_LLM_PRESETS : OPENAI_LLM_PRESETS).map((m) => (
                         <button
                           key={m}
                           type="button"
-                          onClick={() => setCfg({ ...cfg, image_model: m })}
+                          onClick={() => setCfg({ ...cfg, ai_model: m })}
                           className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
                         >
                           {m}
@@ -506,27 +514,99 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       ))}
                     </div>
                   </div>
-                  <div className="pt-5">
-                    <label className="inline-flex items-start gap-2 cursor-pointer text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={cfg.auto_generate_car_images}
-                        onChange={(e) => setCfg({ ...cfg, auto_generate_car_images: e.target.checked })}
-                        className="mt-0.5 rounded border-carbon-600 bg-carbon-950 text-cyan-400"
-                      />
-                      <span>
-                        {tr('Fehlende Fahrzeugbilder automatisch erzeugen', 'Auto-generate missing car images')}
-                        <span className="block text-[10px] text-slate-500">
-                          {tr(
-                            'Jedes Fahrzeug wird nur einmalig im Showroom-Stil erzeugt und dauerhaft lokal gespeichert.',
-                            'Each car is rendered once in showroom style and cached permanently on disk.'
-                          )}
-                        </span>
-                      </span>
+                )}
+              </div>
+
+              {expertMode && (
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <div className="md:col-span-2">
+                    <label className="block text-slate-400 font-semibold mb-1">
+                      {tr('Endpunkt / Base URL', 'Endpoint / Base URL')}{' '}
+                      {cfg.ai_provider === 'gemini'
+                        ? tr('(optional, leer = Google Standard)', '(optional, empty = Google default)')
+                        : ''}
                     </label>
+                    <input
+                      type="text"
+                      value={cfg.ai_base_url}
+                      onChange={(e) => setCfg({ ...cfg, ai_base_url: e.target.value })}
+                      placeholder={
+                        cfg.ai_provider === 'gemini'
+                          ? 'https://generativelanguage.googleapis.com'
+                          : 'https://api.openai.com/v1'
+                      }
+                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                    />
+                  </div>
+
+                  {cfg.ai_provider === 'gemini' && (
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">API-Version</label>
+                      <select
+                        value={cfg.ai_api_version}
+                        onChange={(e) => setCfg({ ...cfg, ai_api_version: e.target.value as 'v1beta' | 'v1' })}
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400"
+                      >
+                        <option value="v1beta">{tr('v1beta (empfohlen)', 'v1beta (recommended)')}</option>
+                        <option value="v1">v1</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Car Garage Image Generation Settings (Expert Mode) */}
+              {expertMode && (
+                <div className="pt-3 border-t border-carbon-800 space-y-2">
+                  <div className="font-semibold text-slate-200">
+                    {tr('KI-Fahrzeug-Garage (Autobilder, 1× lokal gecacht)', 'AI Car Garage (Showroom photos, cached locally once)')}
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-start">
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        {tr('Bild-Modell (Gemini / Imagen)', 'Image Model (Gemini / Imagen)')}
+                      </label>
+                      <input
+                        type="text"
+                        value={cfg.image_model}
+                        onChange={(e) => setCfg({ ...cfg, image_model: e.target.value })}
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                      />
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {IMAGE_MODEL_PRESETS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setCfg({ ...cfg, image_model: m })}
+                            className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="pt-5">
+                      <label className="inline-flex items-start gap-2 cursor-pointer text-slate-300">
+                        <input
+                          type="checkbox"
+                          checked={cfg.auto_generate_car_images}
+                          onChange={(e) => setCfg({ ...cfg, auto_generate_car_images: e.target.checked })}
+                          className="mt-0.5 rounded border-carbon-600 bg-carbon-950 text-cyan-400"
+                        />
+                        <span>
+                          {tr('Fehlende Fahrzeugbilder automatisch erzeugen', 'Auto-generate missing car images')}
+                          <span className="block text-[10px] text-slate-500">
+                            {tr(
+                              'Jedes Fahrzeug wird nur einmalig im Showroom-Stil erzeugt und dauerhaft lokal gespeichert.',
+                              'Each car is rendered once in showroom style and cached permanently on disk.'
+                            )}
+                          </span>
+                        </span>
+                      </label>
+                    </div>
                   </div>
                 </div>
-              </div>
+              )}
 
               {/* Connection Test */}
               <div className="pt-2 border-t border-carbon-800 flex items-center justify-between gap-3">
@@ -596,7 +676,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     'Race Engineer Voice (locked for consistent tone)'
                   )}
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className={`grid ${expertMode || cfg.tts_voice_gender === 'custom' ? 'grid-cols-3' : 'grid-cols-2'} gap-2`}>
                   {[
                     {
                       id: 'male' as const,
@@ -610,12 +690,16 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       sub: cfg.tts_provider === 'gemini' ? tr('Kore (klar, bestimmt)', 'Kore (clear, crisp)') : 'nova',
                       voice: cfg.tts_provider === 'gemini' ? 'Kore' : 'nova',
                     },
-                    {
-                      id: 'custom' as const,
-                      title: tr('Eigene Voice-ID', 'Custom Voice ID'),
-                      sub: tr('Frei wählbar', 'Custom name'),
-                      voice: cfg.tts_voice_name,
-                    },
+                    ...(expertMode || cfg.tts_voice_gender === 'custom'
+                      ? [
+                          {
+                            id: 'custom' as const,
+                            title: tr('Eigene Voice-ID', 'Custom Voice ID'),
+                            sub: tr('Frei wählbar', 'Custom name'),
+                            voice: cfg.tts_voice_name,
+                          },
+                        ]
+                      : []),
                   ].map((v) => (
                     <button
                       key={v.id}
@@ -701,84 +785,88 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                 </label>
               </div>
 
-              {/* TTS Provider & Model */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-carbon-800">
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Provider', 'TTS Provider')}</label>
-                  <select
-                    value={cfg.tts_provider}
-                    onChange={(e) => {
-                      const prov = e.target.value as 'gemini' | 'openai_compatible'
-                      setCfg({
-                        ...cfg,
-                        tts_provider: prov,
-                        tts_model: prov === 'gemini' ? 'gemini-2.5-flash-preview-tts' : 'tts-1',
-                        tts_voice_name:
-                          cfg.tts_voice_gender === 'female'
-                            ? prov === 'gemini'
-                              ? 'Kore'
-                              : 'nova'
-                            : prov === 'gemini'
-                              ? 'Charon'
-                              : 'onyx',
-                      })
-                    }}
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100"
-                  >
-                    <option value="gemini">Google Gemini TTS</option>
-                    <option value="openai_compatible">{tr('OpenAI-kompatibel (/audio/speech)', 'OpenAI-compatible (/audio/speech)')}</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Modell', 'TTS Model')}</label>
-                  <input
-                    type="text"
-                    value={cfg.tts_model}
-                    onChange={(e) => setCfg({ ...cfg, tts_model: e.target.value })}
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100"
-                  />
-                  <div className="flex flex-wrap gap-1 mt-1">
-                    {(cfg.tts_provider === 'gemini' ? GEMINI_TTS_PRESETS : OPENAI_TTS_PRESETS).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setCfg({ ...cfg, tts_model: m })}
-                        className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+              {/* TTS Provider & Model (Expert Mode) */}
+              {expertMode && (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-carbon-800">
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Provider', 'TTS Provider')}</label>
+                      <select
+                        value={cfg.tts_provider}
+                        onChange={(e) => {
+                          const prov = e.target.value as 'gemini' | 'openai_compatible'
+                          setCfg({
+                            ...cfg,
+                            tts_provider: prov,
+                            tts_model: prov === 'gemini' ? 'gemini-2.5-flash-preview-tts' : 'tts-1',
+                            tts_voice_name:
+                              cfg.tts_voice_gender === 'female'
+                                ? prov === 'gemini'
+                                  ? 'Kore'
+                                  : 'nova'
+                                : prov === 'gemini'
+                                  ? 'Charon'
+                                  : 'onyx',
+                          })
+                        }}
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100"
                       >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
+                        <option value="gemini">Google Gemini TTS</option>
+                        <option value="openai_compatible">{tr('OpenAI-kompatibel (/audio/speech)', 'OpenAI-compatible (/audio/speech)')}</option>
+                      </select>
+                    </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    {tr('Optionaler TTS-Endpunkt (leer = LLM-Endpunkt)', 'Optional TTS Endpoint (empty = LLM endpoint)')}
-                  </label>
-                  <input
-                    type="text"
-                    value={cfg.tts_base_url}
-                    onChange={(e) => setCfg({ ...cfg, tts_base_url: e.target.value })}
-                    placeholder="Optional"
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    {tr('Optionaler TTS-Token (leer = LLM-Token)', 'Optional TTS Token (empty = LLM token)')}
-                  </label>
-                  <input
-                    type="password"
-                    value={ttsTokenInput}
-                    onChange={(e) => setTtsTokenInput(e.target.value)}
-                    placeholder="Optional"
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
-                  />
-                </div>
-              </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Modell', 'TTS Model')}</label>
+                      <input
+                        type="text"
+                        value={cfg.tts_model}
+                        onChange={(e) => setCfg({ ...cfg, tts_model: e.target.value })}
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100"
+                      />
+                      <div className="flex flex-wrap gap-1 mt-1">
+                        {(cfg.tts_provider === 'gemini' ? GEMINI_TTS_PRESETS : OPENAI_TTS_PRESETS).map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => setCfg({ ...cfg, tts_model: m })}
+                            className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        {tr('Optionaler TTS-Endpunkt (leer = LLM-Endpunkt)', 'Optional TTS Endpoint (empty = LLM endpoint)')}
+                      </label>
+                      <input
+                        type="text"
+                        value={cfg.tts_base_url}
+                        onChange={(e) => setCfg({ ...cfg, tts_base_url: e.target.value })}
+                        placeholder="Optional"
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        {tr('Optionaler TTS-Token (leer = LLM-Token)', 'Optional TTS Token (empty = LLM token)')}
+                      </label>
+                      <input
+                        type="password"
+                        value={ttsTokenInput}
+                        onChange={(e) => setTtsTokenInput(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               {/* Pit Radio Audio Test */}
               <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
@@ -868,13 +956,13 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     </span>
                   </label>
 
-                  {/* PlayStation & Receiver Ports */}
+                  {/* PlayStation & Receiver Ports (Ports only in Expert Mode) */}
                   <div
-                    className={`grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-2.5 transition ${
+                    className={`grid grid-cols-1 ${expertMode ? 'sm:grid-cols-2 md:grid-cols-4' : ''} gap-2.5 transition ${
                       gt7Udp.enabled ? '' : 'opacity-50'
                     }`}
                   >
-                    <div className="sm:col-span-2 md:col-span-2">
+                    <div className={expertMode ? 'sm:col-span-2 md:col-span-2' : ''}>
                       <label className="block text-slate-400 font-semibold mb-1">
                         {tr('PlayStation IP-Adresse', 'PlayStation IP Address')}
                       </label>
@@ -889,70 +977,76 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                         className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
                       />
                     </div>
-                    <div>
-                      <label className="block text-slate-400 font-semibold mb-1">
-                        {tr('PS Heartbeat-Port', 'PS Heartbeat Port')}
-                      </label>
-                      <input
-                        type="number"
-                        min={1024}
-                        max={65535}
-                        value={gt7Udp.heartbeat_port}
-                        onChange={(e) => {
-                          setGt7UdpDirty(true)
-                          setGt7Udp({ ...gt7Udp, heartbeat_port: Number(e.target.value) })
-                        }}
-                        className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-slate-400 font-semibold mb-1">
-                        {tr('Empfangs-Port (Lokal)', 'Listen Port (Local)')}
-                      </label>
-                      <input
-                        type="number"
-                        min={1024}
-                        max={65535}
-                        value={gt7Udp.listen_port}
-                        onChange={(e) => {
-                          setGt7UdpDirty(true)
-                          setGt7Udp({ ...gt7Udp, listen_port: Number(e.target.value) })
-                        }}
-                        className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                      />
-                    </div>
+                    {expertMode && (
+                      <>
+                        <div>
+                          <label className="block text-slate-400 font-semibold mb-1">
+                            {tr('PS Heartbeat-Port', 'PS Heartbeat Port')}
+                          </label>
+                          <input
+                            type="number"
+                            min={1024}
+                            max={65535}
+                            value={gt7Udp.heartbeat_port}
+                            onChange={(e) => {
+                              setGt7UdpDirty(true)
+                              setGt7Udp({ ...gt7Udp, heartbeat_port: Number(e.target.value) })
+                            }}
+                            className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-slate-400 font-semibold mb-1">
+                            {tr('Empfangs-Port (Lokal)', 'Listen Port (Local)')}
+                          </label>
+                          <input
+                            type="number"
+                            min={1024}
+                            max={65535}
+                            value={gt7Udp.listen_port}
+                            onChange={(e) => {
+                              setGt7UdpDirty(true)
+                              setGt7Udp({ ...gt7Udp, listen_port: Number(e.target.value) })
+                            }}
+                            className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
 
-                  {/* Packet Type selector */}
-                  <div className={gt7Udp.enabled ? '' : 'opacity-50'}>
-                    <label className="block text-slate-400 font-semibold mb-1">
-                      {tr('GT7 Telemetrie-Pakettyp', 'GT7 Telemetry Packet Type')}
-                    </label>
-                    <div className="grid grid-cols-3 gap-2">
-                      {[
-                        { id: 'A' as const, title: tr('Typ A (296 B)', 'Type A (296 B)'), sub: tr('Standard & max. kompatibel', 'Standard & max compatible') },
-                        { id: 'B' as const, title: tr('Typ B (316 B)', 'Type B (316 B)'), sub: tr('+ Lenkwinkel & Motion', '+ Steering & motion') },
-                        { id: '~' as const, title: tr('Typ ~ (344 B)', 'Type ~ (344 B)'), sub: tr('Erweitert (GT7 neu)', 'Extended (latest GT7)') },
-                      ].map((pt) => (
-                        <button
-                          key={pt.id}
-                          type="button"
-                          onClick={() => {
-                            setGt7UdpDirty(true)
-                            setGt7Udp({ ...gt7Udp, packet_type: pt.id })
-                          }}
-                          className={`p-2 rounded-lg border text-left transition ${
-                            gt7Udp.packet_type === pt.id
-                              ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
-                              : 'bg-carbon-800 border-carbon-600 text-slate-300 hover:border-cyan-400/50'
-                          }`}
-                        >
-                          <div className="font-semibold text-[11px]">{pt.title}</div>
-                          <div className="text-[10px] text-slate-400">{pt.sub}</div>
-                        </button>
-                      ))}
+                  {/* Packet Type selector (Expert Mode) */}
+                  {expertMode && (
+                    <div className={gt7Udp.enabled ? '' : 'opacity-50'}>
+                      <label className="block text-slate-400 font-semibold mb-1">
+                        {tr('GT7 Telemetrie-Pakettyp', 'GT7 Telemetry Packet Type')}
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {[
+                          { id: 'A' as const, title: tr('Typ A (296 B)', 'Type A (296 B)'), sub: tr('Standard & max. kompatibel', 'Standard & max compatible') },
+                          { id: 'B' as const, title: tr('Typ B (316 B)', 'Type B (316 B)'), sub: tr('+ Lenkwinkel & Motion', '+ Steering & motion') },
+                          { id: '~' as const, title: tr('Typ ~ (344 B)', 'Type ~ (344 B)'), sub: tr('Erweitert (GT7 neu)', 'Extended (latest GT7)') },
+                        ].map((pt) => (
+                          <button
+                            key={pt.id}
+                            type="button"
+                            onClick={() => {
+                              setGt7UdpDirty(true)
+                              setGt7Udp({ ...gt7Udp, packet_type: pt.id })
+                            }}
+                            className={`p-2 rounded-lg border text-left transition ${
+                              gt7Udp.packet_type === pt.id
+                                ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
+                                : 'bg-carbon-800 border-carbon-600 text-slate-300 hover:border-cyan-400/50'
+                            }`}
+                          >
+                            <div className="font-semibold text-[11px]">{pt.title}</div>
+                            <div className="text-[10px] text-slate-400">{pt.sub}</div>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                  </div>
+                  )}
 
                   {/* 1:1 Unmodified UDP Forwarding (Relay) */}
                   <div className={`pt-2.5 border-t border-carbon-800 space-y-2.5 ${gt7Udp.enabled ? '' : 'opacity-50'}`}>
@@ -980,8 +1074,8 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     </label>
 
                     {gt7Udp.forward_enabled && (
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pl-6">
-                        <div className="sm:col-span-2">
+                      <div className={`grid grid-cols-1 ${expertMode ? 'sm:grid-cols-3' : ''} gap-2.5 pl-6`}>
+                        <div className={expertMode ? 'sm:col-span-2' : ''}>
                           <label className="block text-slate-400 font-semibold mb-1">
                             {tr('Weiterleitungs-Ziel (IP / Host)', 'Relay Target (IP / Host)')}
                           </label>
@@ -996,22 +1090,24 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                             className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
                           />
                         </div>
-                        <div>
-                          <label className="block text-slate-400 font-semibold mb-1">
-                            {tr('Weiterleitungs-Port', 'Relay Port')}
-                          </label>
-                          <input
-                            type="number"
-                            min={1024}
-                            max={65535}
-                            value={gt7Udp.forward_port}
-                            onChange={(e) => {
-                              setGt7UdpDirty(true)
-                              setGt7Udp({ ...gt7Udp, forward_port: Number(e.target.value) })
-                            }}
-                            className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                          />
-                        </div>
+                        {expertMode && (
+                          <div>
+                            <label className="block text-slate-400 font-semibold mb-1">
+                              {tr('Weiterleitungs-Port', 'Relay Port')}
+                            </label>
+                            <input
+                              type="number"
+                              min={1024}
+                              max={65535}
+                              value={gt7Udp.forward_port}
+                              onChange={(e) => {
+                                setGt7UdpDirty(true)
+                                setGt7Udp({ ...gt7Udp, forward_port: Number(e.target.value) })
+                              }}
+                              className="w-full bg-carbon-900 border border-carbon-700 rounded-lg px-2.5 py-1.5 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                            />
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1194,7 +1290,9 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                 )}
               </div>
 
-              {/* Gran Turismo 7 Car & Track Signature Database Auto-Updater */}
+              {/* Gran Turismo 7 & Official Track Catalog Auto-Updaters (Expert Mode) */}
+              {expertMode && (
+                <>
               <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
@@ -1354,6 +1452,8 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                   </div>
                 )}
               </div>
+                </>
+              )}
             </div>
           )}
 
@@ -1449,7 +1549,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       </div>
                       <div>
                         <label className="block text-slate-300 font-semibold mb-1">
-                          {tr('Passwort (min. 3 Zeichen)', 'Password (min. 3 chars)')}
+                          {tr(`Passwort (min. ${MIN_PASSWORD_LEN} Zeichen)`, `Password (min. ${MIN_PASSWORD_LEN} chars)`)}
                         </label>
                         <input
                           type="password"
@@ -1653,14 +1753,14 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                                 value={editingPassValue}
                                 onChange={(e) => setEditingPassValue(e.target.value)}
                                 placeholder={tr(
-                                  `Neues Passwort für ${u.username} (min. 3 Zeichen)`,
-                                  `New password for ${u.username} (min. 3 chars)`
+                                  `Neues Passwort für ${u.username} (min. ${MIN_PASSWORD_LEN} Zeichen)`,
+                                  `New password for ${u.username} (min. ${MIN_PASSWORD_LEN} chars)`
                                 )}
                                 className="flex-1 min-w-0 bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100 focus:outline-none focus:border-cyan-400"
                               />
                               <button
                                 type="button"
-                                disabled={editingPassValue.trim().length < 3}
+                                disabled={editingPassValue.trim().length < MIN_PASSWORD_LEN}
                                 onClick={async () => {
                                   setAuthMsg(null)
                                   try {
@@ -1707,7 +1807,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                       type="password"
                       value={newUserPass}
                       onChange={(e) => setNewUserPass(e.target.value)}
-                      placeholder={tr('Passwort', 'Password')}
+                      placeholder={tr(`Passwort (min. ${MIN_PASSWORD_LEN} Z.)`, `Password (min. ${MIN_PASSWORD_LEN} chars)`)}
                       className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-slate-100"
                     />
                     <select
@@ -1720,7 +1820,7 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                     </select>
                     <button
                       type="button"
-                      disabled={!newUserName.trim() || newUserPass.trim().length < 3}
+                      disabled={newUserName.trim().length < 2 || newUserPass.trim().length < MIN_PASSWORD_LEN}
                       onClick={async () => {
                         setAuthMsg(null)
                         try {
@@ -1749,6 +1849,34 @@ export const SettingsModal: React.FC<Props> = ({ initialTab, live, onClose, onSa
                   </div>
                 </div>
               </div>
+
+              {/* Expert Mode: Re-open Setup Wizard shortcut */}
+              {expertMode && onOpenSetupWizard && (
+                <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-700 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-slate-100">
+                      {tr('Einrichtungs-Assistent (Setup Wizard)', 'Initial Setup Wizard')}
+                    </div>
+                    <div className="text-[11px] text-slate-400">
+                      {tr(
+                        'Öffnet den 3-Schritte-Assistenten erneut (Fahrer, KI-Key & Installationsvariante).',
+                        'Re-open the 3-step guided setup (Driver, AI key & installation variant).'
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onOpenSetupWizard()
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-100 font-semibold hover:border-cyan-400/70 transition"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+                    {tr('Assistent öffnen', 'Open Wizard')}
+                  </button>
+                </div>
+              )}
             </div>
             )
           })()}
