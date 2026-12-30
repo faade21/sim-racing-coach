@@ -336,7 +336,7 @@ def call_gemini(
         "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
         "generationConfig": {
             "temperature": 0.25,
-            "maxOutputTokens": 2048,
+            "maxOutputTokens": 8192,
         },
     }
     headers = {
