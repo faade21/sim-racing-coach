@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Full English & German Internationalization (`EN / DE`):**
+  - Automatic browser language detection (`de*` → German, otherwise English) with instant live switching in the Quick Menu and Settings (zero page reload).
+  - Synchronized backend language setting (`language: "en" | "de"`) plus `X-App-Language` header support so telemetry corner/straight/tyre diagnostics, AI race engineer debriefs & chat, tactical Plan A/B/C strategist, live pit-radio alerts, and audio caches all match the active language.
+  - Translated the native SimHub C# plugin settings UI (`CoachSettingsControl.cs`) to English.
+  - Published English primary [README.md](README.md) with German translation in [README.de.md](README.de.md).
 - Automated two-track release pipeline (`dev` → Docker `:beta`, stable `vX.Y.Z` on `main` → Docker `:latest` + GitHub Release with SimHub plugin ZIP).
 
 ---

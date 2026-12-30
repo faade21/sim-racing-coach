@@ -340,6 +340,7 @@ export interface AISettingsPublic {
   radio_beep_enabled: boolean
   pit_radio_enabled: boolean
   pit_radio_max_focus_corners: number
+  language: 'de' | 'en'
 
   image_model: string
   auto_generate_car_images: boolean
@@ -363,6 +364,7 @@ export interface AISettingsUpdate {
   radio_beep_enabled?: boolean
   pit_radio_enabled?: boolean
   pit_radio_max_focus_corners?: number
+  language?: 'de' | 'en'
 
   image_model?: string
   auto_generate_car_images?: boolean
@@ -482,7 +484,7 @@ export interface StrategyVariant {
   plan_code: string
   title: string
   recommended: boolean
-  risk_level: 'Niedrig' | 'Mittel' | 'Hoch'
+  risk_level: 'Niedrig' | 'Mittel' | 'Hoch' | 'Low' | 'Medium' | 'High'
   pit_window: string
   refuel_l: number
   tyre_action: string

@@ -261,9 +261,15 @@ class RaceStrategyEngine:
             self._last_strategy_req_seq = frame.strategy_request_seq
 
         # 1. Steering wheel button request (works even outside cooldown)
+        is_de = settings.get_language() == "de"
         if frame.strategy_request_seq > self._last_strategy_req_seq:
             self._last_strategy_req_seq = frame.strategy_request_seq
-            return ("Lenkrad-Taste: Aktuelles Strategie-Update", True)
+            return (
+                "Lenkrad-Taste: Aktuelles Strategie-Update"
+                if is_de
+                else "Steering wheel button: Live strategy update",
+                True,
+            )
 
         if not self.is_race_mode_active() or not self.config.auto_tactics_enabled:
             return None
@@ -276,7 +282,12 @@ class RaceStrategyEngine:
         if frame.flag_fcy and self._can_fire_alert("TACTIC_FCY", 90.0):
             st = self.get_state()
             if st.pit_stops_remaining > 0:
-                return ("Full Course Yellow ausgelöst — FCY-Boxenstopp prüfen", True)
+                return (
+                    "Full Course Yellow ausgelöst — FCY-Boxenstopp prüfen"
+                    if is_de
+                    else "Full Course Yellow deployed — evaluate FCY pit stop",
+                    True,
+                )
 
         return None
 
@@ -290,6 +301,7 @@ class RaceStrategyEngine:
         if not self.is_race_mode_active() or not self.config.auto_tactics_enabled:
             return None
 
+        is_de = settings.get_language() == "de"
         st = self.get_state()
         # Reset pit-window flag after a pit stop refilled the tank
         if st.fuel_laps_remaining > st.config.safety_margin_laps + 6.0:
@@ -298,7 +310,12 @@ class RaceStrategyEngine:
         if not self._initial_plan_done and completed_lap_num >= 2 and len(self._fuel_burns_l) >= 1:
             self._initial_plan_done = True
             self._last_tactic_lap = completed_lap_num
-            return (f"Runde {completed_lap_num}: Initialer Renn-Strategieplan", True)
+            return (
+                f"Runde {completed_lap_num}: Initialer Renn-Strategieplan"
+                if is_de
+                else f"Lap {completed_lap_num}: Initial race strategy plan",
+                True,
+            )
 
         if (
             not self._cliff_tactic_triggered
@@ -308,7 +325,9 @@ class RaceStrategyEngine:
             self._cliff_tactic_triggered = True
             self._last_tactic_lap = completed_lap_num
             return (
-                f"Runde {completed_lap_num}: Reifen-Einbruch erkannt (+{st.tyre_deg_delta_s:.1f}s/R) — Stopp prüfen",
+                f"Runde {completed_lap_num}: Reifen-Einbruch erkannt (+{st.tyre_deg_delta_s:.1f}s/R) — Stopp prüfen"
+                if is_de
+                else f"Lap {completed_lap_num}: Tyre cliff detected (+{st.tyre_deg_delta_s:.1f}s/lap) — evaluate pit stop",
                 True,
             )
 
@@ -323,11 +342,21 @@ class RaceStrategyEngine:
         ):
             self._pit_window_plan_done = True
             self._last_tactic_lap = completed_lap_num
-            return (f"Runde {completed_lap_num}: Boxenfenster nähert sich ({st.fuel_laps_remaining:.1f} R Sprit)", True)
+            return (
+                f"Runde {completed_lap_num}: Boxenfenster nähert sich ({st.fuel_laps_remaining:.1f} R Sprit)"
+                if is_de
+                else f"Lap {completed_lap_num}: Pit window approaching ({st.fuel_laps_remaining:.1f} laps fuel)",
+                True,
+            )
 
         if completed_lap_num - self._last_tactic_lap >= 5:
             self._last_tactic_lap = completed_lap_num
-            return (f"Runde {completed_lap_num}: Automatisches Stint-Update", False)
+            return (
+                f"Runde {completed_lap_num}: Automatisches Stint-Update"
+                if is_de
+                else f"Lap {completed_lap_num}: Automatic stint update",
+                False,
+            )
 
         return None
 
@@ -389,22 +418,39 @@ class RaceStrategyEngine:
         self._recent_alerts.appendleft(alert)
         return alert
 
-    def set_pit_confirmed(self, confirmed: bool) -> RaceAlert:
+    def set_pit_confirmed(self, confirmed: bool, lang: Optional[str] = None) -> RaceAlert:
         """Toggles Pit Confirm ('Box this lap') vs 'Stay Out' and returns a crisp spoken checklist alert."""
         self._pit_confirmed = confirmed
+        is_de = settings.get_language(lang) == "de"
         if confirmed:
-            st = self.get_state()
-            parts: list[str] = ["Box bestätigt."]
+            st = self.get_state(lang=lang)
+            parts: list[str] = ["Box bestätigt." if is_de else "Pit confirmed."]
             if st.refuel_required_l > 0.5:
-                parts.append(f"Nachtanken {st.refuel_required_l:.1f} Liter")
+                parts.append(
+                    f"Nachtanken {st.refuel_required_l:.1f} Liter"
+                    if is_de
+                    else f"add {st.refuel_required_l:.1f} liters"
+                )
             elif st.simhub_connected or st.is_simulated_demo:
-                parts.append("kein Nachtanken nötig")
+                parts.append("kein Nachtanken nötig" if is_de else "no fuel needed")
             if st.simhub_connected or st.is_simulated_demo:
-                parts.append("Reifen wechseln" if st.change_tyres_recommended else "ohne Reifenwechsel")
+                parts.append(
+                    ("Reifen wechseln" if st.change_tyres_recommended else "ohne Reifenwechsel")
+                    if is_de
+                    else ("change tyres" if st.change_tyres_recommended else "no tyre change")
+                )
             if st.pit_speed_limit_kmh and st.pit_speed_limit_kmh > 10:
-                parts.append(f"Speed-Limit {int(round(st.pit_speed_limit_kmh))} km/h")
+                parts.append(
+                    f"Speed-Limit {int(round(st.pit_speed_limit_kmh))} km/h"
+                    if is_de
+                    else f"pit speed limit {int(round(st.pit_speed_limit_kmh))} km/h"
+                )
             if len(parts) == 1:
-                parts.append("Boxencrew ist bereit — Speed-Limit beachten")
+                parts.append(
+                    "Boxencrew ist bereit — Speed-Limit beachten"
+                    if is_de
+                    else "pit crew is ready — watch the speed limit"
+                )
             checklist = parts[0] + " " + ", ".join(parts[1:]) + "."
             self._pit_confirm_checklist = checklist
             return self._record_alert(
@@ -412,7 +458,7 @@ class RaceStrategyEngine:
                     timestamp=_utc_hhmmss(),
                     kind="PIT_CONFIRMED",
                     severity="info",
-                    title="BOX BESTÄTIGT — Crew bereit",
+                    title="BOX BESTÄTIGT — Crew bereit" if is_de else "PIT CONFIRMED — Crew ready",
                     radio_script=checklist,
                     urgent=True,
                 )
@@ -424,8 +470,12 @@ class RaceStrategyEngine:
                 timestamp=_utc_hhmmss(),
                 kind="STAY_OUT",
                 severity="info",
-                title="STAY OUT — Boxenstopp abgebrochen",
-                radio_script="Verstanden, Stay Out. Du bleibst draußen.",
+                title="STAY OUT — Boxenstopp abgebrochen" if is_de else "STAY OUT — Pit stop cancelled",
+                radio_script=(
+                    "Verstanden, Stay Out. Du bleibst draußen."
+                    if is_de
+                    else "Copy, stay out. Keep running."
+                ),
                 urgent=True,
             )
         )
@@ -696,6 +746,8 @@ class RaceStrategyEngine:
         if not self.is_race_mode_active():
             return None
 
+        is_de = settings.get_language() == "de"
+
         # Pit Exit White-Line & Cold-Tyres Reminder (fires once on pit exit or GT7 refuel acceleration)
         if (
             exited_pit_lane_now
@@ -708,10 +760,17 @@ class RaceStrategyEngine:
                         timestamp=_utc_hhmmss(),
                         kind="PIT_EXIT_REMINDER",
                         severity="info",
-                        title="BOXENAUSFAHRT — Weiße Linie & Kalte Reifen",
+                        title=(
+                            "BOXENAUSFAHRT — Weiße Linie & Kalte Reifen"
+                            if is_de
+                            else "PIT EXIT — White Line & Cold Tyres"
+                        ),
                         radio_script=(
                             "Boxenausfahrt! Weiße Ausfahrtslinie nicht überfahren, "
                             "Pit-Limiter aus – Vorsicht auf Verkehr und kalte Reifen."
+                            if is_de
+                            else "Pit exit! Do not cross the white exit line, "
+                            "pit limiter off — watch for traffic and cold tyres."
                         ),
                         urgent=True,
                     )
@@ -732,18 +791,33 @@ class RaceStrategyEngine:
             ):
                 self._pit_entry_called_lap = cur_lap_num
                 if st_live.pit_speed_limit_kmh and st_live.pit_speed_limit_kmh > 10:
-                    lim_txt = f"Pit-Limiter auf {int(round(st_live.pit_speed_limit_kmh))} km/h bereithalten"
+                    lim_txt = (
+                        f"Pit-Limiter auf {int(round(st_live.pit_speed_limit_kmh))} km/h bereithalten"
+                        if is_de
+                        else f"prepare pit limiter at {int(round(st_live.pit_speed_limit_kmh))} km/h"
+                    )
                 else:
-                    lim_txt = "Tempo rechtzeitig runter und Pit-Limiter bereithalten"
+                    lim_txt = (
+                        "Tempo rechtzeitig runter und Pit-Limiter bereithalten"
+                        if is_de
+                        else "slow down early and get ready for the pit limiter"
+                    )
                 return self._record_alert(
                     RaceAlert(
                         timestamp=_utc_hhmmss(),
                         kind="PIT_ENTRY_REMINDER",
                         severity="critical",
-                        title="BOXENEINFAHRT IN KÜRZE — Pit-Limiter & Linie!",
+                        title=(
+                            "BOXENEINFAHRT IN KÜRZE — Pit-Limiter & Linie!"
+                            if is_de
+                            else "PIT ENTRY AHEAD — Limiter & White Line!"
+                        ),
                         radio_script=(
                             f"Boxeneinfahrt in Kürze! Jetzt rein: {lim_txt} "
                             "und die weiße Einfahrtslinie nicht überfahren."
+                            if is_de
+                            else f"Pit entry coming up! Box now: {lim_txt} "
+                            "and do not cross the white entry line."
                         ),
                         urgent=True,
                     )
@@ -770,10 +844,17 @@ class RaceStrategyEngine:
                             timestamp=_utc_hhmmss(),
                             kind="FUEL_CORRIDOR_OVER",
                             severity="warning",
-                            title=f"SPRIT ÜBER KORRIDOR (+{delta:.1f} L/R)",
+                            title=(
+                                f"SPRIT ÜBER KORRIDOR (+{delta:.1f} L/R)"
+                                if is_de
+                                else f"FUEL OVER CORRIDOR (+{delta:.1f} L/lap)"
+                            ),
                             radio_script=(
                                 f"Sprit-Check: Hochgerechnet {proj:.1f} statt {tgt:.1f} Liter – "
                                 "mehr Lift and Coast oder Fuel-Map runter!"
+                                if is_de
+                                else f"Fuel check: projecting {proj:.1f} versus {tgt:.1f} liters — "
+                                "more lift and coast or turn the fuel map down!"
                             ),
                             urgent=True,
                         )
@@ -783,10 +864,17 @@ class RaceStrategyEngine:
                         timestamp=_utc_hhmmss(),
                         kind="FUEL_CORRIDOR_UNDER",
                         severity="info",
-                        title=f"SPRIT UNTER KORRIDOR ({delta:.1f} L/R)",
+                        title=(
+                            f"SPRIT UNTER KORRIDOR ({delta:.1f} L/R)"
+                            if is_de
+                            else f"FUEL UNDER CORRIDOR ({delta:.1f} L/lap)"
+                        ),
                         radio_script=(
                             f"Sprit-Check: Du liegst {abs(delta):.1f} Liter unter Zielverbrauch – "
                             "du kannst wieder etwas mehr Tempo machen!"
+                            if is_de
+                            else f"Fuel check: you are {abs(delta):.1f} liters under target — "
+                            "you have margin to push a bit more!"
                         ),
                         urgent=True,
                     )
@@ -803,7 +891,11 @@ class RaceStrategyEngine:
                     kind="FLAG_FCY",
                     severity="critical",
                     title="Full Course Yellow",
-                    radio_script="Full Course Yellow! Tempo reduzieren, Pit-Limiter bereithalten.",
+                    radio_script=(
+                        "Full Course Yellow! Tempo reduzieren, Pit-Limiter bereithalten."
+                        if is_de
+                        else "Full Course Yellow! Slow down and prepare the pit limiter."
+                    ),
                     urgent=True,
                 )
             )
@@ -814,22 +906,33 @@ class RaceStrategyEngine:
                     timestamp=_utc_hhmmss(),
                     kind="FLAG_YELLOW",
                     severity="warning",
-                    title="Gelbe Flagge voraus",
-                    radio_script="Achtung, gelbe Flagge voraus. Vorsicht vor stehenden Fahrzeugen.",
+                    title="Gelbe Flagge voraus" if is_de else "Yellow flag ahead",
+                    radio_script=(
+                        "Achtung, gelbe Flagge voraus. Vorsicht vor stehenden Fahrzeugen."
+                        if is_de
+                        else "Caution, yellow flag ahead. Watch for stopped cars."
+                    ),
                     urgent=True,
                 )
             )
 
         if (frame.flag_blue or frame.faster_car_behind) and self._can_fire_alert("FLAG_BLUE", 20.0):
             cls = f" ({frame.car_behind_class})" if frame.car_behind_class else ""
-            gap = f" auf {frame.gap_behind_s:.1f} Sekunden" if frame.gap_behind_s is not None else ""
+            if is_de:
+                gap = f" auf {frame.gap_behind_s:.1f} Sekunden" if frame.gap_behind_s is not None else ""
+                title_b = f"Blaue Flagge / Schnelleres Auto{cls}"
+                script_b = f"Blaue Flagge! Schnelleres Auto{cls} ist{gap} hinter dir, sauber vorbeilassen."
+            else:
+                gap = f" {frame.gap_behind_s:.1f} seconds" if frame.gap_behind_s is not None else ""
+                title_b = f"Blue flag / Faster car{cls}"
+                script_b = f"Blue flag! Faster car{cls} is{gap} behind you, let them through cleanly."
             return self._record_alert(
                 RaceAlert(
                     timestamp=_utc_hhmmss(),
                     kind="FLAG_BLUE",
                     severity="warning",
-                    title=f"Blaue Flagge / Schnelleres Auto{cls}",
-                    radio_script=f"Blaue Flagge! Schnelleres Auto{cls} ist{gap} hinter dir, sauber vorbeilassen.",
+                    title=title_b,
+                    radio_script=script_b,
                     urgent=True,
                 )
             )
@@ -841,8 +944,12 @@ class RaceStrategyEngine:
                     timestamp=_utc_hhmmss(),
                     kind="FLAG_WHITE",
                     severity="info",
-                    title="Weiße Flagge — Letzte Runde",
-                    radio_script="Weiße Flagge, letzte Runde! Sauber ins Ziel bringen.",
+                    title="Weiße Flagge — Letzte Runde" if is_de else "White flag — Final lap",
+                    radio_script=(
+                        "Weiße Flagge, letzte Runde! Sauber ins Ziel bringen."
+                        if is_de
+                        else "White flag, final lap! Bring it home cleanly."
+                    ),
                     urgent=True,
                 )
             )
@@ -931,10 +1038,14 @@ class RaceStrategyEngine:
         state = self.get_state()
         return self._build_post_lap_race_alert(state)
 
-    def _build_post_lap_race_alert(self, state: RaceStrategyState) -> Optional[RaceAlert]:
+    def _build_post_lap_race_alert(
+        self, state: RaceStrategyState, lang: Optional[str] = None
+    ) -> Optional[RaceAlert]:
         # Suppress redundant BOX_NOW / PIT_SOON nagging once driver already confirmed Pit Stop!
         if self._pit_confirmed:
             return None
+
+        is_de = settings.get_language(lang) == "de"
 
         # On the FINAL LAP: NEVER call "Box this lap!" — either push to the finish or coast across the line!
         if state.is_final_lap:
@@ -944,8 +1055,16 @@ class RaceStrategyEngine:
                         timestamp=_utc_hhmmss(),
                         kind="FINAL_LAP_FUEL",
                         severity="warning",
-                        title="LETZTE RUNDE — Sprit sparen bis ins Ziel!",
-                        radio_script="Letzte Runde! Sprit ist extrem knapp – maximal Lift and Coast bis zur Ziellinie, nicht mehr boxen!",
+                        title=(
+                            "LETZTE RUNDE — Sprit sparen bis ins Ziel!"
+                            if is_de
+                            else "FINAL LAP — Save fuel to the flag!"
+                        ),
+                        radio_script=(
+                            "Letzte Runde! Sprit ist extrem knapp – maximal Lift and Coast bis zur Ziellinie, nicht mehr boxen!"
+                            if is_de
+                            else "Final lap! Fuel is critically low — maximum lift and coast to the line, do not pit!"
+                        ),
                         urgent=False,
                     )
                 )
@@ -954,24 +1073,39 @@ class RaceStrategyEngine:
                     timestamp=_utc_hhmmss(),
                     kind="FINAL_LAP_OK",
                     severity="info",
-                    title="LETZTE RUNDE — Sprit reicht!",
-                    radio_script="Letzte Runde! Sprit reicht bis ins Ziel, sauber nach Hause fahren.",
+                    title=(
+                        "LETZTE RUNDE — Sprit reicht!"
+                        if is_de
+                        else "FINAL LAP — Fuel is good!"
+                    ),
+                    radio_script=(
+                        "Letzte Runde! Sprit reicht bis ins Ziel, sauber nach Hause fahren."
+                        if is_de
+                        else "Final lap! Fuel is good to the finish, bring it home cleanly."
+                    ),
                     urgent=False,
                 )
             )
 
         # Priority 1: BOX THIS LAP (with clear Pit-Limiter & White-Line hint; repeated again in final third!)
         if state.fuel_status == "box_now":
-            tyre_txt = "Reifen wechseln" if state.change_tyres_recommended else "ohne Reifenwechsel"
-            limit_txt = f", Pit-Limit {int(round(state.pit_speed_limit_kmh))} km/h" if state.pit_speed_limit_kmh else ""
-            refuel_txt = f"{state.refuel_required_l:.0f} Liter nachtanken" if state.refuel_required_l > 0.5 else "Tank prüfen"
+            if is_de:
+                tyre_txt = "Reifen wechseln" if state.change_tyres_recommended else "ohne Reifenwechsel"
+                limit_txt = f", Pit-Limit {int(round(state.pit_speed_limit_kmh))} km/h" if state.pit_speed_limit_kmh else ""
+                refuel_txt = f"{state.refuel_required_l:.0f} Liter nachtanken" if state.refuel_required_l > 0.5 else "Tank prüfen"
+                box_script = f"Box diese Runde! {refuel_txt}, {tyre_txt}{limit_txt} – ich melde mich im letzten Drittel nochmal vor der Einfahrt."
+            else:
+                tyre_txt = "change tyres" if state.change_tyres_recommended else "no tyre change"
+                limit_txt = f", pit limit {int(round(state.pit_speed_limit_kmh))} km/h" if state.pit_speed_limit_kmh else ""
+                refuel_txt = f"add {state.refuel_required_l:.0f} liters" if state.refuel_required_l > 0.5 else "check fuel"
+                box_script = f"Box this lap! {refuel_txt}, {tyre_txt}{limit_txt} — I will remind you again before pit entry."
             return self._record_alert(
                 RaceAlert(
                     timestamp=_utc_hhmmss(),
                     kind="BOX_NOW",
                     severity="critical",
                     title="BOX THIS LAP",
-                    radio_script=f"Box diese Runde! {refuel_txt}, {tyre_txt}{limit_txt} – ich melde mich im letzten Drittel nochmal vor der Einfahrt.",
+                    radio_script=box_script,
                     urgent=False,
                 )
             )
@@ -986,35 +1120,40 @@ class RaceStrategyEngine:
             if last_burn > 0.2:
                 diff = last_burn - tgt
                 if abs(diff) <= tol:
-                    script = (
-                        f"Sprit-Check: Perfekt im Korridor! {last_burn:.1f} Liter verbraucht, "
-                        f"Ziel {tgt:.1f} – genau so weiterfahren."
-                    )
-                    title = f"SPRIT IM KORRIDOR ({last_burn:.1f} / {tgt:.1f} L)"
+                    if is_de:
+                        script = f"Sprit-Check: Perfekt im Korridor! {last_burn:.1f} Liter verbraucht, Ziel {tgt:.1f} – genau so weiterfahren."
+                        title = f"SPRIT IM KORRIDOR ({last_burn:.1f} / {tgt:.1f} L)"
+                    else:
+                        script = f"Fuel check: right on target! Used {last_burn:.1f} liters, target {tgt:.1f} — keep doing exactly that."
+                        title = f"FUEL ON TARGET ({last_burn:.1f} / {tgt:.1f} L)"
                 elif diff > tol:
-                    script = (
-                        f"Sprit-Check: {last_burn:.1f} Liter verbraucht, {diff:.1f} über Ziel! "
-                        f"Nächste Runde mehr sparen, neues Ziel {tgt:.1f} Liter."
-                    )
-                    title = f"SPRIT ÜBER ZIEL ({last_burn:.1f} vs {tgt:.1f} L)"
+                    if is_de:
+                        script = f"Sprit-Check: {last_burn:.1f} Liter verbraucht, {diff:.1f} über Ziel! Nächste Runde mehr sparen, neues Ziel {tgt:.1f} Liter."
+                        title = f"SPRIT ÜBER ZIEL ({last_burn:.1f} vs {tgt:.1f} L)"
+                    else:
+                        script = f"Fuel check: burned {last_burn:.1f} liters, {diff:.1f} over target! Save more next lap, new target {tgt:.1f} liters."
+                        title = f"FUEL OVER TARGET ({last_burn:.1f} vs {tgt:.1f} L)"
                 else:
-                    script = (
-                        f"Sprit-Check: Stark gespart, nur {last_burn:.1f} Liter – {abs(diff):.1f} unter Ziel! "
-                        f"Du hast Luft, neues Ziel {tgt:.1f} Liter."
-                    )
-                    title = f"SPRIT UNTER ZIEL ({last_burn:.1f} vs {tgt:.1f} L)"
+                    if is_de:
+                        script = f"Sprit-Check: Stark gespart, nur {last_burn:.1f} Liter – {abs(diff):.1f} unter Ziel! Du hast Luft, neues Ziel {tgt:.1f} Liter."
+                        title = f"SPRIT UNTER ZIEL ({last_burn:.1f} vs {tgt:.1f} L)"
+                    else:
+                        script = f"Fuel check: great saving, only {last_burn:.1f} liters — {abs(diff):.1f} under target! You have margin, new target {tgt:.1f} liters."
+                        title = f"FUEL UNDER TARGET ({last_burn:.1f} vs {tgt:.1f} L)"
             elif target_stops == 0:
-                script = (
-                    f"Sprit sparen statt Extra-Stopp! Zielverbrauch {tgt:.1f} Liter pro Runde – "
-                    f"spart dir netto rund {state.fuel_save_net_gain_s:.0f} Sekunden."
-                )
-                title = f"SPRIT SPAREN (Ziel {tgt:.1f} L/R)"
+                if is_de:
+                    script = f"Sprit sparen statt Extra-Stopp! Zielverbrauch {tgt:.1f} Liter pro Runde – spart dir netto rund {state.fuel_save_net_gain_s:.0f} Sekunden."
+                    title = f"SPRIT SPAREN (Ziel {tgt:.1f} L/R)"
+                else:
+                    script = f"Save fuel to skip the extra stop! Target {tgt:.1f} liters per lap — gains around {state.fuel_save_net_gain_s:.0f} seconds net."
+                    title = f"SAVE FUEL (Target {tgt:.1f} L/lap)"
             else:
-                script = (
-                    f"Früh Sprit sparen! Mit {tgt:.1f} Litern pro Runde reichen {target_stops} statt {target_stops + 1} Stopps – "
-                    f"rund {state.fuel_save_net_gain_s:.0f} Sekunden schneller."
-                )
-                title = f"FRÜH SPRIT SPAREN (Ziel {tgt:.1f} L/R)"
+                if is_de:
+                    script = f"Früh Sprit sparen! Mit {tgt:.1f} Litern pro Runde reichen {target_stops} statt {target_stops + 1} Stopps – rund {state.fuel_save_net_gain_s:.0f} Sekunden schneller."
+                    title = f"FRÜH SPRIT SPAREN (Ziel {tgt:.1f} L/R)"
+                else:
+                    script = f"Start saving fuel early! At {tgt:.1f} liters per lap we do {target_stops} instead of {target_stops + 1} stops — about {state.fuel_save_net_gain_s:.0f} seconds quicker."
+                    title = f"EARLY FUEL SAVE (Target {tgt:.1f} L/lap)"
 
             return self._record_alert(
                 RaceAlert(
@@ -1030,17 +1169,21 @@ class RaceStrategyEngine:
         # Priority 3: Pit window approaching (<= 3.2 laps fuel left)
         if state.fuel_status == "pit_soon" and state.pit_window_laps_left is not None:
             laps_left = max(1, int(round(state.fuel_laps_remaining)))
-            tyre_txt = "Reifenwechsel einplanen" if state.change_tyres_recommended else "Reifen halten noch"
+            if is_de:
+                tyre_txt = "Reifenwechsel einplanen" if state.change_tyres_recommended else "Reifen halten noch"
+                title_p = f"Boxenstopp in ~{laps_left} Runden"
+                script_p = f"Noch etwa {laps_left} Runden Sprit. Stopp vorbereiten: {state.refuel_required_l:.0f} Liter tanken, {tyre_txt}."
+            else:
+                tyre_txt = "plan a tyre change" if state.change_tyres_recommended else "tyres are still fine"
+                title_p = f"Pit stop in ~{laps_left} laps"
+                script_p = f"About {laps_left} laps of fuel left. Prepare pit stop: add {state.refuel_required_l:.0f} liters, {tyre_txt}."
             return self._record_alert(
                 RaceAlert(
                     timestamp=_utc_hhmmss(),
                     kind="PIT_SOON",
                     severity="warning",
-                    title=f"Boxenstopp in ~{laps_left} Runden",
-                    radio_script=(
-                        f"Noch etwa {laps_left} Runden Sprit. Stopp vorbereiten: "
-                        f"{state.refuel_required_l:.0f} Liter tanken, {tyre_txt}."
-                    ),
+                    title=title_p,
+                    radio_script=script_p,
                     urgent=False,
                 )
             )
@@ -1052,10 +1195,13 @@ class RaceStrategyEngine:
                     timestamp=_utc_hhmmss(),
                     kind="FUEL_SAVE",
                     severity="info",
-                    title="Fuel-Saving spart Boxenstopp",
+                    title="Fuel-Saving spart Boxenstopp" if is_de else "Fuel saving skips pit stop",
                     radio_script=(
                         f"Dir fehlen nur {state.fuel_save_deficit_l:.1f} Liter bis ins Ziel. "
                         "Mit leichtem Lift and Coast sparst du dir den Extra-Boxenstopp."
+                        if is_de
+                        else f"You are only {state.fuel_save_deficit_l:.1f} liters short of the finish. "
+                        "Light lift and coast will save you an entire pit stop."
                     ),
                     urgent=False,
                 )
@@ -1068,17 +1214,37 @@ class RaceStrategyEngine:
         if state.gap_ahead_s is not None and state.gap_ahead_s < 15.0:
             trend = ""
             if state.gap_ahead_trend_s is not None and state.gap_ahead_trend_s <= -0.15:
-                trend = f", du holst {abs(state.gap_ahead_trend_s):.1f} Sekunden auf"
-            parts.append(f"nach vorn {state.gap_ahead_s:.1f} Sekunden{trend}")
+                trend = (
+                    f", du holst {abs(state.gap_ahead_trend_s):.1f} Sekunden auf"
+                    if is_de
+                    else f", closing by {abs(state.gap_ahead_trend_s):.1f} seconds"
+                )
+            parts.append(
+                f"nach vorn {state.gap_ahead_s:.1f} Sekunden{trend}"
+                if is_de
+                else f"gap ahead {state.gap_ahead_s:.1f} seconds{trend}"
+            )
         if state.gap_behind_s is not None and state.gap_behind_s < 10.0:
             trend = ""
             if state.gap_behind_trend_s is not None and state.gap_behind_trend_s <= -0.15:
-                trend = f", kommt {abs(state.gap_behind_trend_s):.1f} näher"
-            parts.append(f"nach hinten {state.gap_behind_s:.1f} Sekunden{trend}")
+                trend = (
+                    f", kommt {abs(state.gap_behind_trend_s):.1f} näher"
+                    if is_de
+                    else f", closing by {abs(state.gap_behind_trend_s):.1f}"
+                )
+            parts.append(
+                f"nach hinten {state.gap_behind_s:.1f} Sekunden{trend}"
+                if is_de
+                else f"gap behind {state.gap_behind_s:.1f} seconds{trend}"
+            )
 
         hot_wheels = [w.position for w in state.wheels if w.status == "hot"]
         if hot_wheels:
-            parts.append(f"Achtung: {'/'.join(hot_wheels)} überhitzen")
+            parts.append(
+                f"Achtung: {'/'.join(hot_wheels)} überhitzen"
+                if is_de
+                else f"Watch out: {'/'.join(hot_wheels)} overheating"
+            )
 
         if not parts:
             return None
@@ -1089,7 +1255,7 @@ class RaceStrategyEngine:
                 timestamp=_utc_hhmmss(),
                 kind="GAP_UPDATE",
                 severity="info",
-                title="Runden-Status & Abstände",
+                title="Runden-Status & Abstände" if is_de else "Lap Status & Gaps",
                 radio_script=script,
                 urgent=False,
             )
@@ -1191,7 +1357,8 @@ class RaceStrategyEngine:
         assert alert is not None
         return alert
 
-    def get_state(self) -> RaceStrategyState:
+    def get_state(self, lang: Optional[str] = None) -> RaceStrategyState:
+        is_de = settings.get_language(lang) == "de"
         now = time.monotonic()
         connected = self._is_demo or (self._last_frame_mono > 0 and (now - self._last_frame_mono) < 4.0)
         # Keep displaying the last known live race state for up to 15 minutes during Pause/Menu
@@ -1296,7 +1463,7 @@ class RaceStrategyEngine:
         fuel_save_net_gain_s = 0.0
         _, fuel_save_model_source, fuel_save_sec_per_pct, fuel_save_samples_count = self._estimate_fuel_save_cost_per_lap(5.0)
         fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
-        pit_rec = "Spritdaten werden erfasst..."
+        pit_rec = "Spritdaten werden erfasst..." if is_de else "Measuring fuel consumption..."
 
         if effective_fuel > 0.05 and fuel_per_lap > 0.05:
             if is_final_lap:
@@ -1307,14 +1474,19 @@ class RaceStrategyEngine:
                 rem_lap_fraction = max(0.05, 1.0 - lap_progress)
                 if fuel_laps_rem >= rem_lap_fraction + 0.05:
                     fuel_status = "ok"
-                    pit_rec = f"LETZTE RUNDE — Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} R im Tank). Kein Boxenstopp!"
+                    pit_rec = (
+                        f"LETZTE RUNDE — Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} R im Tank). Kein Boxenstopp!"
+                        if is_de
+                        else f"FINAL LAP — Fuel good to the flag ({fuel_laps_rem:.1f} laps on board). No pit stop!"
+                    )
                 else:
                     fuel_status = "fuel_save"
                     fuel_save_possible = True
                     fuel_target_per_lap = round(max(0.5, effective_fuel / max(rem_lap_fraction, 0.15)), 2)
                     pit_rec = (
-                        f"LETZTE RUNDE — Sprit extrem knapp ({fuel_laps_rem:.2f} R)! "
-                        "Maximal Lift & Coast bis zur Ziellinie — NICHT mehr boxen!"
+                        f"LETZTE RUNDE — Sprit extrem knapp ({fuel_laps_rem:.2f} R)! Maximal Lift & Coast bis zur Ziellinie — NICHT mehr boxen!"
+                        if is_de
+                        else f"FINAL LAP — Fuel critically low ({fuel_laps_rem:.2f} laps)! Max lift & coast to the line — DO NOT pit!"
                     )
             elif laps_rem_race is not None:
                 # Account for intra-lap progress so mid-lap fuel targets stay physically constant across the lap!
@@ -1329,16 +1501,32 @@ class RaceStrategyEngine:
                         pit_window_left = round(max(0.0, laps_rem_race - 1.0), 1)
                         if laps_rem_race <= 2.1:
                             fuel_status = "box_now"
-                            pit_rec = f"VORLETZTE RUNDE — PFLICHTSTOPP ({mandatory_stops_rem}×) JETZT ERLEDIGEN!"
+                            pit_rec = (
+                                f"VORLETZTE RUNDE — PFLICHTSTOPP ({mandatory_stops_rem}×) JETZT ERLEDIGEN!"
+                                if is_de
+                                else f"PENULTIMATE LAP — SERVE MANDATORY STOP ({mandatory_stops_rem}×) NOW!"
+                            )
                         elif laps_rem_race <= 4.0:
                             fuel_status = "pit_soon"
-                            pit_rec = f"Sprit reicht, aber noch {mandatory_stops_rem} Pflichtstopp offen (~{laps_rem_race:.0f} R Rest — vor letzter Runde stoppen)!"
+                            pit_rec = (
+                                f"Sprit reicht, aber noch {mandatory_stops_rem} Pflichtstopp offen (~{laps_rem_race:.0f} R Rest — vor letzter Runde stoppen)!"
+                                if is_de
+                                else f"Fuel good, but {mandatory_stops_rem} mandatory stop left (~{laps_rem_race:.0f} laps left — box before final lap)!"
+                            )
                         else:
                             fuel_status = "ok"
-                            pit_rec = f"Sprit reicht bis Ziel, aber noch {mandatory_stops_rem} Pflichtstopp offen (Stopp flexibel planbar)."
+                            pit_rec = (
+                                f"Sprit reicht bis Ziel, aber noch {mandatory_stops_rem} Pflichtstopp offen (Stopp flexibel planbar)."
+                                if is_de
+                                else f"Fuel good to finish, but {mandatory_stops_rem} mandatory stop still required (flexible window)."
+                            )
                     else:
                         fuel_status = "ok"
-                        pit_rec = f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
+                        pit_rec = (
+                            f"Sprit reicht bis ins Ziel ({fuel_laps_rem:.1f} Runden im Tank, ~{laps_rem_race:.0f} Runden Rest)."
+                            if is_de
+                            else f"Fuel good to the finish ({fuel_laps_rem:.1f} laps on board, ~{laps_rem_race:.0f} laps left)."
+                        )
                 else:
                     tank_cap = effective_max_fuel if effective_max_fuel > 10.0 else 100.0
                     usable_tank = max(tank_cap * 0.96, 20.0)
@@ -1376,45 +1564,87 @@ class RaceStrategyEngine:
                         pit_window_left = None
                         fuel_status = "fuel_save"
                         pit_rec = (
-                            f"SPRIT SPAREN statt Extra-Stopp (+{fuel_save_net_gain_s:.0f}s netto)! "
-                            f"Ziel: {fuel_target_per_lap:.1f} L/R (−{fuel_save_per_lap:.1f} L / −{fuel_save_pct:.0f}%)."
+                            f"SPRIT SPAREN statt Extra-Stopp (+{fuel_save_net_gain_s:.0f}s netto)! Ziel: {fuel_target_per_lap:.1f} L/R (−{fuel_save_per_lap:.1f} L / −{fuel_save_pct:.0f}%)."
+                            if is_de
+                            else f"SAVE FUEL to skip extra stop (+{fuel_save_net_gain_s:.0f}s net)! Target: {fuel_target_per_lap:.1f} L/lap (−{fuel_save_per_lap:.1f} L / −{fuel_save_pct:.0f}%)."
                         )
                     else:
                         pit_stops = fuel_save_target_stops if (fuel_save_possible and fuel_save_target_stops is not None) else full_push_stops
                         pit_window_left = round(max(0.0, fuel_laps_rem - eff_safety), 1)
-                        mand_note = f" (deckt {mandatory_stops_rem} Pflichtstopp)" if mandatory_stops_rem > 0 else ""
+                        mand_note = (
+                            (f" (deckt {mandatory_stops_rem} Pflichtstopp)" if is_de else f" (covers {mandatory_stops_rem} mandatory stop)")
+                            if mandatory_stops_rem > 0
+                            else ""
+                        )
 
                         if fuel_laps_rem <= eff_safety + 0.4:
                             fuel_status = "box_now"
-                            pit_rec = f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken{mand_note}."
+                            pit_rec = (
+                                f"BOX DIESE RUNDE! +{refuel_req:.1f} L nachtanken{mand_note}."
+                                if is_de
+                                else f"BOX THIS LAP! Add +{refuel_req:.1f} L{mand_note}."
+                            )
                         elif fuel_save_possible and fuel_save_target_stops is not None:
                             fuel_status = "fuel_save"
                             pit_rec = (
-                                f"FRÜH SPRIT SPAREN: Mit {fuel_target_per_lap:.1f} L/R (−{fuel_save_pct:.0f}%) reichen "
-                                f"{fuel_save_target_stops} statt {full_push_stops} Stopps (+{fuel_save_net_gain_s:.0f}s netto vs. {pit_loss_s:.0f}s Stopp)!"
+                                f"FRÜH SPRIT SPAREN: Mit {fuel_target_per_lap:.1f} L/R (−{fuel_save_pct:.0f}%) reichen {fuel_save_target_stops} statt {full_push_stops} Stopps (+{fuel_save_net_gain_s:.0f}s netto vs. {pit_loss_s:.0f}s Stopp)!"
+                                if is_de
+                                else f"EARLY FUEL SAVE: At {fuel_target_per_lap:.1f} L/lap (−{fuel_save_pct:.0f}%) you do {fuel_save_target_stops} vs {full_push_stops} stops (+{fuel_save_net_gain_s:.0f}s net vs {pit_loss_s:.0f}s stop)!"
                             )
                         elif fuel_laps_rem <= eff_safety + 3.2:
                             fuel_status = "pit_soon"
-                            pit_rec = f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L{mand_note})."
+                            pit_rec = (
+                                f"Boxenstopp in ~{max(1, int(round(pit_window_left)))} Runden einplanen (+{refuel_req:.1f} L{mand_note})."
+                                if is_de
+                                else f"Plan pit stop in ~{max(1, int(round(pit_window_left)))} laps (+{refuel_req:.1f} L{mand_note})."
+                            )
                         else:
                             fuel_status = "ok"
-                            pit_rec = f"{pit_stops} Stopp(s) nötig (+{refuel_req:.1f} L{mand_note}), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
+                            pit_rec = (
+                                f"{pit_stops} Stopp(s) nötig (+{refuel_req:.1f} L{mand_note}), Tank reicht noch ~{fuel_laps_rem:.1f} Runden."
+                                if is_de
+                                else f"{pit_stops} stop(s) required (+{refuel_req:.1f} L{mand_note}), ~{fuel_laps_rem:.1f} laps of fuel left."
+                            )
             else:
                 # Race length unknown (e.g. practice/open GT7): warn purely by tank range + mandatory stops
                 pit_window_left = round(max(0.0, fuel_laps_rem - eff_safety), 1)
-                mand_suffix = f" • {mandatory_stops_rem} Pflichtstopp offen" if mandatory_stops_rem > 0 else ""
+                mand_suffix = (
+                    (f" • {mandatory_stops_rem} Pflichtstopp offen" if is_de else f" • {mandatory_stops_rem} mandatory stop left")
+                    if mandatory_stops_rem > 0
+                    else ""
+                )
                 if fuel_laps_rem <= eff_safety + 0.4:
                     fuel_status = "box_now"
-                    pit_rec = f"Tank fast leer ({fuel_laps_rem:.1f} Runden) — BOX DIESE RUNDE!"
+                    pit_rec = (
+                        f"Tank fast leer ({fuel_laps_rem:.1f} Runden) — BOX DIESE RUNDE!"
+                        if is_de
+                        else f"Tank nearly empty ({fuel_laps_rem:.1f} laps) — BOX THIS LAP!"
+                    )
                 elif fuel_laps_rem <= eff_safety + 3.0:
                     fuel_status = "pit_soon"
-                    pit_rec = f"Noch ~{fuel_laps_rem:.1f} Runden Sprit im Tank{mand_suffix}."
+                    pit_rec = (
+                        f"Noch ~{fuel_laps_rem:.1f} Runden Sprit im Tank{mand_suffix}."
+                        if is_de
+                        else f"~{fuel_laps_rem:.1f} laps of fuel remaining{mand_suffix}."
+                    )
                 else:
                     fuel_status = "ok"
-                    pit_rec = f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde){mand_suffix}."
+                    pit_rec = (
+                        f"Aktuelle Reichweite: ~{fuel_laps_rem:.1f} Runden ({fuel_per_lap:.2f} L/Runde){mand_suffix}."
+                        if is_de
+                        else f"Current range: ~{fuel_laps_rem:.1f} laps ({fuel_per_lap:.2f} L/lap){mand_suffix}."
+                    )
         elif effective_fuel > 0.05:
-            mand_suffix = f" ({mandatory_stops_rem} Pflichtstopp offen)" if mandatory_stops_rem > 0 else ""
-            pit_rec = f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)...{mand_suffix}"
+            mand_suffix = (
+                (f" ({mandatory_stops_rem} Pflichtstopp offen)" if is_de else f" ({mandatory_stops_rem} mandatory stop left)")
+                if mandatory_stops_rem > 0
+                else ""
+            )
+            pit_rec = (
+                f"Tank: {effective_fuel:.1f} L — ermittle Spritverbrauch (ca. 1 km oder 1 Runde fahren)...{mand_suffix}"
+                if is_de
+                else f"Fuel: {effective_fuel:.1f} L — measuring burn rate (drive ~1 km or 1 lap)...{mand_suffix}"
+            )
 
         # Live Intra-Lap Fuel-Save Corridor Projection (wait until >= 48% of lap so fast/slow sectors balance out!)
         live_proj_burn: Optional[float] = None
@@ -1479,11 +1709,11 @@ class RaceStrategyEngine:
             if tyre_wear_available and 0.1 < wear <= wear_thresh:
                 status = "worn"
                 need_tyre_change = True
-                tyre_reasons.append(f"{pos} Verschleiß ({wear:.0f}%)")
+                tyre_reasons.append(f"{pos} {'Verschleiß' if is_de else 'wear'} ({wear:.0f}%)")
             elif temp >= 98.0:
                 status = "hot"
                 need_tyre_change = True
-                tyre_reasons.append(f"{pos} überhitzt ({temp:.0f}°C)")
+                tyre_reasons.append(f"{pos} {'überhitzt' if is_de else 'overheating'} ({temp:.0f}°C)")
             elif temp >= 92.0:
                 status = "warm"
             elif 1.0 < temp < 65.0:
@@ -1509,30 +1739,52 @@ class RaceStrategyEngine:
         )
         if self.config.mandatory_tyre_change and mandatory_stops_rem > 0:
             need_tyre_change = True
-            tyre_reasons.insert(0, "Pflicht-Reifenwechsel")
+            tyre_reasons.insert(0, "Pflicht-Reifenwechsel" if is_de else "Mandatory tyre change")
         if tyre_deg_status == "cliff":
             need_tyre_change = True
-            tyre_reasons.append(f"Pace-Einbruch +{tyre_deg_delta_s:.1f}s/R")
+            tyre_reasons.append(
+                f"Pace-Einbruch +{tyre_deg_delta_s:.1f}s/R"
+                if is_de
+                else f"Pace cliff +{tyre_deg_delta_s:.1f}s/lap"
+            )
 
         if not tyre_wear_available:
             if need_tyre_change:
                 tyre_rec = (
-                    "Reifenwechsel EMPFOHLEN ("
-                    + ", ".join(tyre_reasons[:2])
-                    + " — Verschleiß via Rundenzeiten geschätzt)."
+                    f"Reifenwechsel EMPFOHLEN ({', '.join(tyre_reasons[:2])} — Verschleiß via Rundenzeiten geschätzt)."
+                    if is_de
+                    else f"Tyre change RECOMMENDED ({', '.join(tyre_reasons[:2])} — wear estimated via lap times)."
                 )
             elif tyre_deg_status == "gradual":
                 tyre_rec = (
                     f"Reifen bauen spürbar ab (+{tyre_deg_delta_s:.2f}s/R seit Stint-Basis • ~{tyre_deg_rate:.2f}s/R Verlust)."
+                    if is_de
+                    else f"Tyres degrading noticeably (+{tyre_deg_delta_s:.2f}s/lap vs stint baseline • ~{tyre_deg_rate:.2f}s/lap drop)."
                 )
             elif stint_laps >= 3:
-                tyre_rec = f"Pace stabil (Stint-Runde {stint_laps}, +{tyre_deg_delta_s:.2f}s zur Basis) — Verschleiß via Rundenzeiten geschätzt."
+                tyre_rec = (
+                    f"Pace stabil (Stint-Runde {stint_laps}, +{tyre_deg_delta_s:.2f}s zur Basis) — Verschleiß via Rundenzeiten geschätzt."
+                    if is_de
+                    else f"Pace stable (stint lap {stint_laps}, +{tyre_deg_delta_s:.2f}s vs baseline) — wear estimated via lap times."
+                )
             else:
-                tyre_rec = "Kein Verschleiß-Signal (GT7) — Pace-Degradation startet ab Runde 3 des Stints."
+                tyre_rec = (
+                    "Kein Verschleiß-Signal (GT7) — Pace-Degradation startet ab Runde 3 des Stints."
+                    if is_de
+                    else "No tyre-wear sensor (GT7) — pace degradation tracking starts on stint lap 3."
+                )
         elif need_tyre_change:
-            tyre_rec = "Reifenwechsel beim Stopp EMPFOHLEN (" + ", ".join(tyre_reasons[:2]) + ")."
+            tyre_rec = (
+                "Reifenwechsel beim Stopp EMPFOHLEN (" + ", ".join(tyre_reasons[:2]) + ")."
+                if is_de
+                else "Tyre change RECOMMENDED at pit stop (" + ", ".join(tyre_reasons[:2]) + ")."
+            )
         else:
-            tyre_rec = "Reifen im grünen Fenster — beim Stopp reicht reines Nachtanken (Splash & Dash)."
+            tyre_rec = (
+                "Reifen im grünen Fenster — beim Stopp reicht reines Nachtanken (Splash & Dash)."
+                if is_de
+                else "Tyres in optimal window — fuel-only Splash & Dash is sufficient."
+            )
 
         return RaceStrategyState(
             active_mode=active_mode,

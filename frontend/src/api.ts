@@ -1,3 +1,4 @@
+import { getCurrentLanguage } from './i18n'
 import type {
   AISettingsPublic,
   AISettingsUpdate,
@@ -40,6 +41,7 @@ async function req<T>(url: string, options?: RequestInit): Promise<T> {
   const token = getAuthToken()
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-App-Language': getCurrentLanguage(),
     ...((options?.headers as Record<string, string>) || {}),
   }
   if (token) {

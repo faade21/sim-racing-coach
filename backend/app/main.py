@@ -137,17 +137,18 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             from app.config import resolve_voice_name
 
             st = settings.get_ai_settings()
+            lang = settings.get_language()
             voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
             # 0-ms local audio cache for fixed recurring flag & stay-out alerts (zero API latency & cost!)
             cacheable_flags = {"FLAG_YELLOW", "FLAG_FCY", "FLAG_WHITE", "STAY_OUT", "PIT_EXIT_REMINDER"}
             if alert.kind in cacheable_flags:
-                stem = f"cached_{alert.kind.lower()}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+                stem = f"cached_{alert.kind.lower()}_{lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
                 cached_wav = settings.audio_dir / f"{stem}.wav"
-                wav_path = cached_wav if cached_wav.exists() else radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
+                wav_path = cached_wav if cached_wav.exists() else radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem, lang=lang)
             else:
-                stem = f"race_{alert.kind.lower()}_{int(_time.time())}_{int(_time.monotonic() * 1000) % 1000}"
-                wav_path = radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem)
+                stem = f"race_{alert.kind.lower()}_{lang}_{int(_time.time())}_{int(_time.monotonic() * 1000) % 1000}"
+                wav_path = radio.synthesize_radio_wav(alert.radio_script, filename_stem=stem, lang=lang)
 
             audio_url = f"/api/audio/{Path(wav_path).name}" if wav_path else None
             radio_queue.enqueue(
@@ -242,8 +243,9 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
             from app.config import resolve_voice_name
 
             st = settings.get_ai_settings()
+            lang = settings.get_language()
             voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
-            audio_stem = f"lap_{lap_id}_ref_{ref_id}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
+            audio_stem = f"lap_{lap_id}_ref_{ref_id}_{lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
 
             comp = analyze_lap_comparison(
                 session=session,
@@ -253,11 +255,13 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 ref_df=load_lap_trace(ref_row["parquet_path"]),
                 max_focus_corners=st.pit_radio_max_focus_corners,
                 session_laps=laps,
+                lang=lang,
             )
-            debrief = coach.generate_lap_debrief(comp)
+            debrief = coach.generate_lap_debrief(comp, lang=lang)
             wav_path = radio.synthesize_radio_wav(
                 debrief["radio_script"],
                 filename_stem=audio_stem,
+                lang=lang,
             )
             db.save_debrief(
                 lap_id=lap_id,

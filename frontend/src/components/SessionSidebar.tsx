@@ -22,6 +22,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug, shortGameBadge } from '../api'
+import { useI18n } from '../i18n'
 import type { ImportedReferenceLap, LapSummary, SessionSummary } from '../types'
 import { DateRangeCalendar } from './DateRangeCalendar'
 
@@ -65,15 +66,7 @@ interface Props {
   fullWidth?: boolean
 }
 
-const SIM_FILTERS = [
-  { id: '', label: 'Alle' },
-  { id: 'AssettoCorsaCompetizione', label: 'ACC' },
-  { id: 'IRacing', label: 'iRacing' },
-  { id: 'LMU', label: 'LMU' },
-  { id: 'GranTurismo7', label: 'GT7' },
-]
-
-function formatSessionTimestamp(iso: string): { short: string; full: string } {
+function formatSessionTimestamp(iso: string, locale: string, isDe: boolean): { short: string; full: string } {
   if (!iso) return { short: '', full: '' }
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return { short: '', full: '' }
@@ -82,8 +75,8 @@ function formatSessionTimestamp(iso: string): { short: string; full: string } {
   const hh = String(d.getHours()).padStart(2, '0')
   const min = String(d.getMinutes()).padStart(2, '0')
   return {
-    short: `${dd}.${mm}. ${hh}:${min}`,
-    full: d.toLocaleString('de-DE'),
+    short: isDe ? `${dd}.${mm}. ${hh}:${min}` : `${mm}/${dd} ${hh}:${min}`,
+    full: d.toLocaleString(locale),
   }
 }
 
@@ -94,13 +87,16 @@ function toLocalYmd(iso: string): string | null {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-const INCIDENT_BADGES: Record<string, { label: string; cls: string }> = {
-  pit_in: { label: 'BOX IN', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
-  pit_out: { label: 'BOX OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
-  pit_stop: { label: 'BOX IN/OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
-  spin: { label: 'DREHER', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
-  off_track: { label: 'ABFLUG', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
-  sector_outlier: { label: 'AUSREISSER', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+function getIncidentBadge(tag: string, isDe: boolean): { label: string; cls: string } | null {
+  const map: Record<string, { label: string; cls: string }> = {
+    pit_in: { label: isDe ? 'BOX IN' : 'PIT IN', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+    pit_out: { label: isDe ? 'BOX OUT' : 'PIT OUT', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+    pit_stop: { label: isDe ? 'BOX IN/OUT' : 'PIT STOP', cls: 'bg-carbon-800 text-cyan-300 border-carbon-600' },
+    spin: { label: isDe ? 'DREHER' : 'SPIN', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
+    off_track: { label: isDe ? 'ABFLUG' : 'OFF-TRACK', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50' },
+    sector_outlier: { label: isDe ? 'AUSREISSER' : 'OUTLIER', cls: 'bg-amber-500/20 text-amber-300 border-amber-500/40' },
+  }
+  return map[tag] || null
 }
 
 function formatSectorMini(sec: number | null): string {
@@ -147,6 +143,17 @@ export const SessionSidebar: React.FC<Props> = ({
   canEdit,
   fullWidth = false,
 }) => {
+  const { isDe, locale, tr } = useI18n()
+  const simFilters = useMemo(
+    () => [
+      { id: '', label: tr('Alle', 'All') },
+      { id: 'AssettoCorsaCompetizione', label: 'ACC' },
+      { id: 'IRacing', label: 'iRacing' },
+      { id: 'LMU', label: 'LMU' },
+      { id: 'GranTurismo7', label: 'GT7' },
+    ],
+    [tr]
+  )
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [importStatus, setImportStatus] = useState<string | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
@@ -168,7 +175,7 @@ export const SessionSidebar: React.FC<Props> = ({
   const activeFilterSummary = useMemo(() => {
     const parts: string[] = []
     if (gameFilter) parts.push(shortGameBadge(gameFilter))
-    if (driverFilter === '__unassigned__') parts.push('Ohne Fahrer')
+    if (driverFilter === '__unassigned__') parts.push(tr('Ohne Fahrer', 'No driver'))
     else if (driverFilter) parts.push(driverFilter)
     if (trackFilter) {
       const t = availableTracks.find((x) => x.track_id === trackFilter)
@@ -179,22 +186,29 @@ export const SessionSidebar: React.FC<Props> = ({
       parts.push(c?.car_model || carFilter)
     }
     return parts
-  }, [gameFilter, driverFilter, trackFilter, carFilter, availableTracks, availableCars])
+  }, [gameFilter, driverFilter, trackFilter, carFilter, availableTracks, availableCars, tr])
 
   const handleFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
     if (!file) return
 
-    setImportStatus('Importiere...')
+    setImportStatus(tr('Importiere...', 'Importing...'))
     try {
       const text = await file.text()
       const parsed = JSON.parse(text) as Record<string, unknown>
       const res = await api.importLap(parsed)
-      setImportStatus(`Geladen: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`)
+      setImportStatus(
+        tr(
+          `Geladen: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`,
+          `Loaded: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`
+        )
+      )
       await onImportedLap(res.lap_id)
     } catch (err) {
-      setImportStatus(`Fehler: ${err instanceof Error ? err.message : 'Ungültige Datei'}`)
+      setImportStatus(
+        `${tr('Fehler', 'Error')}: ${err instanceof Error ? err.message : tr('Ungültige Datei', 'Invalid file')}`
+      )
     }
   }
 
@@ -212,22 +226,25 @@ export const SessionSidebar: React.FC<Props> = ({
       <div className="p-3 border-b border-carbon-700 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-            Aktive Session ({sessions.length})
+            {tr(`Aktive Session (${sessions.length})`, `Active Session (${sessions.length})`)}
           </span>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setPickerOpen(true)}
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
-              title="Alle Sessions durchsuchen & nach Spiel, Fahrer, Strecke, Auto oder Kalender filtern"
+              title={tr(
+                'Alle Sessions durchsuchen & nach Spiel, Fahrer, Strecke, Auto oder Kalender filtern',
+                'Browse sessions & filter by simulator, driver, track, car, or date range'
+              )}
             >
               <SlidersHorizontal className="w-3 h-3 text-slate-400" />
-              Wechseln
+              {tr('Wechseln', 'Switch')}
             </button>
             {onCollapse && (
               <button
                 onClick={onCollapse}
-                title="Sessions-Spalte schließen"
+                title={tr('Sessions-Spalte schließen', 'Collapse Sessions panel')}
                 className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
               >
                 <PanelLeftClose className="w-4 h-4" />
@@ -271,7 +288,8 @@ export const SessionSidebar: React.FC<Props> = ({
                 </div>
                 <div className="flex items-center justify-between gap-1.5 text-[10px] text-slate-500 mt-0.5">
                   <span className="truncate">
-                    {formatSessionTimestamp(selectedSession.started_at).short} • {selectedSession.lap_count}R
+                    {formatSessionTimestamp(selectedSession.started_at, locale, isDe).short} • {selectedSession.lap_count}
+                    {tr('R', 'L')}
                     {selectedSession.driver_label ? ` • ${selectedSession.driver_label}` : ''}
                   </span>
                   <ChevronDown className="w-3.5 h-3.5 text-slate-400 group-hover:text-cyan-300 shrink-0" />
@@ -280,7 +298,9 @@ export const SessionSidebar: React.FC<Props> = ({
             ) : (
               <div className="flex items-center justify-between gap-2 py-1">
                 <span className="text-xs text-slate-400">
-                  {sessions.length === 0 ? 'Keine Sessions im Filter' : 'Session auswählen...'}
+                  {sessions.length === 0
+                    ? tr('Keine Sessions im Filter', 'No sessions match filter')
+                    : tr('Session auswählen...', 'Select session...')}
                 </span>
                 <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
               </div>
@@ -311,7 +331,7 @@ export const SessionSidebar: React.FC<Props> = ({
               <div className="flex items-center gap-2">
                 <SlidersHorizontal className="w-4 h-4 text-cyan-400" />
                 <span className="text-sm font-bold text-slate-100">
-                  Session wählen ({sessions.length})
+                  {tr(`Session wählen (${sessions.length})`, `Select Session (${sessions.length})`)}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -323,7 +343,7 @@ export const SessionSidebar: React.FC<Props> = ({
                       setPickerOpen(false)
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold bg-cyan-500/15 text-cyan-300 border border-cyan-500/40 hover:bg-cyan-500/25 transition"
-                    title="Neue Demo-Session (ACC Spa) anlegen"
+                    title={tr('Neue Demo-Session (ACC Spa) anlegen', 'Create demo session (ACC Spa)')}
                   >
                     <PlusCircle className="w-3.5 h-3.5" />
                     Demo
@@ -343,9 +363,9 @@ export const SessionSidebar: React.FC<Props> = ({
             <div className="p-3.5 border-b border-carbon-700 space-y-2.5 bg-carbon-900 shrink-0 overflow-y-auto max-h-[52dvh]">
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div className="flex flex-wrap gap-1.5">
-                  {SIM_FILTERS.map((f) => (
+                  {simFilters.map((f) => (
                     <button
-                      key={f.label}
+                      key={f.id || 'all'}
                       type="button"
                       onClick={() => onGameFilterChange(f.id)}
                       className={`px-2.5 py-1 rounded-lg text-xs font-semibold transition ${
@@ -369,10 +389,10 @@ export const SessionSidebar: React.FC<Props> = ({
                       onDateRangeChange('', '')
                     }}
                     className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-300 border border-carbon-600 hover:border-cyan-400/70 hover:text-slate-100 transition"
-                    title="Alle Filter & Zeitraum zurücksetzen"
+                    title={tr('Alle Filter & Zeitraum zurücksetzen', 'Reset all filters & date range')}
                   >
                     <RotateCcw className="w-3 h-3 text-slate-400" />
-                    Zurücksetzen
+                    {tr('Zurücksetzen', 'Reset')}
                   </button>
                 )}
               </div>
@@ -383,16 +403,16 @@ export const SessionSidebar: React.FC<Props> = ({
                   <select
                     value={driverFilter}
                     onChange={(e) => onDriverFilterChange(e.target.value)}
-                    title="Sessions nach Fahrer filtern"
+                    title={tr('Sessions nach Fahrer filtern', 'Filter sessions by driver')}
                     className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
                   >
-                    <option value="" className="bg-carbon-900">Alle Fahrer</option>
+                    <option value="" className="bg-carbon-900">{tr('Alle Fahrer', 'All Drivers')}</option>
                     {(hasUnassignedDrivers || driverFilter === '__unassigned__') && (
-                      <option value="__unassigned__" className="bg-carbon-900">Nicht angemeldet</option>
+                      <option value="__unassigned__" className="bg-carbon-900">{tr('Nicht angemeldet', 'Unassigned')}</option>
                     )}
                     {availableDrivers.map((drv) => (
                       <option key={drv} value={drv} className="bg-carbon-900">
-                        Fahrer: {drv}
+                        {tr('Fahrer', 'Driver')}: {drv}
                       </option>
                     ))}
                   </select>
@@ -403,10 +423,10 @@ export const SessionSidebar: React.FC<Props> = ({
                   <select
                     value={trackFilter}
                     onChange={(e) => onTrackFilterChange(e.target.value)}
-                    title="Sessions nach Strecke filtern"
+                    title={tr('Sessions nach Strecke filtern', 'Filter sessions by track')}
                     className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
                   >
-                    <option value="" className="bg-carbon-900">Alle Strecken</option>
+                    <option value="" className="bg-carbon-900">{tr('Alle Strecken', 'All Tracks')}</option>
                     {availableTracks.map((t) => (
                       <option key={t.track_id} value={t.track_id} className="bg-carbon-900">
                         {t.track_name} ({t.count})
@@ -420,10 +440,10 @@ export const SessionSidebar: React.FC<Props> = ({
                   <select
                     value={carFilter}
                     onChange={(e) => onCarFilterChange(e.target.value)}
-                    title="Sessions nach Auto filtern"
+                    title={tr('Sessions nach Auto filtern', 'Filter sessions by car')}
                     className="flex-1 min-w-0 bg-transparent text-xs text-slate-200 focus:outline-none"
                   >
-                    <option value="" className="bg-carbon-900">Alle Autos</option>
+                    <option value="" className="bg-carbon-900">{tr('Alle Autos', 'All Cars')}</option>
                     {availableCars.map((c) => (
                       <option key={c.car_id} value={c.car_id} className="bg-carbon-900">
                         {c.car_model} ({c.count})
@@ -446,7 +466,10 @@ export const SessionSidebar: React.FC<Props> = ({
             <div className="flex-1 overflow-y-auto divide-y divide-carbon-800">
               {sessions.length === 0 ? (
                 <div className="p-8 text-xs text-slate-500 text-center">
-                  Keine Sessions für diesen Filter / Zeitraum gefunden.
+                  {tr(
+                    'Keine Sessions für diesen Filter / Zeitraum gefunden.',
+                    'No sessions found for this filter / date range.'
+                  )}
                 </div>
               ) : (
                 sessions.map((s) => {
@@ -498,13 +521,16 @@ export const SessionSidebar: React.FC<Props> = ({
                                   e.stopPropagation()
                                   if (
                                     window.confirm(
-                                      `Session „${s.track_name || s.track_id}“ (${s.lap_count} Runden) wirklich löschen?`
+                                      tr(
+                                        `Session „${s.track_name || s.track_id}“ (${s.lap_count} Runden) wirklich löschen?`,
+                                        `Permanently delete session "${s.track_name || s.track_id}" (${s.lap_count} laps)?`
+                                      )
                                     )
                                   ) {
                                     onDeleteSession(s.id)
                                   }
                                 }}
-                                title="Session dauerhaft löschen"
+                                title={tr('Session dauerhaft löschen', 'Delete session permanently')}
                                 className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 transition"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -524,10 +550,10 @@ export const SessionSidebar: React.FC<Props> = ({
                           <div className="flex items-center gap-2 min-w-0">
                             <span
                               className="inline-flex items-center gap-1 tabular-nums shrink-0"
-                              title={`Gestartet: ${formatSessionTimestamp(s.started_at).full}`}
+                              title={`${tr('Gestartet', 'Started')}: ${formatSessionTimestamp(s.started_at, locale, isDe).full}`}
                             >
                               <Clock className="w-3 h-3 shrink-0" />
-                              {formatSessionTimestamp(s.started_at).short || '—'}
+                              {formatSessionTimestamp(s.started_at, locale, isDe).short || '—'}
                             </span>
                             {s.driver_label ? (
                               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 truncate max-w-[140px]">
@@ -538,7 +564,7 @@ export const SessionSidebar: React.FC<Props> = ({
                               <>
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-amber-300/90 border border-amber-500/30 shrink-0">
                                   <UserX className="w-2.5 h-2.5 shrink-0" />
-                                  Ohne Fahrer
+                                  {tr('Ohne Fahrer', 'No driver')}
                                 </span>
                                 {canEdit && activeDriverUsername && (
                                   <button
@@ -547,7 +573,10 @@ export const SessionSidebar: React.FC<Props> = ({
                                       e.stopPropagation()
                                       onAssignSessionDriver(s.id, activeDriverUsername)
                                     }}
-                                    title={`Session „${activeDriverUsername}“ zuweisen`}
+                                    title={tr(
+                                      `Session „${activeDriverUsername}“ zuweisen`,
+                                      `Assign session to "${activeDriverUsername}"`
+                                    )}
                                     className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-carbon-700 text-cyan-300 hover:bg-cyan-500/20 transition shrink-0"
                                   >
                                     <UserCheck className="w-3 h-3" />
@@ -557,7 +586,7 @@ export const SessionSidebar: React.FC<Props> = ({
                             )}
                           </div>
                           <span className="shrink-0">
-                            {s.lap_count}R • {(s.track_length_m / 1000).toFixed(1)}km
+                            {s.lap_count}{tr('R', 'L')} • {(s.track_length_m / 1000).toFixed(1)}km
                             {s.is_demo ? ' • Demo' : ''}
                           </span>
                         </div>
@@ -576,24 +605,30 @@ export const SessionSidebar: React.FC<Props> = ({
         <div className="flex items-center justify-between mb-1.5 gap-1">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1">
             <Trophy className="w-3.5 h-3.5 text-amber-400" />
-            Referenzrunde
+            {tr('Referenzrunde', 'Reference Lap')}
           </span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={onOpenReferenceLibrary}
               className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-carbon-800 border border-carbon-600 text-[11px] font-semibold text-slate-200 hover:border-cyan-400/70 transition"
-              title="Referenz-Bibliothek verwalten (Reifen, LW, Tuning-Notizen)"
+              title={tr(
+                'Referenz-Bibliothek verwalten (Reifen, LW, Tuning-Notizen)',
+                'Manage Reference Library (tyres, setup & notes)'
+              )}
             >
               <Bookmark className="w-3 h-3 text-amber-400" />
-              Bibliothek ({importedReferences.length})
+              {tr(`Bibliothek (${importedReferences.length})`, `Library (${importedReferences.length})`)}
             </button>
             {canEdit && (
               <>
                 <button
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center gap-1 p-1 rounded bg-carbon-800 border border-carbon-600 text-slate-300 hover:border-cyan-400/70 hover:text-cyan-300 transition"
-                  title="Geteilte Runde (.coachlap.json) direkt als Referenz importieren"
+                  title={tr(
+                    'Geteilte Runde (.coachlap.json) direkt als Referenz importieren',
+                    'Import shared lap (.coachlap.json) directly as reference'
+                  )}
                 >
                   <Upload className="w-3 h-3" />
                 </button>
@@ -643,11 +678,13 @@ export const SessionSidebar: React.FC<Props> = ({
           onChange={(e) => onSelectReferenceLap(e.target.value ? Number(e.target.value) : null)}
           className="w-full bg-carbon-800 border border-carbon-700 rounded px-2 py-1 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
         >
-          <option value="">Automatisch ({referenceMode === 'session_best' ? 'Session PB' : 'All-Time PB'})</option>
-          <optgroup label="Runden dieser Session">
+          <option value="">
+            {tr('Automatisch', 'Automatic')} ({referenceMode === 'session_best' ? 'Session PB' : 'All-Time PB'})
+          </option>
+          <optgroup label={tr('Runden dieser Session', 'Laps in this session')}>
             {laps.map((l) => (
               <option key={l.id} value={l.id}>
-                Runde #{l.lap_number} — {formatLapTime(l.lap_time_s)}
+                {tr('Runde', 'Lap')} #{l.lap_number} — {formatLapTime(l.lap_time_s)}
               </option>
             ))}
           </optgroup>
@@ -669,7 +706,7 @@ export const SessionSidebar: React.FC<Props> = ({
             return (
               <>
                 {matching.length > 0 && (
-                  <optgroup label="★ Referenz-Bibliothek (diese Strecke)">
+                  <optgroup label={tr('★ Referenz-Bibliothek (diese Strecke)', '★ Reference Library (this track)')}>
                     {matching.map((r) => (
                       <option key={r.lap_id} value={r.lap_id}>
                         {fmtOpt(r)}
@@ -678,7 +715,7 @@ export const SessionSidebar: React.FC<Props> = ({
                   </optgroup>
                 )}
                 {others.length > 0 && (
-                  <optgroup label="Referenz-Bibliothek (weitere)">
+                  <optgroup label={tr('Referenz-Bibliothek (weitere)', 'Reference Library (other tracks)')}>
                     {others.map((r) => (
                       <option key={r.lap_id} value={r.lap_id}>
                         [{r.track_name}] {r.driver_label || 'Ref'} — {formatLapTime(r.lap_time_s)}
@@ -692,7 +729,7 @@ export const SessionSidebar: React.FC<Props> = ({
         </select>
 
         {importStatus && (
-          <p className="mt-1.5 text-[10px] text-violet-300 truncate">{importStatus}</p>
+          <p className="mt-1.5 text-[10px] text-cyan-300 truncate">{importStatus}</p>
         )}
       </div>
 
@@ -700,7 +737,7 @@ export const SessionSidebar: React.FC<Props> = ({
       <div className="px-3 py-2 border-b border-carbon-700 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
         <span className="flex items-center gap-1">
           <Flag className="w-3.5 h-3.5 text-cyan-400" />
-          Gefahrene Runden
+          {tr('Gefahrene Runden', 'Recorded Laps')}
         </span>
         <span className="flex items-center gap-1 text-[10px] text-slate-500 normal-case">
           <Gauge className="w-3 h-3" /> Delta / Export
@@ -722,7 +759,7 @@ export const SessionSidebar: React.FC<Props> = ({
           return laps.map((lap) => {
             const isSelected = lap.id === selectedLapId
             const isBest = lap.delta_to_best_s !== null && Math.abs(lap.delta_to_best_s) < 0.001 && lap.is_valid
-            const incBadge = lap.incident_tag ? INCIDENT_BADGES[lap.incident_tag] : null
+            const incBadge = lap.incident_tag ? getIncidentBadge(lap.incident_tag, isDe) : null
             const hasSectors = lap.s1_s !== null && lap.s2_s !== null && lap.s3_s !== null
             const isPurple = (val: number | null, best: number | null) =>
               val !== null && best !== null && val <= best + 0.005
@@ -740,7 +777,7 @@ export const SessionSidebar: React.FC<Props> = ({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className="text-xs font-semibold text-slate-200 tabular-nums">
-                      Runde {lap.lap_number}
+                      {tr('Runde', 'Lap')} {lap.lap_number}
                     </span>
                     {isBest && (
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
@@ -757,7 +794,7 @@ export const SessionSidebar: React.FC<Props> = ({
                     )}
                     {!lap.is_valid && !incBadge && (
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/20 text-rose-300">
-                        UNGÜLTIG
+                        {tr('UNGÜLTIG', 'INVALID')}
                       </span>
                     )}
                   </div>
@@ -777,7 +814,7 @@ export const SessionSidebar: React.FC<Props> = ({
                     </div>
                   ) : (
                     <div className="text-[10px] text-slate-500 tabular-nums mt-0.5">
-                      Max {lap.max_speed_kmh.toFixed(0)} km/h • Reifen {lap.avg_tyre_temp_c.toFixed(0)}°C
+                      Max {lap.max_speed_kmh.toFixed(0)} km/h • {tr('Reifen', 'Tyres')} {lap.avg_tyre_temp_c.toFixed(0)}°C
                     </div>
                   )}
                 </div>
@@ -807,7 +844,10 @@ export const SessionSidebar: React.FC<Props> = ({
                           e.stopPropagation()
                           onPromoteLapToReference(lap)
                         }}
-                        title="Diese Runde in die Referenz-Bibliothek speichern (mit Kommentar für Reifen, LW & Tuning)"
+                        title={tr(
+                          'Diese Runde in die Referenz-Bibliothek speichern (mit Kommentar für Reifen, LW & Tuning)',
+                          'Save this lap to the Reference Library (with tyre & setup notes)'
+                        )}
                         className="p-1 rounded text-slate-500 hover:text-amber-300 hover:bg-amber-500/10 opacity-70 group-hover:opacity-100 transition"
                       >
                         <Star className="w-3.5 h-3.5" />
@@ -817,7 +857,10 @@ export const SessionSidebar: React.FC<Props> = ({
                       href={api.exportLapUrl(lap.id)}
                       download
                       onClick={(e) => e.stopPropagation()}
-                      title="Runde als .coachlap.json zum Teilen exportieren"
+                      title={tr(
+                        'Runde als .coachlap.json zum Teilen exportieren',
+                        'Export lap as .coachlap.json for sharing'
+                      )}
                       className="p-1 rounded text-slate-500 hover:text-cyan-300 hover:bg-cyan-500/10 opacity-70 group-hover:opacity-100 transition"
                     >
                       <Download className="w-3.5 h-3.5" />

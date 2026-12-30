@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react'
 import { Calendar, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RotateCcw } from 'lucide-react'
+import { useI18n } from '../i18n'
 
 interface Props {
   dateFrom: string
@@ -8,7 +9,8 @@ interface Props {
   highlightDates?: Set<string>
 }
 
-const WEEKDAYS = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+const WEEKDAYS_DE = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
+const WEEKDAYS_EN = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
 const MONTHS_DE = [
   'Januar',
   'Februar',
@@ -22,6 +24,20 @@ const MONTHS_DE = [
   'Oktober',
   'November',
   'Dezember',
+]
+const MONTHS_EN = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
 ]
 
 function toYmd(d: Date): string {
@@ -37,10 +53,10 @@ function localDateOffset(offsetDays = 0): string {
   return toYmd(d)
 }
 
-function formatShortDe(ymd: string): string {
+function formatShortDate(ymd: string, isDe: boolean): string {
   if (!ymd || ymd.length < 10) return '—'
   const [y, m, d] = ymd.split('-')
-  return `${d}.${m}.${y.slice(2)}`
+  return isDe ? `${d}.${m}.${y.slice(2)}` : `${y}-${m}-${d}`
 }
 
 export const DateRangeCalendar: React.FC<Props> = ({
@@ -49,6 +65,9 @@ export const DateRangeCalendar: React.FC<Props> = ({
   onChange,
   highlightDates,
 }) => {
+  const { isDe, tr } = useI18n()
+  const weekdays = isDe ? WEEKDAYS_DE : WEEKDAYS_EN
+  const months = isDe ? MONTHS_DE : MONTHS_EN
   const todayYmd = useMemo(() => localDateOffset(0), [])
   const [open, setOpen] = useState(false)
   const [pickingEnd, setPickingEnd] = useState(false)
@@ -61,13 +80,13 @@ export const DateRangeCalendar: React.FC<Props> = ({
 
   const presets = useMemo(
     () => [
-      { label: 'Heute', from: localDateOffset(0), to: localDateOffset(0) },
-      { label: '7T', from: localDateOffset(-6), to: localDateOffset(0) },
-      { label: '14T', from: localDateOffset(-13), to: localDateOffset(0) },
-      { label: '30T', from: localDateOffset(-29), to: localDateOffset(0) },
-      { label: 'Alle', from: '', to: '' },
+      { label: tr('Heute', 'Today'), from: localDateOffset(0), to: localDateOffset(0) },
+      { label: tr('7T', '7D'), from: localDateOffset(-6), to: localDateOffset(0) },
+      { label: tr('14T', '14D'), from: localDateOffset(-13), to: localDateOffset(0) },
+      { label: tr('30T', '30D'), from: localDateOffset(-29), to: localDateOffset(0) },
+      { label: tr('Alle', 'All'), from: '', to: '' },
     ],
-    []
+    [tr]
   )
 
   const openCalendar = () => {
@@ -137,10 +156,10 @@ export const DateRangeCalendar: React.FC<Props> = ({
   }
 
   const activeRangeLabel = useMemo(() => {
-    if (!dateFrom && !dateTo) return 'Gesamter Zeitraum'
-    if (dateFrom && dateTo && dateFrom === dateTo) return formatShortDe(dateFrom)
-    return `${formatShortDe(dateFrom)} – ${formatShortDe(dateTo)}`
-  }, [dateFrom, dateTo])
+    if (!dateFrom && !dateTo) return tr('Gesamter Zeitraum', 'All Time')
+    if (dateFrom && dateTo && dateFrom === dateTo) return formatShortDate(dateFrom, isDe)
+    return `${formatShortDate(dateFrom, isDe)} – ${formatShortDate(dateTo, isDe)}`
+  }, [dateFrom, dateTo, isDe, tr])
 
   const activeFrom = open ? draftFrom : dateFrom
   const activeTo = open ? draftTo : dateTo
@@ -197,25 +216,25 @@ export const DateRangeCalendar: React.FC<Props> = ({
               type="button"
               onClick={prevMonth}
               className="p-1.5 rounded-lg bg-carbon-900 border border-carbon-700 text-slate-300 hover:text-cyan-300 hover:border-cyan-400/40 transition"
-              title="Vorheriger Monat"
+              title={tr('Vorheriger Monat', 'Previous month')}
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
             <div className="text-xs font-bold text-slate-100">
-              {MONTHS_DE[viewMonth]} {viewYear}
+              {months[viewMonth]} {viewYear}
             </div>
             <button
               type="button"
               onClick={nextMonth}
               className="p-1.5 rounded-lg bg-carbon-900 border border-carbon-700 text-slate-300 hover:text-cyan-300 hover:border-cyan-400/40 transition"
-              title="Nächster Monat"
+              title={tr('Nächster Monat', 'Next month')}
             >
               <ChevronRight className="w-4 h-4" />
             </button>
           </div>
 
           <div className="grid grid-cols-7 gap-1 text-center">
-            {WEEKDAYS.map((w) => (
+            {weekdays.map((w) => (
               <div key={w} className="text-[10px] font-bold uppercase text-slate-500 py-0.5">
                 {w}
               </div>
@@ -263,10 +282,13 @@ export const DateRangeCalendar: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-carbon-800 text-[11px]">
             <span className="text-slate-400">
               {pickingEnd
-                ? `Start: ${formatShortDe(draftFrom)} — jetzt Enddatum wählen`
+                ? tr(
+                    `Start: ${formatShortDate(draftFrom, true)} — jetzt Enddatum wählen`,
+                    `Start: ${formatShortDate(draftFrom, false)} — now pick end date`
+                  )
                 : activeFrom || activeTo
-                  ? `${formatShortDe(activeFrom)} – ${formatShortDe(activeTo)}`
-                  : 'Alle Tage aktiv'}
+                  ? `${formatShortDate(activeFrom, isDe)} – ${formatShortDate(activeTo, isDe)}`
+                  : tr('Alle Tage aktiv', 'All dates active')}
             </span>
             <div className="flex items-center gap-1.5">
               {pickingEnd && (
@@ -279,7 +301,7 @@ export const DateRangeCalendar: React.FC<Props> = ({
                   }}
                   className="px-2.5 py-1 rounded-md bg-cyan-500/20 text-cyan-200 border border-cyan-400/50 font-semibold hover:bg-cyan-500/30 transition"
                 >
-                  Nur diesen Tag
+                  {tr('Nur diesen Tag', 'This day only')}
                 </button>
               )}
               {(dateFrom || dateTo) && (
@@ -294,7 +316,7 @@ export const DateRangeCalendar: React.FC<Props> = ({
                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-slate-100 transition"
                 >
                   <RotateCcw className="w-3 h-3" />
-                  Alle
+                  {tr('Alle', 'All')}
                 </button>
               )}
               <button
@@ -302,7 +324,7 @@ export const DateRangeCalendar: React.FC<Props> = ({
                 onClick={() => setOpen(false)}
                 className="px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-700 text-slate-200 font-semibold hover:border-cyan-400/50 transition"
               >
-                Fertig
+                {tr('Fertig', 'Done')}
               </button>
             </div>
           </div>

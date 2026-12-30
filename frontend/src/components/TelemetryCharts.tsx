@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import * as echarts from 'echarts'
 import { ChevronDown, ChevronUp, RotateCcw, ZoomIn } from 'lucide-react'
+import { useI18n } from '../i18n'
 import type { CornerAnalysis, StraightAnalysis, TraceSeries } from '../types'
 
 interface Props {
@@ -24,6 +25,7 @@ export const TelemetryCharts: React.FC<Props> = ({
   onToggleCollapse,
   onHoverDist,
 }) => {
+  const { isDe, tr } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
   const onHoverRef = useRef(onHoverDist)
@@ -187,27 +189,37 @@ export const TelemetryCharts: React.FC<Props> = ({
       },
       title: [
         {
-          text: 'Zeit-Delta (Δt in s — positiv = Zeitverlust)',
+          text: isDe
+            ? 'Zeit-Delta (Δt in s — positiv = Zeitverlust)'
+            : 'Time Delta (Δt in s — positive = time loss)',
           left: 56,
           top: 6,
           textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
         },
         {
-          text: `Geschwindigkeit (km/h)  —  Cyan: ${lapLabel}  |  Gelb gestrichelt: ${refLabel}`,
+          text: isDe
+            ? `Geschwindigkeit (km/h)  —  Cyan: ${lapLabel}  |  Gelb gestrichelt: ${refLabel}`
+            : `Speed (km/h)  —  Cyan: ${lapLabel}  |  Amber dashed: ${refLabel}`,
           left: 56,
           top: 158,
           textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
         },
         {
-          text: 'Pedale — Gas (Grün) & Bremse (Rot) (%)  •  Punkte: ABS / TC',
+          text: isDe
+            ? 'Pedale — Gas (Grün) & Bremse (Rot) (%)  •  Punkte: ABS / TC'
+            : 'Pedals — Throttle (Green) & Brake (Red) (%)  •  Dots: ABS / TC',
           left: 56,
           top: 336,
           textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
         },
         {
           text: traces.has_steering
-            ? 'Gang (Blau / Ref gestrichelt) & Lenkwinkel ° (Violett)'
-            : 'Gang (Blau / Ref gestrichelt)',
+            ? isDe
+              ? 'Gang (Blau / Ref gestrichelt) & Lenkwinkel ° (Violett)'
+              : 'Gear (Blue / Ref dashed) & Steering Angle ° (Violet)'
+            : isDe
+              ? 'Gang (Blau / Ref gestrichelt)'
+              : 'Gear (Blue / Ref dashed)',
           left: 56,
           top: 514,
           textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
@@ -215,7 +227,9 @@ export const TelemetryCharts: React.FC<Props> = ({
         ...(showRpm
           ? [
               {
-                text: `Drehzahl (RPM)  —  Cyan: ${lapLabel}  |  Gelb gestrichelt: ${refLabel}`,
+                text: isDe
+                  ? `Drehzahl (RPM)  —  Cyan: ${lapLabel}  |  Gelb gestrichelt: ${refLabel}`
+                  : `Engine RPM  —  Cyan: ${lapLabel}  |  Amber dashed: ${refLabel}`,
                 left: 56,
                 top: 678,
                 textStyle: { color: '#94a3b8', fontSize: 11, fontWeight: 600 },
@@ -369,7 +383,7 @@ export const TelemetryCharts: React.FC<Props> = ({
         },
         // Grid 2: Throttle, Brake, ABS, TC
         {
-          name: 'Gas (%)',
+          name: isDe ? 'Gas (%)' : 'Throttle (%)',
           type: 'line',
           xAxisIndex: 2,
           yAxisIndex: 2,
@@ -379,7 +393,7 @@ export const TelemetryCharts: React.FC<Props> = ({
           data: pair(traces.lap_throttle),
         },
         {
-          name: 'Gas Ref (%)',
+          name: isDe ? 'Gas Ref (%)' : 'Throttle Ref (%)',
           type: 'line',
           xAxisIndex: 2,
           yAxisIndex: 2,
@@ -388,7 +402,7 @@ export const TelemetryCharts: React.FC<Props> = ({
           data: pair(traces.ref_throttle),
         },
         {
-          name: 'Bremse (%)',
+          name: isDe ? 'Bremse (%)' : 'Brake (%)',
           type: 'line',
           xAxisIndex: 2,
           yAxisIndex: 2,
@@ -398,7 +412,7 @@ export const TelemetryCharts: React.FC<Props> = ({
           data: pair(traces.lap_brake),
         },
         {
-          name: 'Bremse Ref (%)',
+          name: isDe ? 'Bremse Ref (%)' : 'Brake Ref (%)',
           type: 'line',
           xAxisIndex: 2,
           yAxisIndex: 2,
@@ -426,7 +440,7 @@ export const TelemetryCharts: React.FC<Props> = ({
         },
         // Grid 3: Gear & Steering
         {
-          name: 'Gang',
+          name: isDe ? 'Gang' : 'Gear',
           type: 'line',
           step: 'end',
           xAxisIndex: 3,
@@ -437,7 +451,7 @@ export const TelemetryCharts: React.FC<Props> = ({
           data: pair(traces.lap_gear),
         },
         {
-          name: 'Gang Ref',
+          name: isDe ? 'Gang Ref' : 'Gear Ref',
           type: 'line',
           step: 'end',
           xAxisIndex: 3,
@@ -449,7 +463,7 @@ export const TelemetryCharts: React.FC<Props> = ({
         ...(traces.has_steering
           ? [
               {
-                name: 'Lenkung (°)',
+                name: isDe ? 'Lenkung (°)' : 'Steering (°)',
                 type: 'line' as const,
                 xAxisIndex: 3,
                 yAxisIndex: 4,
@@ -458,7 +472,7 @@ export const TelemetryCharts: React.FC<Props> = ({
                 data: pair(traces.lap_steer),
               },
               {
-                name: 'Lenkung Ref (°)',
+                name: isDe ? 'Lenkung Ref (°)' : 'Steering Ref (°)',
                 type: 'line' as const,
                 xAxisIndex: 3,
                 yAxisIndex: 4,
@@ -496,7 +510,7 @@ export const TelemetryCharts: React.FC<Props> = ({
 
     chart.setOption(option, true)
     chart.resize()
-  }, [traces, selectedCorner, selectedStraight, lapLabel, refLabel])
+  }, [traces, selectedCorner, selectedStraight, lapLabel, refLabel, isDe])
 
   const hasRpmPanel = Boolean(traces.has_rpm && traces.lap_rpm && traces.lap_rpm.length === traces.dist_m.length)
 
@@ -512,9 +526,12 @@ export const TelemetryCharts: React.FC<Props> = ({
           className="inline-flex items-center gap-1.5 text-slate-200 font-semibold hover:text-cyan-300 transition"
         >
           <ZoomIn className="w-3.5 h-3.5 text-cyan-400" />
-          <span>Telemetrie-Graphen</span>
+          <span>{tr('Telemetrie-Graphen', 'Telemetry Charts')}</span>
           <span className="font-normal text-slate-400 hidden sm:inline">
-            (Mausrad, Ziehen oder Schieberegler zoomt alle {hasRpmPanel ? 5 : 4} Zeitreihen)
+            {tr(
+              `(Mausrad, Ziehen oder Schieberegler zoomt alle ${hasRpmPanel ? 5 : 4} Zeitreihen)`,
+              `(Scroll wheel, drag, or slider zooms all ${hasRpmPanel ? 5 : 4} channels)`
+            )}
           </span>
         </button>
         <div className="flex items-center gap-2">
@@ -535,7 +552,11 @@ export const TelemetryCharts: React.FC<Props> = ({
           <button
             type="button"
             onClick={onToggleCollapse}
-            title={collapsed ? 'Telemetrie aufklappen' : 'Telemetrie einklappen'}
+            title={
+              collapsed
+                ? tr('Telemetrie aufklappen', 'Expand telemetry charts')
+                : tr('Telemetrie einklappen', 'Collapse telemetry charts')
+            }
             className="p-1 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
           >
             {collapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { Lock, LogIn, X } from 'lucide-react'
 import { api } from '../api'
+import { useI18n } from '../i18n'
 
 interface Props {
   mandatory?: boolean
@@ -11,6 +12,7 @@ interface Props {
 const LAST_USER_KEY = 'simcoach_last_username_v1'
 
 export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLoggedIn }) => {
+  const { tr } = useI18n()
   const [username, setUsername] = useState(() => {
     try {
       return localStorage.getItem(LAST_USER_KEY) || ''
@@ -38,7 +40,7 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
       await onLoggedIn()
       onClose?.()
     } catch {
-      setError('Benutzername oder Passwort ungültig.')
+      setError(tr('Benutzername oder Passwort ungültig.', 'Invalid username or password.'))
     } finally {
       setLoading(false)
     }
@@ -53,9 +55,11 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
               <Lock className="w-4 h-4 text-cyan-300" />
             </div>
             <div>
-              <h3 className="text-sm font-bold text-slate-100">Anmeldung</h3>
+              <h3 className="text-sm font-bold text-slate-100">{tr('Anmeldung', 'Sign In')}</h3>
               <p className="text-[10px] text-slate-400">
-                {mandatory ? 'Zugang erfordert Login' : 'Fahrer- / Admin-Modus freischalten'}
+                {mandatory
+                  ? tr('Zugang erfordert Login', 'Login required to access dashboard')
+                  : tr('Fahrer- / Admin-Modus freischalten', 'Unlock Driver / Admin mode')}
               </p>
             </div>
           </div>
@@ -68,19 +72,19 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
 
         <form onSubmit={handleSubmit} className="space-y-3 text-xs">
           <div>
-            <label className="block text-slate-400 font-semibold mb-1">Benutzername</label>
+            <label className="block text-slate-400 font-semibold mb-1">{tr('Benutzername', 'Username')}</label>
             <input
               type="text"
               value={username}
               onChange={(e) => setUsername(e.target.value)}
-              placeholder="z. B. christian"
+              placeholder={tr('z. B. christian', 'e.g. alex')}
               autoComplete="username"
               className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-400"
               autoFocus
             />
           </div>
           <div>
-            <label className="block text-slate-400 font-semibold mb-1">Passwort</label>
+            <label className="block text-slate-400 font-semibold mb-1">{tr('Passwort', 'Password')}</label>
             <input
               type="password"
               value={password}
@@ -98,7 +102,7 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
                 onClick={onClose}
                 className="px-3 py-1.5 rounded-lg bg-carbon-800 text-slate-300 hover:bg-carbon-700"
               >
-                Als Beobachter bleiben
+                {tr('Als Beobachter bleiben', 'Stay as Spectator')}
               </button>
             )}
             <button
@@ -107,7 +111,7 @@ export const LoginModal: React.FC<Props> = ({ mandatory = false, onClose, onLogg
               className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-cyan-500 text-carbon-950 font-semibold hover:bg-cyan-400 disabled:opacity-40 transition"
             >
               <LogIn className="w-3.5 h-3.5" />
-              {loading ? 'Prüft...' : 'Anmelden'}
+              {loading ? tr('Prüft...', 'Signing in...') : tr('Anmelden', 'Sign In')}
             </button>
           </div>
         </form>

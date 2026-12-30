@@ -626,8 +626,8 @@ def test_pit_confirm_toggle_suppresses_nagging_and_resets_on_pit_exit(tmp_path: 
     st = race_engine.get_state()
     assert st.pit_confirmed is True
     assert receiver.get_live_status().wheel_event_id == 1
-    assert "Box bestätigt" in st.pit_confirm_checklist
-    assert "Liter" in st.pit_confirm_checklist
+    assert ("Pit confirmed" in st.pit_confirm_checklist or "Box bestätigt" in st.pit_confirm_checklist)
+    assert ("liters" in st.pit_confirm_checklist or "Liter" in st.pit_confirm_checklist)
 
     # 2. While pit_confirmed=True, post-lap BOX_NOW nagging is suppressed
     assert race_engine.on_lap_finished(138.0, 3.2) is None
@@ -914,7 +914,7 @@ def test_gt7_high_fuel_multiplier_pause_resilience_and_no_tyre_wear(tmp_path: Pa
     assert st.fuel_status == "box_now"
     assert st.tyre_wear_available is False
     assert st.tyre_pressure_available is False
-    assert "Rundenzeiten geschätzt" in st.tyre_recommendation
+    assert ("estimated via lap times" in st.tyre_recommendation or "Rundenzeiten geschätzt" in st.tyre_recommendation)
 
 
 def test_pace_based_tyre_degradation_and_mandatory_pit_stops(tmp_path: Path, monkeypatch):
@@ -1074,12 +1074,12 @@ def test_refuel_counts_mandatory_stop_and_fuelsave_beats_last_lap_splash(tmp_pat
     assert st.pit_stops_remaining == 0
     assert st.fuel_target_per_lap_l is not None and 14.5 <= st.fuel_target_per_lap_l <= 16.0
     assert 0.5 <= st.fuel_save_per_lap_l <= 2.5
-    assert "SPRIT SPAREN" in st.pit_recommendation
+    assert ("SAVE FUEL" in st.pit_recommendation or "SPRIT SPAREN" in st.pit_recommendation)
 
-    # 3. Tactical advisor MUST make Plan A = Sprit sparen (recommended=True), NOT splash-and-dash!
+    # 3. Tactical advisor MUST make Plan A = Fuel Save (recommended=True), NOT splash-and-dash!
     plan = TacticalAdvisorService(GeminiCoachService()).generate_tactical_plans(st)
     assert plan.recommended_plan == "Plan A"
-    assert "Sprit sparen" in plan.variants[0].title
+    assert ("Fuel Save" in plan.variants[0].title or "Sprit sparen" in plan.variants[0].title)
     assert plan.variants[0].recommended is True
 
 
@@ -1130,8 +1130,8 @@ def test_early_lap2_full_race_stop_reduction_vs_pit_loss(tmp_path: Path, monkeyp
     assert st.fuel_target_per_lap_l is not None and 17.0 <= st.fuel_target_per_lap_l <= 17.8
     assert st.fuel_save_net_gain_s > 15.0
     assert st.fuel_status == "fuel_save"
-    assert "1 statt 2 Stopps" in st.pit_recommendation
+    assert ("1 vs 2 stops" in st.pit_recommendation or "1 statt 2 Stopps" in st.pit_recommendation)
 
     plan = TacticalAdvisorService(GeminiCoachService()).generate_tactical_plans(st)
     assert plan.recommended_plan == "Plan A"
-    assert "1-Stopp statt 2" in plan.variants[0].title
+    assert ("1-stop instead of 2" in plan.variants[0].title or "1-Stopp statt 2" in plan.variants[0].title)

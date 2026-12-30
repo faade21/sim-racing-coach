@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Activity, ChevronDown, ChevronUp, Gauge, Radio } from 'lucide-react'
 import { formatLapTime, getAuthToken } from '../api'
+import { useI18n } from '../i18n'
 import type { LiveTelemetrySnapshot } from '../types'
 
 interface Props {
@@ -10,6 +11,7 @@ interface Props {
 }
 
 export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWheelEvent }) => {
+  const { tr } = useI18n()
   const [snap, setSnap] = useState<LiveTelemetrySnapshot | null>(null)
   const onWheelEventRef = React.useRef(onWheelEvent)
   onWheelEventRef.current = onWheelEvent
@@ -77,7 +79,7 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
           />
           <span className="text-xs font-bold text-slate-100 group-hover:text-cyan-300 flex items-center gap-1.5 transition shrink-0">
             <Gauge className="w-3.5 h-3.5 text-cyan-400" />
-            Live-Telemetrie
+            {tr('Live-Telemetrie', 'Live Telemetry')}
           </span>
           {connected && snap ? (
             <span className="text-[11px] font-mono tabular-nums text-slate-300 truncate">
@@ -91,13 +93,20 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
         <div className="flex items-center gap-2 shrink-0">
           {!collapsed && connected && snap && (
             <span className="text-[10px] text-slate-500 hidden md:inline">
-              Runde #{snap.current_lap} • Boxenfunk erst nach Zieldurchfahrt
+              {tr(
+                `Runde #${snap.current_lap} • Boxenfunk erst nach Zieldurchfahrt`,
+                `Lap #${snap.current_lap} • Pit radio after crossing finish line`
+              )}
             </span>
           )}
           <button
             type="button"
             onClick={onToggleCollapse}
-            title={collapsed ? 'Live-Board aufklappen' : 'Live-Board einklappen'}
+            title={
+              collapsed
+                ? tr('Live-Board aufklappen', 'Expand live board')
+                : tr('Live-Board einklappen', 'Collapse live board')
+            }
             className="p-0.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
           >
             {collapsed ? <ChevronDown className="w-4 h-4" /> : <ChevronUp className="w-4 h-4" />}
@@ -111,7 +120,10 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
         <div className="py-3 px-4 rounded bg-carbon-950/70 border border-carbon-800 flex items-center justify-between text-xs text-slate-400">
           <span className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-slate-500" />
-            Sobald du im Simulator auf der Strecke bist (oder ein SimHub-Replay startest), erscheinen hier live Speed, Pedale, Gang, Rundenzeit &amp; Reifentemperaturen.
+            {tr(
+              'Sobald du im Simulator auf der Strecke bist (oder ein SimHub-Replay startest), erscheinen hier live Speed, Pedale, Gang, Rundenzeit & Reifentemperaturen.',
+              'As soon as you are on track in the simulator (or play a SimHub replay), live speed, pedals, gear, lap time & tyre temperatures will appear here.'
+            )}
           </span>
         </div>
       ) : (
@@ -134,7 +146,7 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
               </div>
             </div>
             <div className="w-12 h-12 rounded-lg bg-carbon-800 border border-carbon-600 flex flex-col items-center justify-center">
-              <span className="text-[9px] text-slate-400">GANG</span>
+              <span className="text-[9px] text-slate-400">{tr('GANG', 'GEAR')}</span>
               <span className="text-xl font-black font-mono text-amber-300 leading-none">
                 {snap.gear || 'N'}
               </span>
@@ -145,7 +157,7 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
           <div className="lg:col-span-4 bg-carbon-950 border border-carbon-800 rounded-lg p-2.5 space-y-2">
             <div>
               <div className="flex justify-between text-[10px] font-mono tabular-nums mb-0.5">
-                <span className="text-emerald-400">GAS</span>
+                <span className="text-emerald-400">{tr('GAS', 'THROTTLE')}</span>
                 <span>{snap.throttle.toFixed(0)}%</span>
               </div>
               <div className="w-full h-2.5 bg-carbon-800 rounded overflow-hidden">
@@ -157,7 +169,7 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
             </div>
             <div>
               <div className="flex justify-between text-[10px] font-mono tabular-nums mb-0.5">
-                <span className="text-rose-400">BREMSE</span>
+                <span className="text-rose-400">{tr('BREMSE', 'BRAKE')}</span>
                 <span>{snap.brake.toFixed(0)}%</span>
               </div>
               <div className="w-full h-2.5 bg-carbon-800 rounded overflow-hidden">
@@ -189,7 +201,7 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
                 </span>
               </div>
               <span className="font-mono tabular-nums text-slate-400">
-                Lenkung: {snap.steer_deg.toFixed(0)}°
+                {tr('Lenkung', 'Steering')}: {snap.steer_deg.toFixed(0)}°
               </span>
             </div>
           </div>
@@ -197,20 +209,22 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
           {/* Lap Time + Track Progress */}
           <div className="lg:col-span-3 bg-carbon-950 border border-carbon-800 rounded-lg p-2.5 space-y-1.5">
             <div className="flex items-center justify-between">
-              <span className="text-[10px] uppercase text-slate-500">Aktuelle Runde #{snap.current_lap}</span>
+              <span className="text-[10px] uppercase text-slate-500">
+                {tr(`Aktuelle Runde #${snap.current_lap}`, `Current Lap #${snap.current_lap}`)}
+              </span>
               <span className="font-mono tabular-nums text-xs font-bold text-slate-100">
                 {formatLapTime(snap.current_lap_time_s)}
               </span>
             </div>
             <div className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-500">Letzte Runde</span>
+              <span className="text-slate-500">{tr('Letzte Runde', 'Last Lap')}</span>
               <span className="font-mono tabular-nums text-amber-300">
                 {formatLapTime(snap.last_lap_time_s)}
               </span>
             </div>
             <div>
               <div className="flex justify-between text-[10px] text-slate-500 mb-0.5">
-                <span>Streckenfortschritt</span>
+                <span>{tr('Streckenfortschritt', 'Track Progress')}</span>
                 <span className="font-mono tabular-nums">{snap.track_pos_pct.toFixed(1)}%</span>
               </div>
               <div className="w-full h-1.5 bg-carbon-800 rounded overflow-hidden">
@@ -240,7 +254,9 @@ export const LiveBoard: React.FC<Props> = ({ collapsed, onToggleCollapse, onWhee
           {snap.last_radio_script && (
             <div className="lg:col-span-12 px-3 py-1.5 rounded bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 flex items-center gap-2">
               <Radio className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-              <span className="truncate">Letzter Boxenfunk: „{snap.last_radio_script}“</span>
+              <span className="truncate">
+                {tr(`Letzter Boxenfunk: „${snap.last_radio_script}“`, `Last pit radio: "${snap.last_radio_script}"`)}
+              </span>
             </div>
           )}
         </div>

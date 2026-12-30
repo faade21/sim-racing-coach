@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react'
 import { Bot, PanelRightClose, Radio, RefreshCw, Send, Sparkles, Volume2 } from 'lucide-react'
 import { api } from '../api'
+import { useI18n } from '../i18n'
 import type { CoachDebriefResponse, LapComparisonResponse } from '../types'
 
 interface Props {
@@ -19,10 +20,16 @@ interface ChatMsg {
   content: string
 }
 
-const QUICK_QUESTIONS = [
+const QUICK_QUESTIONS_DE = [
   'Was ist mein wichtigster Hebel für die nächste Runde?',
   'Wie kann ich mein Trail-Braking verbessern?',
   'Wie entwickeln sich meine Reifentemperaturen?',
+]
+
+const QUICK_QUESTIONS_EN = [
+  'What is my biggest gain for the next lap?',
+  'How can I improve my trail braking?',
+  'How are my tyre temperatures developing?',
 ]
 
 function renderInlineMarkdown(text: string): React.ReactNode[] {
@@ -175,6 +182,8 @@ export const CoachPanel: React.FC<Props> = ({
   onCollapse,
   fullWidth = false,
 }) => {
+  const { isDe, tr } = useI18n()
+  const quickQuestions = isDe ? QUICK_QUESTIONS_DE : QUICK_QUESTIONS_EN
   const [messages, setMessages] = useState<ChatMsg[]>([])
   const [input, setInput] = useState('')
   const [asking, setAsking] = useState(false)
@@ -214,7 +223,10 @@ export const CoachPanel: React.FC<Props> = ({
     } catch (err) {
       setMessages([
         ...nextHistory,
-        { role: 'assistant', content: `Fehler: ${err instanceof Error ? err.message : String(err)}` },
+        {
+          role: 'assistant',
+          content: `${tr('Fehler', 'Error')}: ${err instanceof Error ? err.message : String(err)}`,
+        },
       ])
     } finally {
       setAsking(false)
@@ -234,11 +246,11 @@ export const CoachPanel: React.FC<Props> = ({
             <Bot className="w-4 h-4 text-cyan-300" />
           </div>
           <div>
-            <h2 className="text-xs font-bold text-slate-100">KI-Renningenieur</h2>
+            <h2 className="text-xs font-bold text-slate-100">{tr('KI-Renningenieur', 'AI Race Engineer')}</h2>
             <p className="text-[10px] text-slate-400">
               {debrief?.model_used === 'deterministic-fallback'
-                ? 'Lokale Telemetrie-Analyse (Gemini Key optional)'
-                : debrief?.model_used || (geminiConfigured ? 'Gemini Cloud aktiv' : 'Bereit')}
+                ? tr('Lokale Telemetrie-Analyse (Gemini Key optional)', 'Local telemetry analysis (Gemini key optional)')
+                : debrief?.model_used || (geminiConfigured ? tr('Gemini Cloud aktiv', 'Gemini Cloud active') : tr('Bereit', 'Ready'))}
             </p>
           </div>
         </div>
@@ -248,7 +260,7 @@ export const CoachPanel: React.FC<Props> = ({
               onClick={() => onRefreshDebrief({ forceRefresh: true })}
               disabled={loadingDebrief}
               className="p-1.5 rounded bg-carbon-800 border border-carbon-700 text-slate-300 hover:text-cyan-300 disabled:opacity-50 transition"
-              title="Runden-Debriefing neu generieren"
+              title={tr('Runden-Debriefing neu generieren', 'Regenerate lap debrief')}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loadingDebrief ? 'animate-spin' : ''}`} />
             </button>
@@ -256,7 +268,7 @@ export const CoachPanel: React.FC<Props> = ({
           {onCollapse && (
             <button
               onClick={onCollapse}
-              title="KI-Coach-Spalte schließen"
+              title={tr('KI-Coach-Spalte schließen', 'Collapse AI Coach panel')}
               className="p-1.5 rounded hover:bg-carbon-800 text-slate-400 hover:text-slate-100 transition"
             >
               <PanelRightClose className="w-4 h-4" />
@@ -272,7 +284,7 @@ export const CoachPanel: React.FC<Props> = ({
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-300 flex items-center gap-1.5">
               <Radio className="w-3.5 h-3.5 text-cyan-400" />
-              Boxenfunk nach Zieldurchfahrt
+              {tr('Boxenfunk nach Zieldurchfahrt', 'Post-Lap Pit Radio')}
             </span>
             {canEdit && (
               <button
@@ -280,18 +292,20 @@ export const CoachPanel: React.FC<Props> = ({
                 disabled={synthAudio || !geminiConfigured}
                 title={
                   geminiConfigured
-                    ? 'Boxenfunk über Gemini Cloud-TTS anhören'
-                    : 'Gemini API-Key oben eintragen für Sprachausgabe'
+                    ? tr('Boxenfunk über Gemini Cloud-TTS anhören', 'Listen via Cloud TTS pit radio')
+                    : tr('API-Key in den Einstellungen eintragen für Sprachausgabe', 'Configure API key in Settings for voice radio')
                 }
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 disabled:opacity-40 transition"
               >
                 <Volume2 className="w-3 h-3 text-cyan-400" />
-                {synthAudio ? 'Lädt...' : 'Anhören'}
+                {synthAudio ? tr('Lädt...', 'Loading...') : tr('Anhören', 'Listen')}
               </button>
             )}
           </div>
           <p className="text-xs text-slate-200 italic leading-relaxed">
-            „{debrief?.radio_script || 'Lade Auswertung...'}“
+            {isDe
+              ? `„${debrief?.radio_script || 'Lade Auswertung...'}“`
+              : `"${debrief?.radio_script || 'Loading debrief...'}"`}
           </p>
           {debrief?.audio_url && (
             <audio
@@ -308,13 +322,13 @@ export const CoachPanel: React.FC<Props> = ({
           <div className="flex items-center gap-1.5 mb-2">
             <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
             <span className="text-xs font-semibold text-slate-100">
-              {debrief?.headline || 'Auswertung wird erstellt...'}
+              {debrief?.headline || tr('Auswertung wird erstellt...', 'Generating analysis...')}
             </span>
           </div>
           <div className="space-y-1">
             {loadingDebrief ? (
               <p className="text-xs text-slate-400 animate-pulse">
-                Analysiere Kurven-Deltas und Bremspunkte...
+                {tr('Analysiere Kurven-Deltas und Bremspunkte...', 'Analyzing corner deltas and braking points...')}
               </p>
             ) : (
               <MarkdownContent text={debrief?.detailed_markdown || ''} />
@@ -325,7 +339,7 @@ export const CoachPanel: React.FC<Props> = ({
         {/* Tyre Status Card */}
         <div className="rounded-lg border border-carbon-800 bg-carbon-950 p-3">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-            Reifentemperaturen (Ø Runde)
+            {tr('Reifentemperaturen (Ø Runde)', 'Tyre Temperatures (Lap Avg)')}
           </div>
           <div className="grid grid-cols-2 gap-2 text-xs font-mono tabular-nums">
             {[
@@ -354,11 +368,11 @@ export const CoachPanel: React.FC<Props> = ({
         {/* Interactive Coach Q&A */}
         <div className="pt-2 border-t border-carbon-700">
           <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-            Rückfragen zur Runde
+            {tr('Rückfragen zur Runde', 'Ask About This Lap')}
           </div>
           {messages.length === 0 && (
             <div className="flex flex-wrap gap-1.5 mb-2">
-              {QUICK_QUESTIONS.map((q) => (
+              {quickQuestions.map((q) => (
                 <button
                   key={q}
                   onClick={() => sendQuestion(q)}
@@ -383,7 +397,9 @@ export const CoachPanel: React.FC<Props> = ({
               </div>
             ))}
             {asking && (
-              <div className="text-xs text-slate-400 animate-pulse">Renningenieur analysiert...</div>
+              <div className="text-xs text-slate-400 animate-pulse">
+                {tr('Renningenieur analysiert...', 'Race engineer analyzing...')}
+              </div>
             )}
           </div>
         </div>
@@ -402,7 +418,7 @@ export const CoachPanel: React.FC<Props> = ({
             type="text"
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Frage zu einer Kurve oder Fahrtechnik..."
+            placeholder={tr('Frage zu einer Kurve oder Fahrtechnik...', 'Ask about a corner or driving technique...')}
             className="flex-1 bg-carbon-800 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
           />
           <button
@@ -415,7 +431,7 @@ export const CoachPanel: React.FC<Props> = ({
         </form>
       ) : (
         <div className="p-2.5 border-t border-carbon-700 bg-carbon-950 text-[11px] text-slate-500 text-center">
-          Beobachter-Modus (Nur Lesen) — zum Chatten oben anmelden.
+          {tr('Beobachter-Modus (Nur Lesen) — zum Chatten oben anmelden.', 'Spectator mode (read-only) — sign in to chat.')}
         </div>
       )}
     </section>

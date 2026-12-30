@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, formatLapTime, shortGameBadge } from '../api'
+import { useI18n } from '../i18n'
 import type { ImportedReferenceLap, LapSummary, SessionSummary } from '../types'
 
 interface Props {
@@ -36,6 +37,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
   onChanged,
   onClearPromoteTarget,
 }) => {
+  const { tr } = useI18n()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [onlyMatching, setOnlyMatching] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -92,15 +94,20 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
     try {
       const res = await api.promoteLapToReference(
         promoteTarget.lap.id,
-        promoteLabel.trim() || `${promoteTarget.session.driver_label || 'PB'} – R${promoteTarget.lap.lap_number}`,
+        promoteLabel.trim() || `${promoteTarget.session.driver_label || 'PB'} – L${promoteTarget.lap.lap_number}`,
         promoteNotes.trim()
       )
-      setStatusMsg(`In Referenz-Bibliothek gespeichert: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`)
+      setStatusMsg(
+        tr(
+          `In Referenz-Bibliothek gespeichert: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`,
+          `Saved to Reference Library: ${res.driver_label} (${formatLapTime(res.lap_time_s)})`
+        )
+      )
       setPromoteNotes('')
       onClearPromoteTarget()
       await onChanged(res.lap_id)
     } catch (err) {
-      setStatusMsg(`Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      setStatusMsg(`${tr('Fehler', 'Error')}: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusy(false)
     }
@@ -111,18 +118,25 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
     e.target.value = ''
     if (!file) return
     setBusy(true)
-    setStatusMsg('Importiere .coachlap.json...')
+    setStatusMsg(tr('Importiere .coachlap.json...', 'Importing .coachlap.json...'))
     try {
       const parsed = JSON.parse(await file.text()) as Record<string, unknown>
       if (importNotes.trim()) {
         parsed.reference_notes = importNotes.trim()
       }
       const res = await api.importLap(parsed)
-      setStatusMsg(`Importiert: ${res.driver_label} — ${res.track_name} (${formatLapTime(res.lap_time_s)})`)
+      setStatusMsg(
+        tr(
+          `Importiert: ${res.driver_label} — ${res.track_name} (${formatLapTime(res.lap_time_s)})`,
+          `Imported: ${res.driver_label} — ${res.track_name} (${formatLapTime(res.lap_time_s)})`
+        )
+      )
       setImportNotes('')
       await onChanged(res.lap_id)
     } catch (err) {
-      setStatusMsg(`Import-Fehler: ${err instanceof Error ? err.message : 'Ungültige Datei'}`)
+      setStatusMsg(
+        `${tr('Import-Fehler', 'Import error')}: ${err instanceof Error ? err.message : tr('Ungültige Datei', 'Invalid file')}`
+      )
     } finally {
       setBusy(false)
     }
@@ -137,24 +151,36 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
   const saveEdit = async (sessionId: number) => {
     setBusy(true)
     try {
-      await api.updateReferenceLap(sessionId, editLabel.trim() || 'Referenz', editNotes.trim())
+      await api.updateReferenceLap(
+        sessionId,
+        editLabel.trim() || tr('Referenz', 'Reference'),
+        editNotes.trim()
+      )
       setEditingSessionId(null)
       await onChanged()
     } catch (err) {
-      setStatusMsg(`Speicher-Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      setStatusMsg(`${tr('Speicher-Fehler', 'Save error')}: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusy(false)
     }
   }
 
   const handleDelete = async (ref: ImportedReferenceLap) => {
-    if (!window.confirm(`Referenz „${ref.driver_label}“ (${ref.track_name}) dauerhaft entfernen?`)) return
+    if (
+      !window.confirm(
+        tr(
+          `Referenz „${ref.driver_label}“ (${ref.track_name}) dauerhaft entfernen?`,
+          `Permanently remove reference "${ref.driver_label}" (${ref.track_name})?`
+        )
+      )
+    )
+      return
     setBusy(true)
     try {
       await api.deleteReferenceLap(ref.session_id)
       await onChanged()
     } catch (err) {
-      setStatusMsg(`Lösch-Fehler: ${err instanceof Error ? err.message : String(err)}`)
+      setStatusMsg(`${tr('Lösch-Fehler', 'Delete error')}: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
       setBusy(false)
     }
@@ -168,11 +194,11 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
           <div className="flex items-center gap-2">
             <Bookmark className="w-4 h-4 text-amber-400" />
             <h2 className="text-sm font-bold text-slate-100">
-              Referenz-Bibliothek ({references.length})
+              {tr(`Referenz-Bibliothek (${references.length})`, `Reference Library (${references.length})`)}
             </h2>
             {activeSession && (
               <span className="text-[11px] text-slate-400 hidden sm:inline">
-                • Aktiv: {activeSession.track_name} ({activeSession.car_model})
+                • {tr('Aktiv', 'Active')}: {activeSession.track_name} ({activeSession.car_model})
               </span>
             )}
           </div>
@@ -196,15 +222,17 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-bold text-amber-200">
                   <Star className="w-4 h-4 text-amber-400 fill-amber-400/40" />
-                  Runde #{promoteTarget.lap.lap_number} ({formatLapTime(promoteTarget.lap.lap_time_s)}) in
-                  Referenz-Bibliothek speichern
+                  {tr(
+                    `Runde #${promoteTarget.lap.lap_number} (${formatLapTime(promoteTarget.lap.lap_time_s)}) in Referenz-Bibliothek speichern`,
+                    `Save Lap #${promoteTarget.lap.lap_number} (${formatLapTime(promoteTarget.lap.lap_time_s)}) to Reference Library`
+                  )}
                 </div>
                 <button
                   type="button"
                   onClick={onClearPromoteTarget}
                   className="text-[11px] text-slate-400 hover:text-slate-200"
                 >
-                  Abbrechen
+                  {tr('Abbrechen', 'Cancel')}
                 </button>
               </div>
               <div className="text-[11px] text-slate-300">
@@ -214,25 +242,25 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] uppercase text-slate-400 mb-1">
-                    Referenz-Name / Fahrer
+                    {tr('Referenz-Name / Fahrer', 'Reference Name / Driver')}
                   </label>
                   <input
                     type="text"
                     value={promoteLabel}
                     onChange={(e) => setPromoteLabel(e.target.value)}
-                    placeholder="z.B. PB Christian – Renntrimm"
+                    placeholder={tr('z.B. PB Christian – Renntrimm', 'e.g. PB Alex – Race trim')}
                     className="w-full bg-carbon-950 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                   />
                 </div>
                 <div>
                   <label className="block text-[10px] uppercase text-slate-400 mb-1">
-                    Kommentar (Reifen, LW / Druck, Flügel, Tuning)
+                    {tr('Kommentar (Reifen, LW / Druck, Flügel, Tuning)', 'Notes (Tyres, Pressure, Aero, Setup)')}
                   </label>
                   <input
                     type="text"
                     value={promoteNotes}
                     onChange={(e) => setPromoteNotes(e.target.value)}
-                    placeholder="z.B. Reifen RM, BoP an, Flügel 15/30, BB +1"
+                    placeholder={tr('z.B. Reifen RM, BoP an, Flügel 15/30, BB +1', 'e.g. RM tyres, BoP on, Wing 15/30, BB +1')}
                     className="w-full bg-carbon-950 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:border-amber-400"
                   />
                 </div>
@@ -245,7 +273,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold bg-amber-500 text-black hover:bg-amber-400 disabled:opacity-50 transition"
                 >
                   <Star className="w-3.5 h-3.5" />
-                  Als Referenz speichern
+                  {tr('Als Referenz speichern', 'Save as Reference')}
                 </button>
               </div>
             </form>
@@ -258,17 +286,20 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                 type="text"
                 value={importNotes}
                 onChange={(e) => setImportNotes(e.target.value)}
-                placeholder="Optionaler Kommentar für Import (Reifen, LW, Setup, Quelle...)"
-                className="flex-1 min-w-[220px] bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-violet-400"
+                placeholder={tr(
+                  'Optionaler Kommentar für Import (Reifen, LW, Setup, Quelle...)',
+                  'Optional import note (tyres, setup, source...)'
+                )}
+                className="flex-1 min-w-[220px] bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-cyan-400"
               />
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-violet-500/20 text-violet-200 border border-violet-500/40 hover:bg-violet-500/30 disabled:opacity-50 transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 disabled:opacity-50 transition"
               >
-                <Upload className="w-3.5 h-3.5" />
-                .coachlap.json importieren
+                <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                {tr('.coachlap.json importieren', 'Import .coachlap.json')}
               </button>
               <input
                 ref={fileInputRef}
@@ -290,7 +321,10 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
           {activeSession && (
             <div className="flex items-center justify-between text-xs">
               <span className="text-slate-400">
-                Gespeicherte Benchmarks &amp; importierte Fremdrunden (getrennt von deinen Sessions)
+                {tr(
+                  'Gespeicherte Benchmarks & importierte Fremdrunden (getrennt von deinen Sessions)',
+                  'Saved benchmarks & imported reference laps (kept separate from your sessions)'
+                )}
               </span>
               <label className="inline-flex items-center gap-1.5 text-slate-300 cursor-pointer">
                 <input
@@ -299,7 +333,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                   onChange={(e) => setOnlyMatching(e.target.checked)}
                   className="accent-cyan-400"
                 />
-                Nur aktuelle Strecke ({activeSession.track_name})
+                {tr(`Nur aktuelle Strecke (${activeSession.track_name})`, `Current track only (${activeSession.track_name})`)}
               </label>
             </div>
           )}
@@ -307,9 +341,10 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
           {/* References List */}
           {sortedRefs.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-carbon-700 rounded-lg">
-              Noch keine Referenzen in der Bibliothek. Klicke in der Rundenliste links auf den{' '}
-              <span className="text-amber-300 font-semibold">★ Stern</span> bei einer guten Runde oder
-              importiere eine <span className="font-mono">.coachlap.json</span>-Datei.
+              {tr(
+                'Noch keine Referenzen in der Bibliothek. Klicke in der Rundenliste links auf den ★ Stern bei einer guten Runde oder importiere eine .coachlap.json-Datei.',
+                'No references in the library yet. Click the ★ star next to a lap in the sidebar or import a .coachlap.json file.'
+              )}
             </div>
           ) : (
             <div className="space-y-2">
@@ -334,14 +369,14 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             type="text"
                             value={editLabel}
                             onChange={(e) => setEditLabel(e.target.value)}
-                            placeholder="Label / Fahrer"
+                            placeholder={tr('Label / Fahrer', 'Label / Driver')}
                             className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1 text-xs text-slate-100"
                           />
                           <input
                             type="text"
                             value={editNotes}
                             onChange={(e) => setEditNotes(e.target.value)}
-                            placeholder="Reifen, LW, Tuning, Settings..."
+                            placeholder={tr('Reifen, LW, Tuning, Settings...', 'Tyres, Pressure, Setup, Notes...')}
                             className="bg-carbon-900 border border-carbon-700 rounded px-2.5 py-1 text-xs text-slate-100"
                           />
                         </div>
@@ -351,7 +386,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             onClick={() => setEditingSessionId(null)}
                             className="px-2.5 py-1 rounded text-xs text-slate-400 hover:text-slate-200"
                           >
-                            Abbrechen
+                            {tr('Abbrechen', 'Cancel')}
                           </button>
                           <button
                             type="button"
@@ -360,7 +395,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-500/40 hover:bg-emerald-500/30"
                           >
                             <Check className="w-3.5 h-3.5" />
-                            Speichern
+                            {tr('Speichern', 'Save')}
                           </button>
                         </div>
                       </div>
@@ -372,21 +407,21 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                               {shortGameBadge(r.game)}
                             </span>
                             <span className="text-xs font-bold text-slate-100">
-                              {r.driver_label || 'Referenz'}
+                              {r.driver_label || tr('Referenz', 'Reference')}
                             </span>
                             {tm && cm && (
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                                EXAKTER MATCH
+                                {tr('EXAKTER MATCH', 'EXACT MATCH')}
                               </span>
                             )}
                             {tm && !cm && (
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                                GLEICHE STRECKE
+                                {tr('GLEICHE STRECKE', 'SAME TRACK')}
                               </span>
                             )}
                             {isActiveRef && (
                               <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                                AKTIV
+                                {tr('AKTIV', 'ACTIVE')}
                               </span>
                             )}
                           </div>
@@ -401,7 +436,10 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             </div>
                           ) : (
                             <div className="text-[10px] text-slate-500 italic">
-                              Kein Kommentar (Reifen / LW / Tuning über Stift-Icon nachtragbar)
+                              {tr(
+                                'Kein Kommentar (Reifen / LW / Tuning über Stift-Icon nachtragbar)',
+                                'No notes (add tyres / setup via the edit icon)'
+                              )}
                             </div>
                           )}
 
@@ -427,17 +465,17 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                               onClose()
                             }}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
-                            title="Als aktive Vergleichs-Referenz laden"
+                            title={tr('Als aktive Vergleichs-Referenz laden', 'Load as active comparison reference')}
                           >
                             <Trophy className="w-3.5 h-3.5" />
-                            Laden
+                            {tr('Laden', 'Load')}
                           </button>
 
                           <a
                             href={api.exportLapUrl(r.lap_id)}
                             download
                             className="p-1.5 rounded text-slate-400 hover:text-cyan-300 hover:bg-carbon-800 transition"
-                            title="Als .coachlap.json exportieren"
+                            title={tr('Als .coachlap.json exportieren', 'Export as .coachlap.json')}
                           >
                             <Download className="w-3.5 h-3.5" />
                           </a>
@@ -448,7 +486,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                                 type="button"
                                 onClick={() => startEdit(r)}
                                 className="p-1.5 rounded text-slate-400 hover:text-amber-300 hover:bg-carbon-800 transition"
-                                title="Label & Kommentar (Reifen/LW/Tuning) bearbeiten"
+                                title={tr('Label & Kommentar (Reifen/LW/Tuning) bearbeiten', 'Edit label & setup notes')}
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
@@ -456,7 +494,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                                 type="button"
                                 onClick={() => handleDelete(r)}
                                 className="p-1.5 rounded text-slate-400 hover:text-rose-400 hover:bg-carbon-800 transition"
-                                title="Aus Referenz-Bibliothek löschen"
+                                title={tr('Aus Referenz-Bibliothek löschen', 'Delete from Reference Library')}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>

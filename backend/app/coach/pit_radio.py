@@ -160,7 +160,9 @@ class PitRadioService:
     def __init__(self) -> None:
         self.last_tts_backend: str = ""
 
-    def _synthesize_windows_sapi_fallback(self, text: str, gender: str) -> Optional[tuple[bytes, str]]:
+    def _synthesize_windows_sapi_fallback(
+        self, text: str, gender: str, lang: str = "en"
+    ) -> Optional[tuple[bytes, str]]:
         """Offline/Quota-safe local Windows TTS fallback routed through the same GT3 radio DSP."""
         if sys.platform != "win32":
             return None
@@ -174,16 +176,17 @@ class PitRadioService:
                 tmp_path = Path(tf.name)
             b64_text = base64.b64encode(text.strip().encode("utf-8")).decode("ascii")
             want_female = "1" if gender == "female" else "0"
+            culture_prefix = "de*" if lang == "de" else "en*"
             ps_script = (
                 "Add-Type -AssemblyName System.Speech; "
                 "$s = New-Object System.Speech.Synthesis.SpeechSynthesizer; "
                 "$voices = $s.GetInstalledVoices() | Where-Object { $_.Enabled }; "
-                "$de = $voices | Where-Object { $_.VoiceInfo.Culture.Name -like 'de*' }; "
+                f"$matched = $voices | Where-Object {{ $_.VoiceInfo.Culture.Name -like '{culture_prefix}' }}; "
                 f"$wantF = ({want_female} -eq 1); "
                 "$pick = $null; "
-                "if ($de) { "
-                "  $pick = $de | Where-Object { if ($wantF) { $_.VoiceInfo.Gender -eq 'Female' } else { $_.VoiceInfo.Gender -eq 'Male' } } | Select-Object -First 1; "
-                "  if (-not $pick) { $pick = $de | Select-Object -First 1 } "
+                "if ($matched) { "
+                "  $pick = $matched | Where-Object { if ($wantF) { $_.VoiceInfo.Gender -eq 'Female' } else { $_.VoiceInfo.Gender -eq 'Male' } } | Select-Object -First 1; "
+                "  if (-not $pick) { $pick = $matched | Select-Object -First 1 } "
                 "} "
                 "if ($pick) { $s.SelectVoice($pick.VoiceInfo.Name) }; "
                 "$s.Rate = 1; "
@@ -285,11 +288,14 @@ class PitRadioService:
                 logger.warning("Gemini TTS failed with model %s (voice=%s): %s", model_name, voice, exc)
         return None
 
-    def synthesize_radio_wav(self, text: str, filename_stem: str) -> Optional[Path]:
+    def synthesize_radio_wav(
+        self, text: str, filename_stem: str, lang: Optional[str] = None
+    ) -> Optional[Path]:
         if not text.strip():
             return None
 
         st = settings.get_ai_settings()
+        eff_lang = settings.get_language(lang)
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
 
         try:
@@ -309,7 +315,7 @@ class PitRadioService:
 
             # Automatic local Windows SAPI5 fallback (e.g. if Gemini hits 429 daily TTS quota)
             if result is None:
-                result = self._synthesize_windows_sapi_fallback(text, st.tts_voice_gender)
+                result = self._synthesize_windows_sapi_fallback(text, st.tts_voice_gender, eff_lang)
                 if result is not None:
                     backend_used = "windows_fallback"
                     logger.info("Pit radio synthesized via local Windows SAPI fallback (with GT3 radio DSP).")

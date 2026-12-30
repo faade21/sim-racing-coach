@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { AlertTriangle, CheckCircle2, Gamepad2, Loader2, X } from 'lucide-react'
 import { api } from '../api'
+import { useI18n } from '../i18n'
 import type { LiveStatus } from '../types'
 
 interface SimulatorOption {
@@ -74,6 +75,7 @@ export const GameSwitcherModal: React.FC<Props> = ({
   onClose,
   onSwitched,
 }) => {
+  const { tr } = useI18n()
   const [failedLogos, setFailedLogos] = useState<Record<string, boolean>>({})
   const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [confirmDrivingGame, setConfirmDrivingGame] = useState<SimulatorOption | null>(null)
@@ -95,7 +97,7 @@ export const GameSwitcherModal: React.FC<Props> = ({
       onClose()
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      setErrorMsg(`SimHub-Wechsel fehlgeschlagen: ${msg}`)
+      setErrorMsg(tr(`SimHub-Wechsel fehlgeschlagen: ${msg}`, `SimHub game switch failed: ${msg}`))
       // Still allow user to see error cleanly without losing the modal
     } finally {
       setSwitchingId(null)
@@ -129,10 +131,13 @@ export const GameSwitcherModal: React.FC<Props> = ({
             </div>
             <div className="min-w-0">
               <h2 className="text-sm sm:text-base font-bold text-slate-100 truncate">
-                Simulator in SimHub wechseln
+                {tr('Simulator in SimHub wechseln', 'Switch Simulator in SimHub')}
               </h2>
               <p className="text-[11px] sm:text-xs text-slate-400">
-                Schaltet das aktive Spiel in SimHub um und setzt die Vorauswahl im Session-Picker.
+                {tr(
+                  'Schaltet das aktive Spiel in SimHub um und setzt die Vorauswahl im Session-Picker.',
+                  'Switches the active game in SimHub and updates the session picker filter.'
+                )}
               </p>
             </div>
           </div>
@@ -152,11 +157,16 @@ export const GameSwitcherModal: React.FC<Props> = ({
               <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
               <div>
                 <strong className="block">
-                  Dein Fahrzeug bewegt sich gerade ({(live?.speed_kmh ?? 0).toFixed(0)} km/h)!
+                  {tr(
+                    `Dein Fahrzeug bewegt sich gerade (${(live?.speed_kmh ?? 0).toFixed(0)} km/h)!`,
+                    `Your car is currently moving (${(live?.speed_kmh ?? 0).toFixed(0)} km/h)!`
+                  )}
                 </strong>
                 <span>
-                  Wirklich jetzt in SimHub auf <strong>{confirmDrivingGame.name}</strong> umschalten? Die laufende
-                  Telemetrie-Aufzeichnung wird dadurch getrennt.
+                  {tr(
+                    `Wirklich jetzt in SimHub auf ${confirmDrivingGame.name} umschalten? Die laufende Telemetrie-Aufzeichnung wird dadurch getrennt.`,
+                    `Switch SimHub to ${confirmDrivingGame.name} right now? This will interrupt the active telemetry recording.`
+                  )}
                 </span>
               </div>
             </div>
@@ -166,7 +176,7 @@ export const GameSwitcherModal: React.FC<Props> = ({
                 onClick={() => setConfirmDrivingGame(null)}
                 className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-carbon-800 border border-carbon-600 text-slate-200 hover:text-white"
               >
-                Abbrechen
+                {tr('Abbrechen', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -174,7 +184,7 @@ export const GameSwitcherModal: React.FC<Props> = ({
                 onClick={() => performSwitch(confirmDrivingGame, true)}
                 className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-400 text-carbon-950 hover:bg-amber-300 disabled:opacity-50"
               >
-                Trotzdem wechseln
+                {tr('Trotzdem wechseln', 'Switch anyway')}
               </button>
             </div>
           </div>
@@ -239,12 +249,12 @@ export const GameSwitcherModal: React.FC<Props> = ({
                       {isSimHubActive && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-500 text-carbon-950 shadow">
                           <CheckCircle2 className="w-3 h-3" />
-                          AKTIV IN SIMHUB
+                          {tr('AKTIV IN SIMHUB', 'ACTIVE IN SIMHUB')}
                         </span>
                       )}
                       {!isSimHubActive && isFilterSelected && (
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-black/75 text-cyan-200 border border-cyan-400/50 backdrop-blur">
-                          Im Picker aktiv
+                          {tr('Im Picker aktiv', 'Active in picker')}
                         </span>
                       )}
                     </div>
@@ -264,7 +274,7 @@ export const GameSwitcherModal: React.FC<Props> = ({
                   {isBusy && (
                     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500 text-carbon-950 text-xs font-bold shrink-0">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      Wechselt...
+                      {tr('Wechselt...', 'Switching...')}
                     </span>
                   )}
                 </div>
@@ -276,15 +286,17 @@ export const GameSwitcherModal: React.FC<Props> = ({
         {/* Footer Info */}
         <div className="px-4 sm:px-5 py-2.5 border-t border-carbon-800 bg-carbon-950/60 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
           <span>
-            Tipp: Im Session-Picker kannst du danach jederzeit frei nach anderen Spielen oder „Alle“ filtern, ohne SimHub
-            umzuschalten.
+            {tr(
+              'Tipp: Im Session-Picker kannst du danach jederzeit frei nach anderen Spielen oder „Alle“ filtern, ohne SimHub umzuschalten.',
+              'Tip: You can filter by other simulators or "All" inside the session picker at any time without switching SimHub.'
+            )}
           </span>
           <button
             type="button"
             onClick={onClose}
             className="px-3 py-1 rounded-lg bg-carbon-800 border border-carbon-700 text-slate-200 hover:text-white font-semibold"
           >
-            Schließen
+            {tr('Schließen', 'Close')}
           </button>
         </div>
       </div>

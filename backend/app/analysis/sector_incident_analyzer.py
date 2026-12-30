@@ -5,6 +5,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 
+from app.config import normalize_language, settings
 from app.models import LapSummary, SectorSplit, SectorSummary
 
 # Real FIA / circuit sector split fractions (end of S1, end of S2) for popular tracks.
@@ -308,18 +309,21 @@ def detect_lap_incident(
     fuel_used: Optional[float] = None,
     session_has_fuel_burn: Optional[bool] = None,
     refueled_in_lap: bool = False,
+    lang: Optional[str] = None,
 ) -> tuple[str, str, bool, bool]:
     """
     Detects pit laps, spins/stops, off-track excursions, and single-sector outliers
     directly from the 2-meter telemetry trace + sector splits.
     Returns (incident_tag, incident_detail, detected_outlap, detected_inlap).
     """
+    is_de = normalize_language(lang or settings.get_language()) == "de"
+
     if is_inlap and is_outlap:
-        return ("pit_stop", "Boxendurchfahrt (Box In/Out)", True, True)
+        return ("pit_stop", "Boxendurchfahrt (Box In/Out)" if is_de else "Pit-lane drive-through (Pit In/Out)", True, True)
     if is_inlap:
-        return ("pit_in", "Boxeneinfahrt (Inlap)", False, True)
+        return ("pit_in", "Boxeneinfahrt (Inlap)" if is_de else "Pit entry (In-lap)", False, True)
     if is_outlap:
-        return ("pit_out", "Boxenausfahrt (Outlap)", True, False)
+        return ("pit_out", "Boxenausfahrt (Outlap)" if is_de else "Pit exit (Out-lap)", True, False)
 
     # Heuristic pit-in / pit-out detection (vital for GT7 where IsInPitLane is not transmitted!)
     if df is not None and len(df) >= 50 and "speed_kmh" in df.columns and "dist_m" in df.columns:
@@ -346,9 +350,12 @@ def detect_lap_incident(
                 and session_best_sectors[2] is not None
                 and (sector_times[2] - session_best_sectors[2]) >= 8.0
             ):
+                s3_d = sector_times[2] - session_best_sectors[2]
                 return (
                     "pit_in",
-                    f"Boxenstopp / Inlap erkannt (S3 +{sector_times[2] - session_best_sectors[2]:.1f}s & Nachtanken)",
+                    f"Boxenstopp / Inlap erkannt (S3 +{s3_d:.1f}s & Nachtanken)"
+                    if is_de
+                    else f"Pit stop / in-lap detected (S3 +{s3_d:.1f}s & refueling)",
                     False,
                     True,
                 )
@@ -359,16 +366,22 @@ def detect_lap_incident(
                 and session_best_sectors[0] is not None
                 and (sector_times[0] - session_best_sectors[0]) >= 8.0
             ):
+                s1_d = sector_times[0] - session_best_sectors[0]
                 return (
                     "pit_out",
-                    f"Boxenstopp / Outlap erkannt (S1 +{sector_times[0] - session_best_sectors[0]:.1f}s & Nachtanken)",
+                    f"Boxenstopp / Outlap erkannt (S1 +{s1_d:.1f}s & Nachtanken)"
+                    if is_de
+                    else f"Pit stop / out-lap detected (S1 +{s1_d:.1f}s & refueling)",
                     True,
                     False,
                 )
             if session_median_lap_s is not None and lap_time_s >= session_median_lap_s + 8.0:
+                lap_d = lap_time_s - session_median_lap_s
                 return (
                     "pit_in",
-                    f"Boxenstopp erkannt (+{lap_time_s - session_median_lap_s:.1f}s & Nachtanken)",
+                    f"Boxenstopp erkannt (+{lap_d:.1f}s & Nachtanken)"
+                    if is_de
+                    else f"Pit stop detected (+{lap_d:.1f}s & refueling)",
                     False,
                     True,
                 )
@@ -381,7 +394,9 @@ def detect_lap_incident(
             if tail_ok and float(np.median(tail_speed[-15:])) <= 86.0:
                 return (
                     "pit_in",
-                    f"Boxeneinfahrt erkannt (Pit-Limiter ~{tail_med:.0f} km/h)",
+                    f"Boxeneinfahrt erkannt (Pit-Limiter ~{tail_med:.0f} km/h)"
+                    if is_de
+                    else f"Pit entry detected (pit limiter ~{tail_med:.0f} km/h)",
                     False,
                     True,
                 )
@@ -393,7 +408,9 @@ def detect_lap_incident(
                 if head_ok and float(np.median(head_speed[:15])) <= 86.0:
                     return (
                         "pit_out",
-                        f"Boxenausfahrt erkannt (Pit-Limiter ~{head_med:.0f} km/h)",
+                        f"Boxenausfahrt erkannt (Pit-Limiter ~{head_med:.0f} km/h)"
+                        if is_de
+                        else f"Pit exit detected (pit limiter ~{head_med:.0f} km/h)",
                         True,
                         False,
                     )
@@ -414,25 +431,35 @@ def detect_lap_incident(
                 seg_len = max(0.0, seg_end - seg_start)
                 start_frac = seg_start / total_dist
                 end_frac = seg_end / total_dist
-                dev_suffix = f", {seg_dev:.0f} m neben Strecke" if seg_dev is not None else ""
+                dev_suffix = (
+                    (f", {seg_dev:.0f} m neben Strecke" if is_de else f", {seg_dev:.0f} m off track")
+                    if seg_dev is not None
+                    else ""
+                )
                 if start_frac <= 0.15 and end_frac < 0.75:
                     return (
                         "pit_out",
-                        f"Boxenausfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})",
+                        f"Boxenausfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})"
+                        if is_de
+                        else f"Pit exit detected (pit limiter ~{seg_v:.0f} km/h over {seg_len:.0f} m{dev_suffix})",
                         True,
                         False,
                     )
                 if end_frac >= 0.85 and start_frac > 0.25:
                     return (
                         "pit_in",
-                        f"Boxeneinfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})",
+                        f"Boxeneinfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m{dev_suffix})"
+                        if is_de
+                        else f"Pit entry detected (pit limiter ~{seg_v:.0f} km/h over {seg_len:.0f} m{dev_suffix})",
                         False,
                         True,
                     )
                 mid_d = 0.5 * (seg_start + seg_end)
                 return (
                     "pit_stop",
-                    f"Boxendurchfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m bei {mid_d:.0f} m)",
+                    f"Boxendurchfahrt erkannt (Pit-Limiter ~{seg_v:.0f} km/h über {seg_len:.0f} m bei {mid_d:.0f} m)"
+                    if is_de
+                    else f"Pit drive-through detected (pit limiter ~{seg_v:.0f} km/h over {seg_len:.0f} m at {mid_d:.0f} m)",
                     True,
                     True,
                 )
@@ -455,7 +482,9 @@ def detect_lap_incident(
                 ):
                     return (
                         "pit_in",
-                        f"Boxeneinfahrt erkannt (Boxengasse ~{end_speed:.0f} km/h, {end_dev:.0f} m neben Strecke)",
+                        f"Boxeneinfahrt erkannt (Boxengasse ~{end_speed:.0f} km/h, {end_dev:.0f} m neben Strecke)"
+                        if is_de
+                        else f"Pit entry detected (pit lane ~{end_speed:.0f} km/h, {end_dev:.0f} m off track)",
                         False,
                         True,
                     )
@@ -474,7 +503,9 @@ def detect_lap_incident(
                     ):
                         return (
                             "pit_out",
-                            f"Boxenausfahrt erkannt (Boxengasse ~{start_speed:.0f} km/h, {start_dev:.0f} m neben Strecke)",
+                            f"Boxenausfahrt erkannt (Boxengasse ~{start_speed:.0f} km/h, {start_dev:.0f} m neben Strecke)"
+                            if is_de
+                            else f"Pit exit detected (pit lane ~{start_speed:.0f} km/h, {start_dev:.0f} m off track)",
                             True,
                             False,
                         )
@@ -492,7 +523,9 @@ def detect_lap_incident(
             if min_v < 26.0:
                 return (
                     "spin",
-                    f"Dreher / Beinahe-Stillstand bei {min_d:.0f} m ({min_v:.0f} km/h)",
+                    f"Dreher / Beinahe-Stillstand bei {min_d:.0f} m ({min_v:.0f} km/h)"
+                    if is_de
+                    else f"Spin / near-stop at {min_d:.0f} m ({min_v:.0f} km/h)",
                     False,
                     False,
                 )
@@ -511,7 +544,9 @@ def detect_lap_incident(
                     dev_d = float(mid_dist[dev_idx])
                     return (
                         "off_track",
-                        f"Abflug / starke Linienabweichung bei {dev_d:.0f} m ({max_dev:.0f} m neben Ideallinie)",
+                        f"Abflug / starke Linienabweichung bei {dev_d:.0f} m ({max_dev:.0f} m neben Ideallinie)"
+                        if is_de
+                        else f"Off-track / major line excursion at {dev_d:.0f} m ({max_dev:.0f} m off racing line)",
                         False,
                         False,
                     )
@@ -539,7 +574,9 @@ def detect_lap_incident(
                 if worst_d >= 2.4 and (worst_d - other_pos) >= 2.0 and other_pos <= 1.2:
                     return (
                         "sector_outlier",
-                        f"Einzel-Sektor-Ausreißer in S{worst_i + 1} (+{worst_d:.2f}s vs. Ø {other_pos:+.2f}s in anderen Sektoren)",
+                        f"Einzel-Sektor-Ausreißer in S{worst_i + 1} (+{worst_d:.2f}s vs. Ø {other_pos:+.2f}s in anderen Sektoren)"
+                        if is_de
+                        else f"Single-sector outlier in S{worst_i + 1} (+{worst_d:.2f}s vs. avg {other_pos:+.2f}s in other sectors)",
                         False,
                         False,
                     )
