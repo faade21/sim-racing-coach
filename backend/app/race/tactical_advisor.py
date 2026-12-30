@@ -1015,16 +1015,29 @@ class TacticalAdvisorService:
         eff_lang = settings.get_language(lang)
         is_de = eff_lang == "de"
         game_lbl = (state.game or state.config.preflight_game or "Sim").strip()
-        note = (
-            f"Pre-Race Sanity-Check ({game_lbl} • {track_name}): Prüfe kritisch, welcher Startreifen (soft/medium/hard/inter/wet) "
-            "für Stint 1 optimal zu Spiel, Strecke, Renndistanz, Pflichtstopps und Boxenverlust passt — übernimm den vorgewählten Reifen "
-            "NICHT blind, wenn eine andere Mischung besser ist! Gib den optimalen Stint-1-Reifen zwingend in `recommended_start_tyre` zurück "
-            "und plane passende Stint-Abfolgen (z. B. Soft → Hard Undercut, Medium → Medium, Hard → Soft Overcut, oder Durchfahren bei 0 Stopps)."
-            if is_de
-            else f"Pre-race sanity check ({game_lbl} • {track_name}): critically evaluate which starting tyre (soft/medium/hard/inter/wet) "
-            "fits game, track, race length, mandatory stops, and pit loss best — do NOT blindly accept the preselected tyre if another compound "
-            "is better! Return the optimal Stint-1 compound in `recommended_start_tyre` and build concrete stint sequences."
-        )
+        is_wet_start = state.effective_tyre_compound in ("inter", "wet")
+        if is_wet_start:
+            wet_lbl = "Full Wet (W)" if state.effective_tyre_compound == "wet" else "Inter (IM)"
+            note = (
+                f"Pre-Race Regenstart Sanity-Check ({game_lbl} • {track_name}): Der Fahrer hat explizit REGENSTART ({wet_lbl}) vorgegeben — "
+                "die Strecke ist beim Start NASS! Empfiehl NIEMALS Slicks als Startreifen, sondern prüfe `inter` vs. `wet` für Stint 1 "
+                "(zurückgeben in `recommended_start_tyre`) und plane den späteren Crossover auf Slicks bei Abtrocknen."
+                if is_de
+                else f"Pre-race wet-start sanity check ({game_lbl} • {track_name}): the driver explicitly set a WET START ({wet_lbl}) — "
+                "the track is WET at race start! NEVER recommend slicks as starting tyre; validate `inter` vs `wet` for Stint 1 "
+                "(return in `recommended_start_tyre`) and plan the later crossover to slicks when drying."
+            )
+        else:
+            note = (
+                f"Pre-Race Sanity-Check ({game_lbl} • {track_name}): Prüfe kritisch, welcher Startreifen (soft/medium/hard/inter/wet) "
+                "für Stint 1 optimal zu Spiel, Strecke, Renndistanz, Pflichtstopps und Boxenverlust passt — übernimm den vorgewählten Reifen "
+                "NICHT blind, wenn eine andere Mischung besser ist! Gib den optimalen Stint-1-Reifen zwingend in `recommended_start_tyre` zurück "
+                "und plane passende Stint-Abfolgen (z. B. Soft → Hard Undercut, Medium → Medium, Hard → Soft Overcut, oder Durchfahren bei 0 Stopps)."
+                if is_de
+                else f"Pre-race sanity check ({game_lbl} • {track_name}): critically evaluate which starting tyre (soft/medium/hard/inter/wet) "
+                "fits game, track, race length, mandatory stops, and pit loss best — do NOT blindly accept the preselected tyre if another compound "
+                "is better! Return the optimal Stint-1 compound in `recommended_start_tyre` and build concrete stint sequences."
+            )
         return self.generate_tactical_plans(state, focus_note=note, lang=eff_lang)
 
     def generate_tactical_plans(
@@ -1114,10 +1127,22 @@ class TacticalAdvisorService:
                 "wheels": [w.model_dump() for w in state.wheels],
             },
             "weather_and_crossover": {
-                "condition": state.weather_condition,
-                "track_wetness_pct": state.track_wetness_pct,
+                "condition": (
+                    ("heavy_rain" if state.effective_tyre_compound == "wet" else "wet")
+                    if (not state.simhub_connected and state.effective_tyre_compound in ("inter", "wet"))
+                    else state.weather_condition
+                ),
+                "track_wetness_pct": (
+                    (80.0 if state.effective_tyre_compound == "wet" else 48.0)
+                    if (not state.simhub_connected and state.effective_tyre_compound in ("inter", "wet"))
+                    else state.track_wetness_pct
+                ),
                 "rain_intensity_pct": state.rain_intensity_pct,
-                "wetness_source": state.wetness_source,
+                "wetness_source": (
+                    "preflight_rain_start"
+                    if (not state.simhub_connected and state.effective_tyre_compound in ("inter", "wet"))
+                    else state.wetness_source
+                ),
                 "accel_slip_avg_pct": state.accel_slip_avg_pct,
                 "active_tyre_category": state.active_tyre_category,
                 "crossover_status": state.crossover_status,
