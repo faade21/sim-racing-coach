@@ -424,18 +424,6 @@ export const RaceModeView: React.FC<Props> = ({
             </button>
           )}
 
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setShowPreflight(true)}
-              title={tr('Pre-Race Preflight erneut öffnen', 'Re-open Pre-Race Preflight')}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase tracking-wider border bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70 transition"
-            >
-              <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-              <span>Preflight</span>
-            </button>
-          )}
-
           <div className="text-xs min-w-0">
             <div className="font-bold text-slate-100 truncate">
               {state.track_name || tr('Rennmodus Standby', 'Race Mode Standby')} {state.car_model ? `• ${state.car_model}` : ''}
@@ -1328,7 +1316,7 @@ export const RaceModeView: React.FC<Props> = ({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-carbon-800 border border-carbon-600 text-slate-100 hover:border-cyan-400/70 transition"
             >
               <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400" />
-              {tr('Renn-Setup (Preflight)', 'Race Setup (Preflight)')}
+              Preflight
             </button>
           </div>
 

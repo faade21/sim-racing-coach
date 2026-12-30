@@ -576,6 +576,159 @@ def _build_deterministic_variants(
     )
 
 
+def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> TacticalPlanResponse:
+    """
+    Generates an instant Pre-Race Plan A / B / C briefing (including Stint-1 starting tyre recommendation)
+    directly from the Preflight settings before Lap 1 telemetry arrives.
+    """
+    is_de = lang == "de"
+    cfg = state.config
+    dist_mode = cfg.distance_override_mode
+    dist_val = float(cfg.distance_override_value or 0.0)
+    mandatory = int(cfg.mandatory_pit_stops or 0)
+    pit_loss = float(cfg.pit_stop_loss_s or 30.0)
+
+    # Estimate race duration in minutes (rough guide for Stint-1 tyre recommendation)
+    if dist_mode == "time_min" and dist_val > 0:
+        est_min = dist_val
+        dist_lbl = f"{int(round(dist_val))} min"
+    elif dist_mode == "laps" and dist_val > 0:
+        est_min = dist_val * 2.0
+        dist_lbl = f"{int(round(dist_val))} {'Runden' if is_de else 'laps'}"
+    else:
+        est_min = 30.0
+        dist_lbl = "Auto (Sim)"
+
+    stops_est = max(mandatory, 1 if est_min >= 45.0 else 0)
+    stint_min = est_min / (stops_est + 1)
+
+    if stint_min <= 18.0 and pit_loss < 35.0:
+        rec_tyre_de, rec_tyre_en = "Soft (RS)", "Soft (RS)"
+        b_tyre_de, b_tyre_en = "Medium (RM)", "Medium (RM)"
+        c_tyre_de, c_tyre_en = "Hard (RH)", "Hard (RH)"
+    elif stint_min >= 40.0 or (stint_min >= 32.0 and pit_loss >= 35.0):
+        rec_tyre_de, rec_tyre_en = "Hard (RH)", "Hard (RH)"
+        b_tyre_de, b_tyre_en = "Medium (RM)", "Medium (RM)"
+        c_tyre_de, c_tyre_en = "Soft (RS)", "Soft (RS)"
+    else:
+        rec_tyre_de, rec_tyre_en = "Medium (RM)", "Medium (RM)"
+        b_tyre_de, b_tyre_en = "Soft (RS)", "Soft (RS)"
+        c_tyre_de, c_tyre_en = "Hard (RH)", "Hard (RH)"
+
+    pit_win_a = (
+        ("Rennmitte" if is_de else "Mid-race")
+        if stops_est >= 1
+        else ("Kein Stopp geplant" if is_de else "No stop planned")
+    )
+    pit_win_b = (
+        ("Frühes Fenster (Undercut)" if is_de else "Early window (Undercut)")
+        if stops_est >= 1
+        else ("Optionaler Spät-Stopp" if is_de else "Optional late stop")
+    )
+    pit_win_c = (
+        ("Spätes Fenster (Overcut / Wetter)" if is_de else "Late window (Overcut / Weather)")
+        if stops_est >= 1
+        else ("Durchfahren / FCY nutzen" if is_de else "Run long / use FCY")
+    )
+
+    if is_de:
+        variants = [
+            StrategyVariant(
+                plan_code="Plan A",
+                title=f"Ausgewogene Basis-Strategie ({rec_tyre_de})",
+                recommended=True,
+                risk_level="Niedrig",
+                pit_window=pit_win_a,
+                refuel_l=0.0,
+                tyre_action=f"Stint 1: {rec_tyre_de} (empfohlen für {dist_lbl})",
+                rationale=(
+                    f"Optimale Balance aus Pace und Haltbarkeit für {dist_lbl} bei {pit_loss:.0f} s Boxenverlust. "
+                    "Ab Runde 2 werden Spritverbrauch und exaktes Boxenfenster live nachgerechnet."
+                ),
+                trigger_condition="Standard-Startplan bei stabilen Bedingungen.",
+            ),
+            StrategyVariant(
+                plan_code="Plan B",
+                title=f"Offensiver Start & Undercut ({b_tyre_de})",
+                recommended=False,
+                risk_level="Mittel",
+                pit_window=pit_win_b,
+                refuel_l=0.0,
+                tyre_action=f"Stint 1: {b_tyre_de} für maximale Start-Pace",
+                rationale=(
+                    "Aggressiver Einstieg, um früh Plätze gutzumachen oder im Verkehr per Undercut freie Fahrt zu gewinnen."
+                ),
+                trigger_condition="Wenn du von hinten startest oder früh Track-Position brauchst.",
+            ),
+            StrategyVariant(
+                plan_code="Plan C",
+                title=f"Langer Stint & Wetter-/FCY-Option ({c_tyre_de})",
+                recommended=False,
+                risk_level="Niedrig",
+                pit_window=pit_win_c,
+                refuel_l=0.0,
+                tyre_action=f"Stint 1: {c_tyre_de} für maximale Stint-Flexibilität",
+                rationale=(
+                    "Hält den ersten Stint lange offen, um bei Regen-Crossover oder Safety Car / FCY taktisch flexibel zu reagieren."
+                ),
+                trigger_condition="Bei unsicherem Wetter oder hohem Boxenverlust.",
+            ),
+        ]
+        return TacticalPlanResponse(
+            situation_summary=f"Pre-Race Briefing ({dist_lbl} • Boxenverlust {pit_loss:.0f} s • Pflichtstopps: {mandatory}).",
+            recommended_plan="Plan A",
+            radio_summary=f"Pre-Race bereit: Für {dist_lbl} empfehle ich Start auf {rec_tyre_de} (Plan A). Exakte Sprit- & Stopp-Zahlen folgen ab Runde 2.",
+            variants=variants,
+            model_used="pre-race-briefing",
+        )
+
+    variants = [
+        StrategyVariant(
+            plan_code="Plan A",
+            title=f"Balanced Baseline Strategy ({rec_tyre_en})",
+            recommended=True,
+            risk_level="Low",
+            pit_window=pit_win_a,
+            refuel_l=0.0,
+            tyre_action=f"Stint 1: {rec_tyre_en} (recommended for {dist_lbl})",
+            rationale=(
+                f"Best balance of pace and durability for {dist_lbl} with {pit_loss:.0f}s pit loss. "
+                "Exact fuel burn and pit windows will refine automatically from Lap 2."
+            ),
+            trigger_condition="Default baseline plan in stable conditions.",
+        ),
+        StrategyVariant(
+            plan_code="Plan B",
+            title=f"Aggressive Start & Undercut ({b_tyre_en})",
+            recommended=False,
+            risk_level="Medium",
+            pit_window=pit_win_b,
+            refuel_l=0.0,
+            tyre_action=f"Stint 1: {b_tyre_en} for maximum opening pace",
+            rationale="Push hard from the start to gain early track position or undercut traffic.",
+            trigger_condition="Starting mid-pack or needing clean air early.",
+        ),
+        StrategyVariant(
+            plan_code="Plan C",
+            title=f"Long Stint & Weather/FCY Flex ({c_tyre_en})",
+            recommended=False,
+            risk_level="Low",
+            pit_window=pit_win_c,
+            refuel_l=0.0,
+            tyre_action=f"Stint 1: {c_tyre_en} for maximum stint flexibility",
+            rationale="Extends the opening stint to react cleanly to rain crossovers or FCY/Safety Cars.",
+            trigger_condition="Uncertain weather or high pit stop loss.",
+        ),
+    ]
+    return TacticalPlanResponse(
+        situation_summary=f"Pre-Race Briefing ({dist_lbl} • Pit loss {pit_loss:.0f}s • Mandatory stops: {mandatory}).",
+        recommended_plan="Plan A",
+        radio_summary=f"Pre-race ready: for {dist_lbl} I recommend starting on {rec_tyre_en} (Plan A). Exact fuel and pit windows update from Lap 2.",
+        variants=variants,
+        model_used="pre-race-briefing",
+    )
+
+
 class TacticalAdvisorService:
     """
     Chief Race Strategist powered by Gemini (with deterministic physics ground truth).
@@ -594,6 +747,15 @@ class TacticalAdvisorService:
     ) -> TacticalPlanResponse:
         eff_lang = settings.get_language(lang)
         is_de = eff_lang == "de"
+
+        if (
+            not state.simhub_connected
+            and not state.is_simulated_demo
+            and state.fuel_per_lap_l <= 0.05
+            and not focus_note.strip()
+        ):
+            return _build_pre_race_briefing(state, lang=eff_lang)
+
         default_q = (
             "Erstelle die optimale Strategie sowie 2 sinnvolle Alternativen (Plan A, B, C)."
             if is_de

@@ -1271,12 +1271,13 @@ def build_api_router(
             "tyre_compound_override",
         }
         has_live_or_demo_data = (
-            st.fuel_l > 0.0
+            st.active_mode == "race"
+            or st.fuel_l > 0.0
             or st.simhub_connected
             or st.is_simulated_demo
             or st.latest_tactical_plan is not None
         )
-        if (updates.keys() & strategy_fields) and has_live_or_demo_data:
+        if ((updates.keys() & strategy_fields) or updates.get("mode") == "race") and has_live_or_demo_data:
             try:
                 plan = await asyncio.to_thread(
                     tactical_advisor.generate_tactical_plans,

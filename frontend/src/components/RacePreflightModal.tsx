@@ -329,16 +329,50 @@ export const RacePreflightModal: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Step 3: Start Tyre (GT7) — exact same round motorsport rings as RaceModeView */}
-          {isGt7 && (
-            <div className="space-y-2">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-                {tr('3. Startreifen (GT7)', '3. Starting Tyre (GT7)')}
+          {/* Step 3: Start Tyre (GT7) — exact same round motorsport rings as RaceModeView + Stint-1 recommendation */}
+          {isGt7 && (() => {
+            const estMin =
+              distMode === 'time_min' && distValue > 0
+                ? distValue
+                : distMode === 'laps' && distValue > 0
+                  ? distValue * 2.0
+                  : 30
+            const stopsEst = Math.max(mandatoryStops, estMin >= 45 ? 1 : 0)
+            const stintMin = estMin / (stopsEst + 1)
+            const recKey: TyreCompoundKey =
+              stintMin <= 18 && pitLoss < 35
+                ? 'soft'
+                : stintMin >= 40 || (stintMin >= 32 && pitLoss >= 35)
+                  ? 'hard'
+                  : 'medium'
+            const recLabel =
+              recKey === 'soft'
+                ? 'Soft (RS)'
+                : recKey === 'hard'
+                  ? 'Hard (RH)'
+                  : 'Medium (RM)'
+            const distDesc =
+              distMode === 'time_min' && distValue > 0
+                ? `${distValue} min`
+                : distMode === 'laps' && distValue > 0
+                  ? `${distValue} ${tr('R', 'L')}`
+                  : 'Auto'
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+                    {tr('3. Startreifen (GT7)', '3. Starting Tyre (GT7)')}
+                  </div>
+                  <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
+                    {tr('Empfehlung Stint 1', 'Stint 1 Rec')} ({distDesc}):{' '}
+                    <strong className="text-emerald-300">{recLabel}</strong>
+                  </div>
+                </div>
+                <TyreCompoundSelector value={startTyre} onChange={setStartTyre} />
               </div>
-              <TyreCompoundSelector value={startTyre} onChange={setStartTyre} />
-            </div>
-          )}
+            )
+          })()}
 
           {/* Step 4: Pit Rules & Fuel Reserve */}
           <div className="bg-carbon-950 border border-carbon-800 rounded-xl p-3.5 space-y-3">

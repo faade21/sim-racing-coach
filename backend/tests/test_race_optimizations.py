@@ -811,6 +811,8 @@ def test_spa_dry_baseline_rain_cooling_and_dynamic_dry_compound_recommendation(t
         current_lap=14,
         completed_laps=13,
         total_laps=23,
+        remaining_laps=10,
+        session_time_left_s=0.0,
         speed_kmh=150.0,
         tyre_temp_fl=88.0,
         tyre_temp_fr=88.0,
@@ -830,6 +832,8 @@ def test_spa_dry_baseline_rain_cooling_and_dynamic_dry_compound_recommendation(t
         current_lap=21,
         completed_laps=20,
         total_laps=23,
+        remaining_laps=3,
+        session_time_left_s=0.0,
         speed_kmh=150.0,
         tyre_temp_fl=88.0,
         tyre_temp_fr=88.0,
@@ -867,5 +871,48 @@ def test_driver_selectable_tactical_plan_a_b_c_and_auto_toggle(tmp_path: Path, m
         body2 = r2.json()
         assert body2["state"]["selected_plan_code"] == ""
         assert body2["state"]["selected_plan_title"] == ""
+
+
+def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_manual(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        # 1. Saving Preflight in Standby immediately populates Plan A / B / C with Stint-1 tyre recommendation
+        r = client.put(
+            "/api/race/config",
+            json={
+                "mode": "race",
+                "distance_override_mode": "time_min",
+                "distance_override_value": 60,
+                "mandatory_pit_stops": 1,
+                "pit_stop_loss_s": 30,
+            },
+        )
+        assert r.status_code == 200
+        st = r.json()
+        plan = st["latest_tactical_plan"]
+        assert plan is not None
+        assert plan["model_used"] == "pre-race-briefing"
+        assert len(plan["variants"]) == 3
+        assert "Medium (RM)" in plan["variants"][0]["tyre_action"]
+
+    # 2. Live game laps (e.g. GT7 7-lap race) automatically beat a stale manual Preflight override!
+    eng = RaceStrategyEngine()
+    eng.update_config(RaceConfigUpdate(mode="race", distance_override_mode="laps", distance_override_value=15))
+    eng.process_live_frame(
+        _make_race_frame(
+            game="GranTurismo7",
+            current_lap=1,
+            total_laps=7,
+            remaining_laps=7,
+            session_time_left_s=0.0,
+            speed_kmh=150.0,
+        )
+    )
+    st_live = eng.get_state(lang="de")
+    assert st_live.distance_source == "simhub_laps"
+    assert st_live.laps_remaining_in_race == 7.0
+
 
 

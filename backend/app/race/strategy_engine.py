@@ -2114,6 +2114,7 @@ class RaceStrategyEngine:
         self._alert_cooldowns.clear()
         if flag_yellow or flag_blue or flag_fcy or scenario == "rain_crossover":
             alert = self.process_live_frame(frame)
+            self._is_demo = True
             if alert:
                 return alert
         state = self.get_state(lang=lang)
@@ -2170,9 +2171,15 @@ class RaceStrategyEngine:
             else (f.last_lap_time_s if f.last_lap_time_s > 20.0 else (f.best_lap_time_s if f.best_lap_time_s > 20.0 else 120.0))
         )
 
-        # Estimate remaining race laps
+        # Estimate remaining race laps (live game truth wins over stale manual fallback in real races!)
         laps_rem: Optional[float] = None
-        if self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
+        if not self._is_demo and f.session_time_left_s > 1.0:
+            laps_rem = max(1.0, float(math.ceil(f.session_time_left_s / max(avg_lap_s, 30.0))))
+        elif not self._is_demo and f.remaining_laps > 0:
+            laps_rem = max(1.0, float(f.remaining_laps))
+        elif not self._is_demo and f.total_laps > 0 and f.current_lap > 0:
+            laps_rem = max(1.0, float(f.total_laps - f.current_lap + 1))
+        elif self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
             rem_s = max(0.0, self.config.distance_override_value * 60.0 - max(0.0, now - self._manual_start_mono))
             laps_rem = max(1.0, float(math.ceil(rem_s / max(avg_lap_s, 30.0))))
         elif self.config.distance_override_mode == "laps" and self.config.distance_override_value > 0:
@@ -2542,10 +2549,18 @@ class RaceStrategyEngine:
 
         fuel_laps_rem = (effective_fuel / fuel_per_lap) if (fuel_per_lap > 0.05 and effective_fuel > 0.05) else 0.0
 
-        # Determine remaining race laps automatically from SimHub (or optional manual override)
+        # Determine remaining race laps: in real races, live game truth (simhub_time / simhub_laps)
+        # ALWAYS takes precedence so a forgotten Preflight override never corrupts a lap race;
+        # manual time/laps cleanly act as fallback when the game omits race length (e.g. GT7 timed races).
         laps_rem_race: Optional[float] = None
         dist_source = "unknown"
-        if self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
+        if not self._is_demo and f.session_time_left_s > 1.0:
+            laps_rem_race = math.ceil(f.session_time_left_s / max(avg_lap_s, 30.0))
+            dist_source = "simhub_time"
+        elif not self._is_demo and f.remaining_laps > 0:
+            laps_rem_race = float(f.remaining_laps)
+            dist_source = "simhub_laps"
+        elif self.config.distance_override_mode == "time_min" and self.config.distance_override_value > 0:
             elapsed = max(0.0, now - self._manual_start_mono)
             rem_s = max(0.0, self.config.distance_override_value * 60.0 - elapsed)
             laps_rem_race = math.ceil(rem_s / max(avg_lap_s, 30.0))
