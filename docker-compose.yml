@@ -1,8 +1,8 @@
 services:
   sim-racing-coach:
-    # Pull prebuilt multi-arch image from GitHub Container Registry (ghcr.io)
+    # Public Alpha / Beta channel (switch to :latest once stable v1.0.0 is released)
     # or run `docker compose up -d --build` to build locally from source.
-    image: ghcr.io/faade21/sim-racing-coach:latest
+    image: ghcr.io/faade21/sim-racing-coach:beta
     build:
       context: .
       dockerfile: Dockerfile

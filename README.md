@@ -60,14 +60,14 @@ Your personal **AI Race Engineer, Telemetry Analyst, and Live Pitwall Strategist
 ### Option A: Docker on Homeserver / NAS (Recommended for 24/7 & GT7)
 
 Pre-built `linux/amd64` images are published automatically to GitHub Container Registry (`ghcr.io`):
-- **`:latest`** — tested, stable releases (recommended).
-- **`:beta`** — preview builds from the `dev` branch.
+- **`:beta`** *(current Public Alpha)* — latest preview builds (`v1.0.0-alpha.x` / `dev`).
+- **`:latest`** — stable releases (available starting with final `v1.0.0`).
 
 1. Create a `docker-compose.yml` (see [docker-compose.yml](docker-compose.yml)):
    ```yaml
    services:
      sim-racing-coach:
-       image: ghcr.io/faade21/sim-racing-coach:latest
+       image: ghcr.io/faade21/sim-racing-coach:beta
        container_name: sim-racing-coach
        restart: unless-stopped
        network_mode: host
