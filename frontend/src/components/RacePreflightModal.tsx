@@ -74,6 +74,7 @@ export const RacePreflightModal: React.FC<Props> = ({
 }) => {
   const { tr } = useI18n()
   const wasOpenRef = useRef(false)
+  const tyreManuallyPickedRef = useRef(false)
 
   const [selectedSim, setSelectedSim] = useState<SimId>(() => normalizeSimId(activeGame))
   const [distMode, setDistMode] = useState<'auto' | 'time_min' | 'laps'>(config.distance_override_mode || 'auto')
@@ -107,6 +108,7 @@ export const RacePreflightModal: React.FC<Props> = ({
       setTrackLengthM(config.preflight_track_length_m || 0)
       setTrackQuery('')
       setChosenPlanCode(selectedPlanCode || '')
+      tyreManuallyPickedRef.current = false
       api
         .listRaceTracks()
         .then((res) => {
@@ -234,6 +236,17 @@ export const RacePreflightModal: React.FC<Props> = ({
       },
     ]
   }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, tr])
+
+  // Keep GT7 starting tyre live-synced when race parameters (laps/time/stops/pit loss) change,
+  // unless the driver explicitly picked a manual tyre override (e.g. IM/W for wet start).
+  useEffect(() => {
+    if (!open || !isGt7 || tyreManuallyPickedRef.current) return
+    if (startTyre === 'inter' || startTyre === 'wet') return
+    const activePlan = preflightPlans.find((p) => p.code === chosenPlanCode) || preflightPlans[0]
+    if (activePlan && startTyre !== activePlan.startTyre) {
+      setStartTyre(activePlan.startTyre)
+    }
+  }, [open, isGt7, preflightPlans, chosenPlanCode, startTyre])
 
   if (!open) return null
 
@@ -659,6 +672,7 @@ export const RacePreflightModal: React.FC<Props> = ({
                         setChosenPlanCode('')
                       } else {
                         setChosenPlanCode(p.code)
+                        tyreManuallyPickedRef.current = false
                         if (isGt7 && startTyre !== 'inter' && startTyre !== 'wet') {
                           setStartTyre(p.startTyre)
                         }
@@ -717,7 +731,13 @@ export const RacePreflightModal: React.FC<Props> = ({
                     <strong className="text-emerald-300">{recLabel}</strong>
                   </div>
                 </div>
-                <TyreCompoundSelector value={startTyre} onChange={setStartTyre} />
+                <TyreCompoundSelector
+                  value={startTyre}
+                  onChange={(next) => {
+                    tyreManuallyPickedRef.current = true
+                    setStartTyre(next)
+                  }}
+                />
               </div>
             )
           })()}

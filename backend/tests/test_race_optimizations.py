@@ -928,6 +928,8 @@ def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_m
         assert r_soft.status_code == 200
         st_soft_plan = r_soft.json()
         assert st_soft_plan["track_name"] == "Circuit de Spa-Francorchamps"
+        assert st_soft_plan["effective_tyre_compound"] == "soft"
+        assert st_soft_plan["active_tyre_category"] == "slick"
         assert "Soft (RS) → Hard (RH)" in st_soft_plan["latest_tactical_plan"]["variants"][0]["title"]
 
         # Choosing Hard (RH) generates Hard -> Soft late overcut as Plan A!

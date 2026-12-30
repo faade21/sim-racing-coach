@@ -2512,12 +2512,22 @@ class RaceStrategyEngine:
         )
 
         if f is None:
+            eff_compound_key, assumed_on_pit = self._resolve_effective_compound_key()
+            standby_tyre_cat: Literal["slick", "inter", "wet", "unknown"] = (
+                "slick"
+                if eff_compound_key in ("hard", "medium", "soft", "slick")
+                else ("inter" if eff_compound_key == "inter" else ("wet" if eff_compound_key == "wet" else "unknown"))
+            )
             return RaceStrategyState(
                 active_mode=active_mode,
                 config=self.config,
                 simhub_connected=False,
                 is_simulated_demo=False,
                 track_name=self.config.preflight_track_name or "",
+                tyre_compound=_TYRE_COMPOUND_LABELS.get(eff_compound_key, ""),
+                active_tyre_category=standby_tyre_cat,
+                effective_tyre_compound=eff_compound_key,
+                tyre_compound_assumed_on_pit=assumed_on_pit,
                 pit_recommendation="Warte auf Telemetriedaten..." if is_de else "Waiting for telemetry data...",
                 tyre_recommendation="Reifendaten werden gesammelt..." if is_de else "Collecting tyre data...",
                 race_finished=self._race_finish_announced,
