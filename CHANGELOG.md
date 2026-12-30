@@ -68,5 +68,6 @@ First public alpha milestone consolidating the native Gran Turismo 7 UDP engine,
 - Blocked random AI showroom image generation and hid cached placeholders for unresolved numeric GT7 car IDs.
 - Removed the hardcoded `driver` username prefill in the login dialog in favor of remembering the last signed-in user.
 
-[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.1...dev
+[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.2...dev
+[1.0.0-alpha.2]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.1...v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/faade21/sim-racing-coach/releases/tag/v1.0.0-alpha.1
