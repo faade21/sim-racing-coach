@@ -148,67 +148,41 @@ export const RacePreflightModal: React.FC<Props> = ({
           ? 'hard'
           : 'medium'
 
-    if (isGt7 && (startTyre === 'inter' || startTyre === 'wet')) {
-      const sLbl = startTyre === 'inter' ? 'Inter (IM)' : 'Wet (W)'
+    if (autoRec === 'soft') {
       return [
         {
           code: 'Plan A',
           recommended: true,
-          title: tr(`Regen-Start (${sLbl} → Slicks)`, `Wet Start (${sLbl} → Slicks)`),
-          window: tr('Bei Crossover (~15% Nässe)', 'At crossover (~15% wet)'),
-          stint: `${sLbl} → RM / RS`,
+          startTyre: 'soft' as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr('Sprint-Attacke: Soft → Medium', 'Sprint Attack: Soft → Medium') : tr('Soft-Sprint durchfahren', 'Soft Sprint Non-Stop'),
+          window: stopsEst >= 1 ? tr(`~Min ${midMin}`, `~min ${midMin}`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 2 ? 'RS → RS → RM' : stopsEst === 1 ? 'RS → RM' : 'RS',
         },
         {
           code: 'Plan B',
           recommended: false,
-          title: tr(`Durchgehend Nass (${sLbl})`, `Stay Wet (${sLbl})`),
-          window: stopsEst >= 1 ? tr('Rennmitte / Tankfenster', 'Mid-race / fuel window') : tr('Kein Stopp', 'No stop'),
-          stint: `${sLbl} → ${sLbl}`,
+          startTyre: 'medium' as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr('Ausgewogen: Medium → Soft', 'Balanced: Medium → Soft') : tr('Medium konstant', 'Consistent Medium'),
+          window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 1 ? 'RM → RS' : 'RM',
         },
         {
           code: 'Plan C',
           recommended: false,
-          title: tr('Früher Risiko-Undercut Slicks', 'Early Slick Undercut'),
-          window: tr('Erste trockene Linie', 'First drying line'),
-          stint: `${sLbl} → RS / RM`,
+          startTyre: 'hard' as TyreCompoundKey,
+          title: tr('Langer Stint / Wetter-Flex', 'Long Stint / Weather Flex'),
+          window: stopsEst >= 1 ? tr('Spät / FCY', 'Late / FCY') : tr('FCY / Wetter', 'FCY / weather'),
+          stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
         },
       ]
     }
 
-    const effStart =
-      isGt7 && (startTyre === 'soft' || startTyre === 'medium' || startTyre === 'hard') ? startTyre : autoRec
-
-    if (effStart === 'soft') {
+    if (autoRec === 'hard') {
       return [
         {
           code: 'Plan A',
           recommended: true,
-          title: stopsEst >= 1 ? tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard') : tr('Soft-Sprint durchfahren', 'Soft Sprint Non-Stop'),
-          window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Kein Stopp', 'No stop'),
-          stint: stopsEst >= 1 ? 'RS → RH' : 'RS',
-        },
-        {
-          code: 'Plan B',
-          recommended: false,
-          title: tr('2-Stopp-Attacke: Soft → Med → Soft', '2-Stop Attack: Soft → Med → Soft'),
-          window: tr(`~Min ${earlyMin} & ~Min ${lateMin}`, `~min ${earlyMin} & ~min ${lateMin}`),
-          stint: 'RS → RM → RS',
-        },
-        {
-          code: 'Plan C',
-          recommended: false,
-          title: tr('Ausgewogen / Wetter-Flex', 'Balanced / Weather Flex'),
-          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('FCY / Wetter', 'FCY / weather'),
-          stint: stopsEst >= 1 ? 'RS → RM' : 'RS + Fuel-Save',
-        },
-      ]
-    }
-
-    if (effStart === 'hard') {
-      return [
-        {
-          code: 'Plan A',
-          recommended: true,
+          startTyre: 'hard' as TyreCompoundKey,
           title: stopsEst >= 1 ? tr('Langer Overcut: Hard → Soft', 'Long Overcut: Hard → Soft') : tr('Hard-Durchfahrt', 'Hard Non-Stop'),
           window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('Kein Stopp', 'No stop'),
           stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
@@ -216,27 +190,28 @@ export const RacePreflightModal: React.FC<Props> = ({
         {
           code: 'Plan B',
           recommended: false,
-          title: tr('Konservativ: Hard → Medium', 'Consistent: Hard → Medium'),
-          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Nur bei FCY', 'FCY only'),
-          stint: stopsEst >= 1 ? 'RH → RM' : 'RH',
+          startTyre: 'medium' as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr('Ausgewogen: Medium → Medium', 'Balanced: Medium → Medium') : tr('Medium + Fuel-Save', 'Medium + Fuel Save'),
+          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 1 ? 'RM → RM' : 'RM',
         },
         {
           code: 'Plan C',
           recommended: false,
-          title: tr('Wetter- & FCY-Stretch', 'Weather & FCY Stretch'),
-          window: tr('So spät wie möglich', 'As late as possible'),
-          stint: 'RH → IM / RS',
+          startTyre: 'soft' as TyreCompoundKey,
+          title: tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard'),
+          window: tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`),
+          stint: 'RS → RH',
         },
       ]
     }
 
     const seqA = stopsEst === 1 ? 'RM → RM' : stopsEst >= 2 ? 'RM → RS → RM' : 'RM'
-    const seqB = startTyre === 'auto' && stopsEst >= 1 ? 'RS → RH' : 'RM → RS'
-    const seqC = startTyre === 'auto' && stopsEst >= 1 ? 'RH → RS' : 'RM → RH'
     return [
       {
         code: 'Plan A',
         recommended: true,
+        startTyre: 'medium' as TyreCompoundKey,
         title: tr(`Ausgewogen: ${seqA}`, `Balanced: ${seqA}`),
         window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
         stint: `${seqA} (~${Math.round(stintMin)}m/Stint)`,
@@ -244,19 +219,21 @@ export const RacePreflightModal: React.FC<Props> = ({
       {
         code: 'Plan B',
         recommended: false,
-        title: tr(`Aggressiver Undercut: ${seqB}`, `Aggressive Undercut: ${seqB}`),
-        window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Spät-Stopp', 'Late stop'),
-        stint: seqB,
+        startTyre: 'soft' as TyreCompoundKey,
+        title: stopsEst >= 1 ? tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard') : tr('Soft-Attacke', 'Soft Attack'),
+        window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Kein Stopp', 'No stop'),
+        stint: stopsEst >= 1 ? 'RS → RH' : 'RS',
       },
       {
         code: 'Plan C',
         recommended: false,
-        title: tr(`Langer Overcut / Wetter: ${seqC}`, `Long Overcut / Weather: ${seqC}`),
+        startTyre: 'hard' as TyreCompoundKey,
+        title: stopsEst >= 1 ? tr('Langer Overcut: Hard → Soft', 'Long Overcut: Hard → Soft') : tr('Hard / Wetter-Flex', 'Hard / Weather Flex'),
         window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('FCY / Wetter', 'FCY / weather'),
-        stint: seqC,
+        stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
       },
     ]
-  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, startTyre, isGt7, tr])
+  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, tr])
 
   if (!open) return null
 
@@ -590,61 +567,11 @@ export const RacePreflightModal: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Step 3: Start Tyre (GT7) — exact same round motorsport rings as RaceModeView + Stint-1 recommendation */}
-          {isGt7 && (() => {
-            const estLapMin = trackLengthM > 300 ? Math.max(1.0, Math.min(3.2, trackLengthM / 2900)) : 2.0
-            const estMin =
-              distMode === 'time_min' && distValue > 0
-                ? distValue
-                : distMode === 'laps' && distValue > 0
-                  ? distValue * estLapMin
-                  : 30
-            const minFuelStops = estMin >= 110 ? 2 : estMin >= 55 ? 1 : 0
-            const stopsEst = Math.max(mandatoryStops, minFuelStops)
-            const stintMin = estMin / (stopsEst + 1)
-            const recKey: TyreCompoundKey =
-              stintMin <= 22 && pitLoss < 40
-                ? 'soft'
-                : stintMin > 36 || (stintMin > 30 && pitLoss >= 38)
-                  ? 'hard'
-                  : 'medium'
-            const recLabel =
-              recKey === 'soft'
-                ? 'Soft (RS)'
-                : recKey === 'hard'
-                  ? 'Hard (RH)'
-                  : 'Medium (RM)'
-            const distDesc =
-              distMode === 'time_min' && distValue > 0
-                ? `${distValue} min`
-                : distMode === 'laps' && distValue > 0
-                  ? `${distValue} ${tr('R', 'L')}`
-                  : 'Auto'
-            const stintDesc = `~${Math.round(stintMin)} min/Stint`
-            return (
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                    <Wrench className="w-3.5 h-3.5 text-cyan-400" />
-                    {tr('3. Startreifen (GT7)', '3. Starting Tyre (GT7)')}
-                  </div>
-                  <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
-                    {tr('Empfehlung Stint 1', 'Stint 1 Rec')} ({distDesc} · {stintDesc}):{' '}
-                    <strong className="text-emerald-300">{recLabel}</strong>
-                  </div>
-                </div>
-                <TyreCompoundSelector value={startTyre} onChange={setStartTyre} />
-              </div>
-            )
-          })()}
-
-          {/* Step 4: Pit Rules & Fuel Reserve */}
+          {/* Step 2b: Pit Rules & Fuel Reserve (grouped right after Distance = all Race Parameters first!) */}
           <div className="bg-carbon-950 border border-carbon-800 rounded-xl p-3.5 space-y-3">
             <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
               <Fuel className="w-3.5 h-3.5 text-cyan-400" />
-              {isGt7
-                ? tr('4. Boxenstopp-Regeln & Sprit-Reserve', '4. Pit Rules & Fuel Margin')
-                : tr('3. Boxenstopp-Regeln & Sprit-Reserve', '3. Pit Rules & Fuel Margin')}
+              {tr('2b. Boxenstopp-Regeln & Sprit-Reserve', '2b. Pit Rules & Fuel Margin')}
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -707,14 +634,12 @@ export const RacePreflightModal: React.FC<Props> = ({
             )}
           </div>
 
-          {/* Step 5: Strategy Selection directly inside Preflight */}
+          {/* Step 3: Strategy Selection (auto-selects matching GT7 starting tyre in Step 4!) */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                 <Flag className="w-3.5 h-3.5 text-cyan-400" />
-                {isGt7
-                  ? tr('5. Start-Strategie wählen (optional)', '5. Select Starting Strategy (optional)')
-                  : tr('4. Start-Strategie wählen (optional)', '4. Select Starting Strategy (optional)')}
+                {tr('3. Strategie wählen', '3. Select Strategy')}
               </div>
               <span className="text-[10px] text-slate-500">
                 {chosenPlanCode
@@ -729,7 +654,16 @@ export const RacePreflightModal: React.FC<Props> = ({
                   <button
                     key={p.code}
                     type="button"
-                    onClick={() => setChosenPlanCode((prev) => (prev === p.code ? '' : p.code))}
+                    onClick={() => {
+                      if (chosenPlanCode === p.code) {
+                        setChosenPlanCode('')
+                      } else {
+                        setChosenPlanCode(p.code)
+                        if (isGt7 && startTyre !== 'inter' && startTyre !== 'wet') {
+                          setStartTyre(p.startTyre)
+                        }
+                      }
+                    }}
                     className={`text-left p-2.5 rounded-lg border transition flex flex-col justify-between gap-1.5 ${
                       isSelected
                         ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
@@ -760,6 +694,33 @@ export const RacePreflightModal: React.FC<Props> = ({
               })}
             </div>
           </div>
+
+          {/* Step 4: Start Tyre (GT7) — pre-selected by chosen strategy, freely overridable (e.g. IM / W for rain!) */}
+          {isGt7 && (() => {
+            const activePlan = preflightPlans.find((p) => p.code === chosenPlanCode) || preflightPlans[0]
+            const recKey = activePlan.startTyre
+            const recLabel =
+              recKey === 'soft'
+                ? 'Soft (RS)'
+                : recKey === 'hard'
+                  ? 'Hard (RH)'
+                  : 'Medium (RM)'
+            return (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                    <Wrench className="w-3.5 h-3.5 text-cyan-400" />
+                    {tr('4. Startreifen (GT7)', '4. Starting Tyre (GT7)')}
+                  </div>
+                  <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
+                    {tr(`Passend zu ${activePlan.code}`, `For ${activePlan.code}`)}:{' '}
+                    <strong className="text-emerald-300">{recLabel}</strong>
+                  </div>
+                </div>
+                <TyreCompoundSelector value={startTyre} onChange={setStartTyre} />
+              </div>
+            )
+          })()}
         </div>
 
         {/* Footer — ONE clear Primary Action Button + neutral Secondary Skip */}
