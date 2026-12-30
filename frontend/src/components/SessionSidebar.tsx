@@ -673,6 +673,102 @@ export const SessionSidebar: React.FC<Props> = ({
           </button>
         </div>
 
+        {/* Prominent Active Reference Banner (shown when Library, Manual, or All-Time PB is active — no driver name) */}
+        {(() => {
+          const activeLibRef =
+            referenceLapId !== null
+              ? importedReferences.find((r) => r.lap_id === referenceLapId) || null
+              : null
+          const activeSessionRef =
+            referenceLapId !== null && !activeLibRef
+              ? laps.find((l) => l.id === referenceLapId) || null
+              : null
+          const showBanner = Boolean(activeLibRef || activeSessionRef || referenceMode === 'all_time_best')
+          if (!showBanner) return null
+
+          const fmtRefDate = (iso?: string | null) => {
+            if (!iso) return '—'
+            const d = new Date(iso)
+            if (Number.isNaN(d.getTime())) return '—'
+            return d.toLocaleString(locale, {
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+              hour: '2-digit',
+              minute: '2-digit',
+            })
+          }
+
+          const badgeText = activeLibRef
+            ? tr('BIBLIOTHEK', 'LIBRARY')
+            : activeSessionRef
+              ? tr(`RUNDE #${activeSessionRef.lap_number}`, `LAP #${activeSessionRef.lap_number}`)
+              : 'ALL-TIME PB'
+
+          const lapTimeStr = activeLibRef
+            ? formatLapTime(activeLibRef.lap_time_s)
+            : activeSessionRef
+              ? formatLapTime(activeSessionRef.lap_time_s)
+              : tr('Beste Runde (Auto)', 'Fastest Lap (Auto)')
+
+          const dateStr = activeLibRef
+            ? fmtRefDate(activeLibRef.created_at)
+            : activeSessionRef
+              ? fmtRefDate(activeSessionRef.created_at)
+              : null
+
+          return (
+            <div className="mb-2 p-2.5 rounded-lg bg-carbon-950 border border-amber-500/45 space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      {badgeText}
+                    </span>
+                    <span className="font-mono font-bold text-xs text-amber-200 tabular-nums">
+                      {lapTimeStr}
+                    </span>
+                  </div>
+                  {dateStr && (
+                    <div className="mt-1 flex items-center gap-1 text-[10px] text-slate-400">
+                      <Clock className="w-3 h-3 shrink-0 text-slate-500" />
+                      <span className="truncate">
+                        {tr('Gefahren:', 'Recorded:')} {dateStr}
+                      </span>
+                    </div>
+                  )}
+                  {activeLibRef && (
+                    <div className="mt-0.5 text-[10px] text-slate-400 truncate">
+                      {activeLibRef.track_name} • {activeLibRef.car_model}
+                    </div>
+                  )}
+                  {activeLibRef?.reference_notes && (
+                    <div className="mt-1 text-[10px] text-amber-200/90 bg-amber-500/10 border border-amber-500/25 rounded px-1.5 py-0.5 truncate">
+                      {activeLibRef.reference_notes}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectReferenceLap(null)
+                    onReferenceModeChange('session_best')
+                  }}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-[10px] font-semibold text-slate-200 hover:border-cyan-400/70 hover:text-cyan-200 transition shrink-0"
+                  title={tr(
+                    'Referenz entladen (zurück auf Session PB)',
+                    'Unload reference (revert to Session PB)'
+                  )}
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>{tr('Entladen', 'Unload')}</span>
+                </button>
+              </div>
+            </div>
+          )
+        })()}
+
         <select
           value={referenceLapId ?? ''}
           onChange={(e) => onSelectReferenceLap(e.target.value ? Number(e.target.value) : null)}
@@ -699,9 +795,16 @@ export const SessionSidebar: React.FC<Props> = ({
               : []
             const matchIds = new Set(matching.map((m) => m.lap_id))
             const others = importedReferences.filter((r) => !matchIds.has(r.lap_id))
+            const fmtShortDate = (iso?: string) => {
+              if (!iso) return ''
+              const d = new Date(iso)
+              return Number.isNaN(d.getTime())
+                ? ''
+                : ` • ${d.toLocaleDateString(locale, { day: '2-digit', month: '2-digit', year: '2-digit' })}`
+            }
             const fmtOpt = (r: ImportedReferenceLap) =>
-              `★ ${r.driver_label || r.track_name} — ${formatLapTime(r.lap_time_s)}${
-                r.reference_notes ? ` (${r.reference_notes.slice(0, 28)})` : ''
+              `★ ${formatLapTime(r.lap_time_s)}${fmtShortDate(r.created_at)}${
+                r.reference_notes ? ` (${r.reference_notes.slice(0, 24)})` : ''
               }`
             return (
               <>
@@ -718,7 +821,7 @@ export const SessionSidebar: React.FC<Props> = ({
                   <optgroup label={tr('Referenz-Bibliothek (weitere)', 'Reference Library (other tracks)')}>
                     {others.map((r) => (
                       <option key={r.lap_id} value={r.lap_id}>
-                        [{r.track_name}] {r.driver_label || 'Ref'} — {formatLapTime(r.lap_time_s)}
+                        [{r.track_name}] {formatLapTime(r.lap_time_s)}{fmtShortDate(r.created_at)}
                       </option>
                     ))}
                   </optgroup>

@@ -112,7 +112,7 @@ class RaceStrategyState(BaseModel):
     lap_progress_pct: float = 0.0
     is_final_lap: bool = False
     fuel_status: Literal["ok", "fuel_save", "pit_soon", "box_now", "unknown"] = "unknown"
-    pit_recommendation: str = "Warte auf Telemetriedaten..."
+    pit_recommendation: str = "Waiting for telemetry data..."
 
     # Traffic & Gaps
     car_ahead_name: str = ""
@@ -138,7 +138,7 @@ class RaceStrategyState(BaseModel):
     filtered_outliers_count: int = 0
     last_lap_incident_tag: str = ""
     change_tyres_recommended: bool = False
-    tyre_recommendation: str = "Reifendaten werden gesammelt..."
+    tyre_recommendation: str = "Collecting tyre data..."
     pressure_adjustments: list[str] = Field(default_factory=list)
 
     # Recent Race Engineer Radio Alerts
@@ -1261,7 +1261,7 @@ class RaceStrategyEngine:
             )
         )
 
-    def simulate_demo_scenario(self, scenario: str = "pit_window") -> RaceAlert:
+    def simulate_demo_scenario(self, scenario: str = "pit_window", lang: Optional[str] = None) -> RaceAlert:
         """Populates realistic live GT3 race telemetry so the user can test Race Mode offline."""
         self.config.mode = "race"
         self._is_demo = True
@@ -1352,8 +1352,8 @@ class RaceStrategyEngine:
             alert = self.process_live_frame(frame)
             if alert:
                 return alert
-        state = self.get_state()
-        alert = self._build_post_lap_race_alert(state)
+        state = self.get_state(lang=lang)
+        alert = self._build_post_lap_race_alert(state, lang=lang)
         assert alert is not None
         return alert
 
@@ -1375,6 +1375,8 @@ class RaceStrategyEngine:
                 config=self.config,
                 simhub_connected=False,
                 is_simulated_demo=False,
+                pit_recommendation="Warte auf Telemetriedaten..." if is_de else "Waiting for telemetry data...",
+                tyre_recommendation="Reifendaten werden gesammelt..." if is_de else "Collecting tyre data...",
                 recent_alerts=list(self._recent_alerts),
                 pit_confirmed=self._pit_confirmed,
                 pit_confirm_checklist=self._pit_confirm_checklist,

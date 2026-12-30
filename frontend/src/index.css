@@ -110,6 +110,14 @@
 [data-theme='pitwall-light'] .text-fuchsia-300 {
   color: #a21caf !important;
 }
+[data-theme='pitwall-light'] .text-cyan-100,
+[data-theme='pitwall-light'] .text-cyan-200,
+[data-theme='pitwall-light'] .text-cyan-300,
+[data-theme='pitwall-light'] .text-sky-100,
+[data-theme='pitwall-light'] .text-sky-200,
+[data-theme='pitwall-light'] .text-sky-300 {
+  color: #0369a1 !important;
+}
 
 @layer base {
   body {

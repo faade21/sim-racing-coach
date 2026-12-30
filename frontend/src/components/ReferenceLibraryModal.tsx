@@ -2,8 +2,10 @@ import React, { useMemo, useRef, useState } from 'react'
 import {
   Bookmark,
   Check,
+  Clock,
   Download,
   Edit3,
+  RotateCcw,
   Star,
   Trash2,
   Trophy,
@@ -21,7 +23,7 @@ interface Props {
   promoteTarget: { lap: LapSummary; session: SessionSummary } | null
   canEdit: boolean
   onClose: () => void
-  onSelectReference: (lapId: number) => void
+  onSelectReference: (lapId: number | null) => void
   onChanged: (selectLapId?: number) => Promise<void>
   onClearPromoteTarget: () => void
 }
@@ -37,7 +39,7 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
   onChanged,
   onClearPromoteTarget,
 }) => {
-  const { tr } = useI18n()
+  const { locale, tr } = useI18n()
   const fileInputRef = useRef<HTMLInputElement>(null)
   const [onlyMatching, setOnlyMatching] = useState(false)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
@@ -426,8 +428,22 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             )}
                           </div>
 
-                          <div className="text-[11px] text-slate-300">
-                            {r.track_name} • <span className="text-slate-400">{r.car_model}</span>
+                          <div className="text-[11px] text-slate-300 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span>
+                              {r.track_name} • <span className="text-slate-400">{r.car_model}</span>
+                            </span>
+                            {r.created_at && !Number.isNaN(new Date(r.created_at).getTime()) && (
+                              <span className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+                                <Clock className="w-3 h-3 text-slate-500" />
+                                {new Date(r.created_at).toLocaleString(locale, {
+                                  day: '2-digit',
+                                  month: '2-digit',
+                                  year: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            )}
                           </div>
 
                           {r.reference_notes ? (
@@ -458,18 +474,32 @@ export const ReferenceLibraryModal: React.FC<Props> = ({
                             </div>
                           </div>
 
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onSelectReference(r.lap_id)
-                              onClose()
-                            }}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
-                            title={tr('Als aktive Vergleichs-Referenz laden', 'Load as active comparison reference')}
-                          >
-                            <Trophy className="w-3.5 h-3.5" />
-                            {tr('Laden', 'Load')}
-                          </button>
+                          {isActiveRef ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectReference(null)
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 hover:text-cyan-200 transition"
+                              title={tr('Aktive Referenz entladen (zurück auf Session PB)', 'Unload active reference (back to Session PB)')}
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              {tr('Entladen', 'Unload')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectReference(r.lap_id)
+                                onClose()
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded text-xs font-semibold bg-cyan-500/20 text-cyan-200 border border-cyan-500/40 hover:bg-cyan-500/30 transition"
+                              title={tr('Als aktive Vergleichs-Referenz laden', 'Load as active comparison reference')}
+                            >
+                              <Trophy className="w-3.5 h-3.5" />
+                              {tr('Laden', 'Load')}
+                            </button>
+                          )}
 
                           <a
                             href={api.exportLapUrl(r.lap_id)}

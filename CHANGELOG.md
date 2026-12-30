@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Visible Active Reference Card, Smart Unload & Export Integrity (#6):**
+  - Prominent active-reference status card in the sidebar showing source badge (*Library*, *All-Time PB*, or manual lap), lap time, recording date, optional setup notes, and a 1-click **Unload** button (without exposing driver names for clean cross-user sharing), plus an **Unload** action inside the Reference Library modal.
+  - Smart session switching preserves a loaded library reference while track and car match, and automatically unloads it with an explanatory notification toast when switching to a different track or car.
+  - Exported `.coachlap.json` files (`format_version: 2`) now include `recorded_at` and a canonical SHA-256 checksum (`data_hash`). Imports strictly enforce both `data_hash` verification and physical telemetry plausibility checks (distance, speed-vs-lap-time integration, pedal bounds, and sector consistency).
+- **End-User Documentation & Developer Guide (#8):**
+  - Streamlined [README.md](README.md) (English) and [README.de.md](README.de.md) (German) strictly for end users, with a concise port & password-recovery reference.
+  - Moved local development setup, architecture, project tree, UI guidelines, and release workflow into a dedicated [CONTRIBUTING.md](CONTRIBUTING.md).
 - **First-Run Setup Wizard & Local Password Recovery (#4):**
   - Guided 3-step onboarding wizard on fresh installations (`POST /api/auth/first-setup`) covering primary driver account creation (min. 5-character passwords, optional LAN login/spectator toggles), optional AI provider + API token setup, and Local vs. Homeserver/Docker installation variant (with optional GT7 PlayStation Direct UDP & 1:1 relay setup).
   - Existing deployments upgrading to v1.0 are automatically preserved (`setup_required = false`) and never interrupted.
@@ -23,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - **Menu Button Status Indicators (#7):** Header Menu button now displays consistent status dots for all 3 *Live & Audio* toggles (*Keep screen awake*, *Browser Audio*, *Post-Lap Pit Radio* including wheel-mute state) in addition to the missing-API-key warning dot.
+- **Contextual Toast Titles:** Simulator switching and reference unloading now display accurate contextual toast titles (*Simulator Switch* / *Reference Lap*) and icons instead of *SimHub Wheel Command*.
 
 ---
 

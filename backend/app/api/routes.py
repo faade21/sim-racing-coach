@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
 
 from app.analysis.delta_engine import analyze_lap_comparison
+from app.analysis.lap_integrity import compute_lap_data_hash, verify_lap_import_integrity
 from app.analysis.gt7_catalog import get_gt7_catalog_status, refresh_gt7_catalog
 from app.analysis.lovely_track_data import get_lovely_track_data_status, refresh_lovely_track_data
 from app.auth import (
@@ -81,7 +82,9 @@ class DebriefRequest(BaseModel):
 
 
 class LapImportPayload(BaseModel):
-    format_version: int = 1
+    format_version: int = 2
+    data_hash: Optional[str] = None
+    recorded_at: str = ""
     driver_label: str = "Importierte Referenz"
     reference_notes: str = ""
     game: str = "Unknown"
@@ -830,6 +833,7 @@ def build_api_router(
             max_tyre_temp_c=float(lap_row.get("max_tyre_temp_c") or 0.0),
             fuel_used=float(lap_row.get("fuel_used") or 0.0),
             parquet_path=str(parquet_path),
+            created_at=str(lap_row.get("created_at") or src_session.started_at or ""),
         )
         return {
             "session_id": sid,
@@ -892,7 +896,8 @@ def build_api_router(
                 trace_dict[col] = [round(float(v), 4) for v in df[col].tolist()]
 
         payload = {
-            "format_version": 1,
+            "format_version": 2,
+            "recorded_at": str(lap_row.get("created_at") or session.started_at or ""),
             "driver_label": driver_label.strip() or session.driver_label or "Geteilte Runde",
             "reference_notes": session.reference_notes or "",
             "game": session.game,
@@ -912,6 +917,7 @@ def build_api_router(
             "max_tyre_temp_c": float(lap_row["max_tyre_temp_c"]),
             "trace": trace_dict,
         }
+        payload["data_hash"] = compute_lap_data_hash(payload)
 
         safe_track = re.sub(r"[^A-Za-z0-9_-]+", "_", session.track_name or session.track_id or "track").strip("_")
         mins = int(lap_row["lap_time_s"] // 60)
@@ -925,10 +931,16 @@ def build_api_router(
     @router.post("/laps/import")
     def import_lap(payload: LapImportPayload, request: Request) -> dict:
         auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request)
         required_cols = ("dist_m", "lap_time_s", "speed_kmh", "throttle", "brake")
         for col in required_cols:
             if col not in payload.trace or len(payload.trace[col]) < 20:
                 raise HTTPException(status_code=400, detail=f"Ungültige Lap-Datei: Spalte '{col}' fehlt oder zu kurz.")
+
+        try:
+            verify_lap_import_integrity(payload.model_dump(), lang=eff_lang)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         n = len(payload.trace["dist_m"])
         df_data: dict[str, list] = {}
@@ -1007,6 +1019,7 @@ def build_api_router(
             max_tyre_temp_c=payload.max_tyre_temp_c,
             fuel_used=0.0,
             parquet_path=str(parquet_path),
+            created_at=payload.recorded_at.strip() or None,
         )
         return {
             "session_id": sid,
@@ -1252,7 +1265,7 @@ def build_api_router(
     def simulate_race_scenario(req: RaceSimulateRequest, request: Request) -> dict:
         auth.require_driver(request)
         eff_lang = _resolve_req_lang(request)
-        alert = race.simulate_demo_scenario(req.scenario)
+        alert = race.simulate_demo_scenario(req.scenario, lang=eff_lang)
         audio_url: Optional[str] = None
         if req.generate_audio and alert.radio_script:
             wav_path = radio.synthesize_radio_wav(

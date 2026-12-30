@@ -950,7 +950,41 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
       }}
       onSelectSession={(sid) => {
         setSelectedSessionId(sid)
-        setReferenceLapId(null)
+        if (referenceLapId !== null) {
+          const activeLibRef = importedReferences.find((r) => r.lap_id === referenceLapId)
+          const nextSess = sessions.find((s) => s.id === sid)
+          if (activeLibRef && nextSess) {
+            const trackMatches =
+              (activeLibRef.track_id
+                ? activeLibRef.track_id.toLowerCase() === (nextSess.track_id || '').toLowerCase()
+                : false) ||
+              (activeLibRef.track_name
+                ? activeLibRef.track_name.toLowerCase() === (nextSess.track_name || '').toLowerCase()
+                : false)
+            const carMatches =
+              (activeLibRef.car_id
+                ? activeLibRef.car_id.toLowerCase() === (nextSess.car_id || '').toLowerCase()
+                : false) ||
+              (activeLibRef.car_model
+                ? activeLibRef.car_model.toLowerCase() === (nextSess.car_model || '').toLowerCase()
+                : false)
+            if (!trackMatches || !carMatches) {
+              setReferenceLapId(null)
+              setReferenceMode('session_best')
+              const msg = tr(
+                `Referenzrunde automatisch entladen — passt nicht zu ${nextSess.track_name || nextSess.track_id} / ${nextSess.car_model} (zurück auf Session PB).`,
+                `Reference lap unloaded automatically — does not match ${nextSess.track_name || nextSess.track_id} / ${nextSess.car_model} (reverted to Session PB).`
+              )
+              setWheelToast({ kind: 'ref_unloaded', message: msg })
+              if (wheelToastTimerRef.current !== null) {
+                window.clearTimeout(wheelToastTimerRef.current)
+              }
+              wheelToastTimerRef.current = window.setTimeout(() => setWheelToast(null), 5000)
+            }
+          } else {
+            setReferenceLapId(null)
+          }
+        }
       }}
       onAssignSessionDriver={handleAssignSessionDriver}
       onDeleteSession={handleDeleteSession}
@@ -2715,7 +2749,10 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
             setShowRefLibrary(false)
             setPromoteLapTarget(null)
           }}
-          onSelectReference={(lapId) => setReferenceLapId(lapId)}
+          onSelectReference={(lapId) => {
+            setReferenceLapId(lapId)
+            if (lapId === null) setReferenceMode('session_best')
+          }}
           onChanged={async (selectLapId) => {
             await loadSessionsAndRefs()
             if (selectLapId) setReferenceLapId(selectLapId)
@@ -2766,19 +2803,27 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
         />
       )}
 
-      {/* Instant Steering-Wheel Command Toast Feedback */}
+      {/* Contextual Action Toast (Simulator Switch, Reference Unload & SimHub Wheel Commands) */}
       {wheelToast && (
         <div className="fixed bottom-20 md:bottom-4 right-3 sm:right-4 left-3 sm:left-auto z-50 sm:max-w-sm bg-carbon-900/95 border border-cyan-400/60 shadow-2xl rounded-xl px-4 py-3 flex items-center gap-3 backdrop-blur">
           <div
             className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-              wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset'
+              wheelToast.kind === 'confirm_pit_stop' ||
+              wheelToast.kind === 'pit_exit_reset' ||
+              wheelToast.kind === 'simhub_switch'
                 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                : wheelToast.kind === 'request_strategy_update'
-                  ? 'bg-violet-500/20 text-violet-300 border border-violet-500/40'
-                  : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                : wheelToast.kind === 'simhub_switch_err'
+                  ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                  : wheelToast.kind === 'request_strategy_update' || wheelToast.kind === 'ref_unloaded'
+                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
             }`}
           >
-            {wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset' ? (
+            {wheelToast.kind === 'simhub_switch' || wheelToast.kind === 'simhub_switch_err' ? (
+              <Gamepad2 className="w-4 h-4" />
+            ) : wheelToast.kind === 'ref_unloaded' ? (
+              <RotateCcw className="w-4 h-4" />
+            ) : wheelToast.kind === 'confirm_pit_stop' || wheelToast.kind === 'pit_exit_reset' ? (
               <Flag className="w-4 h-4" />
             ) : wheelToast.kind === 'request_strategy_update' ? (
               <Sparkles className="w-4 h-4" />
@@ -2790,7 +2835,11 @@ function formatSimHubGame(raw: string): { full: string; short: string } {
           </div>
           <div className="min-w-0 flex-1">
             <div className="text-[10px] uppercase tracking-wider font-bold text-cyan-300">
-              {tr('SimHub Lenkrad-Befehl', 'SimHub Wheel Command')}
+              {wheelToast.kind === 'simhub_switch' || wheelToast.kind === 'simhub_switch_err'
+                ? tr('Simulator-Wechsel', 'Simulator Switch')
+                : wheelToast.kind === 'ref_unloaded'
+                  ? tr('Referenzrunde', 'Reference Lap')
+                  : tr('SimHub Lenkrad-Befehl', 'SimHub Wheel Command')}
             </div>
             <div className="text-xs font-semibold text-slate-100 mt-0.5">
               {wheelToast.message}
