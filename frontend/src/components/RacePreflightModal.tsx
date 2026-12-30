@@ -83,14 +83,8 @@ export const RacePreflightModal: React.FC<Props> = ({
     if (open && !wasOpenRef.current) {
       const sim = normalizeSimId(activeGame)
       setSelectedSim(sim)
-      const initialMode = config.distance_override_mode || 'auto'
-      if (sim === 'GranTurismo7' && initialMode === 'auto') {
-        setDistMode('time_min')
-        setDistValue(config.distance_override_value > 0 ? config.distance_override_value : 60)
-      } else {
-        setDistMode(initialMode)
-        setDistValue(config.distance_override_value || 0)
-      }
+      setDistMode(config.distance_override_mode || 'auto')
+      setDistValue(config.distance_override_value || 0)
       setStartTyre(config.tyre_compound_override || 'auto')
       setMandatoryStops(config.mandatory_pit_stops || 0)
       setMandatoryTyreChange(Boolean(config.mandatory_tyre_change))
@@ -106,12 +100,7 @@ export const RacePreflightModal: React.FC<Props> = ({
 
   const handleSelectSim = (sim: SimId) => {
     setSelectedSim(sim)
-    if (sim === 'GranTurismo7') {
-      if (distMode === 'auto') {
-        setDistMode('time_min')
-        setDistValue(distValue > 0 ? distValue : 60)
-      }
-    } else {
+    if (sim !== 'GranTurismo7') {
       setDistMode('auto')
       setStartTyre('auto')
     }
@@ -227,19 +216,17 @@ export const RacePreflightModal: React.FC<Props> = ({
                 {tr('2. Renndistanz / Format', '2. Race Distance / Format')}
               </span>
               <div className="inline-flex rounded-lg bg-carbon-900 border border-carbon-700 p-0.5 text-[11px] gap-0.5">
-                {!isGt7 && (
-                  <button
-                    type="button"
-                    onClick={() => setDistMode('auto')}
-                    className={`px-2.5 py-1 rounded-md border transition ${
-                      distMode === 'auto'
-                        ? activePillCls
-                        : 'border-transparent text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    {tr('Auto (Sim)', 'Auto (Sim)')}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setDistMode('auto')}
+                  className={`px-2.5 py-1 rounded-md border transition ${
+                    distMode === 'auto'
+                      ? activePillCls
+                      : 'border-transparent text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {tr('Auto (Sim)', 'Auto (Sim)')}
+                </button>
                 <button
                   type="button"
                   onClick={() => {
@@ -268,19 +255,6 @@ export const RacePreflightModal: React.FC<Props> = ({
                 >
                   {tr('Runden', 'Laps')}
                 </button>
-                {isGt7 && (
-                  <button
-                    type="button"
-                    onClick={() => setDistMode('auto')}
-                    className={`px-2.5 py-1 rounded-md border transition ${
-                      distMode === 'auto'
-                        ? activePillCls
-                        : 'border-transparent text-slate-400 hover:text-slate-100'
-                    }`}
-                  >
-                    {tr('Offen', 'Auto')}
-                  </button>
-                )}
               </div>
             </div>
 
@@ -344,8 +318,8 @@ export const RacePreflightModal: React.FC<Props> = ({
               <p className="text-[11px] text-slate-400">
                 {isGt7
                   ? tr(
-                      'Hinweis: GT7 sendet bei Zeitrennen keine Restzeit über UDP — wähle oben idealerweise Zeit (Min) oder Runden für exakte Sprit- & Boxenstrategie.',
-                      'Note: GT7 does not send remaining time for timed races over UDP — select Time (min) or Laps above for accurate fuel & pit strategy.'
+                      'Rundenrennen werden von GT7 automatisch per UDP erkannt. Nur für Zeitrennen (z. B. 60 Min) bitte oben „Zeit (Min)“ wählen.',
+                      'GT7 lap races are detected automatically via UDP. Only select "Time (min)" above for timed races (e.g. 60 min).'
                     )
                   : tr(
                       'Restzeit & Runden werden automatisch live vom Simulator übernommen.',

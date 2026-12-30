@@ -488,7 +488,7 @@ export const RaceModeView: React.FC<Props> = ({
             <div className="px-2.5 py-1.5 rounded-lg bg-carbon-950 border border-carbon-800 text-center">
               <div className="text-[9px] uppercase text-slate-500">Pit-Limit</div>
               <div className="text-sm font-bold text-slate-100">
-                {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '60 / 80'}
+                {state.pit_speed_limit_kmh ? `${state.pit_speed_limit_kmh.toFixed(0)} km/h` : '—'}
               </div>
             </div>
           </div>
@@ -1267,157 +1267,70 @@ export const RaceModeView: React.FC<Props> = ({
 
       {/* Bottom Row: Optional Race Settings (Driver only) + Live Radio Log */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        {/* Optional Strategy Settings */}
+        {/* Live Pitwall Controls (Pre-Race Setup lives in Preflight!) */}
         {canEdit && (
-        <div className="xl:col-span-5 bg-carbon-900 border border-carbon-700 rounded-xl p-4 space-y-3 text-xs">
-          <div className="font-bold text-slate-100">
-            {tr('Strategie-Optionen (Renndistanz kommt automatisch aus SimHub)', 'Strategy Options (Race distance auto-detected from simulator)')}
+        <div className="xl:col-span-5 bg-carbon-900 border border-carbon-700 rounded-xl p-4 space-y-3.5 text-xs">
+          <div className="flex items-center justify-between gap-2">
+            <div className="font-bold text-slate-100">
+              {tr('Live-Pitwall-Steuerung', 'Live Pitwall Controls')}
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowPreflight(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-carbon-800 border border-carbon-600 text-slate-100 hover:border-cyan-400/70 transition"
+            >
+              <ClipboardCheck className="w-3.5 h-3.5 text-cyan-400" />
+              {tr('Renn-Setup (Preflight)', 'Race Setup (Preflight)')}
+            </button>
           </div>
 
-          <div>
-            <div className="text-[11px] text-slate-400 mb-1.5">
-              {tr(
-                'Renndistanz-Quelle (Override nur nötig, falls z. B. GT7 keine Restzeit sendet):',
-                'Race distance source (manual override only needed if e.g. GT7 omits time left):'
-              )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                onClick={() => updateCfg({ distance_override_mode: 'auto' })}
-                className={`px-2.5 py-1 rounded border text-[11px] font-medium transition ${
-                  state.config.distance_override_mode === 'auto'
-                    ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
-                    : 'bg-carbon-800 text-slate-300 border-carbon-700'
-                }`}
-              >
-                Auto (SimHub)
-              </button>
-              {[20, 30, 45, 60].map((m) => (
-                <button
-                  key={m}
-                  onClick={() => updateCfg({ distance_override_mode: 'time_min', distance_override_value: m })}
-                  className={`px-2 py-1 rounded border text-[11px] transition ${
-                    state.config.distance_override_mode === 'time_min' &&
-                    state.config.distance_override_value === m
-                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
-                      : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                  }`}
-                >
-                  {m} {tr('Min', 'min')}
-                </button>
-              ))}
-              {[10, 20, 30].map((laps) => (
-                <button
-                  key={laps}
-                  onClick={() => updateCfg({ distance_override_mode: 'laps', distance_override_value: laps })}
-                  className={`px-2 py-1 rounded border text-[11px] transition ${
-                    state.config.distance_override_mode === 'laps' &&
-                    state.config.distance_override_value === laps
-                      ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
-                      : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
-                  }`}
-                >
-                  {laps} {tr('Runden', 'Laps')}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Pflicht-Boxenstopps (z. B. GT7 Daily C)', 'Mandatory Pit Stops (e.g. GT7 Daily C)')}
-              </label>
-              <div className="flex items-center gap-1">
-                {[0, 1, 2].map((cnt) => (
-                  <button
-                    key={cnt}
-                    onClick={() => updateCfg({ mandatory_pit_stops: cnt })}
-                    className={`flex-1 py-1 rounded border text-[11px] font-mono ${
-                      (state.config.mandatory_pit_stops ?? 0) === cnt
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700'
-                    }`}
-                  >
-                    {cnt === 0 ? tr('Keine', 'None') : `${cnt}×`}
-                  </button>
-                ))}
-              </div>
-              {(state.config.mandatory_pit_stops ?? 0) > 0 && (
-                <div className="mt-1 flex items-center justify-between text-[10px] text-slate-400">
-                  <span>
-                    {tr('Absolviert', 'Completed')}:{' '}
-                    <strong className="text-cyan-300">{state.pit_stops_completed ?? 0}</strong> /{' '}
-                    {state.config.mandatory_pit_stops}
-                  </span>
+          {/* Compact read-only summary of active Preflight race rules */}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-2 rounded-lg bg-carbon-950 border border-carbon-800 text-[11px] text-slate-400 font-mono">
+            <span>
+              {tr('Distanz', 'Distance')}:{' '}
+              <strong className="text-slate-200">
+                {state.config.distance_override_mode === 'time_min'
+                  ? `${state.config.distance_override_value} min`
+                  : state.config.distance_override_mode === 'laps'
+                    ? `${state.config.distance_override_value} ${tr('R', 'L')}`
+                    : tr('Auto (Sim)', 'Auto (Sim)')}
+              </strong>
+            </span>
+            <span>•</span>
+            <span>
+              {tr('Reserve', 'Margin')}:{' '}
+              <strong className="text-slate-200">+{state.config.safety_margin_laps.toFixed(1)} {tr('R', 'L')}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              {tr('Boxenverlust', 'Pit Loss')}:{' '}
+              <strong className="text-slate-200">{Math.round(state.config.pit_stop_loss_s ?? 30)}s</strong>
+            </span>
+            {(state.config.mandatory_pit_stops ?? 0) > 0 && (
+              <>
+                <span>•</span>
+                <span className="inline-flex items-center gap-1.5">
+                  {tr('Pflichtstopps', 'Mandatory')}:{' '}
+                  <strong className="text-cyan-300">
+                    {state.pit_stops_completed ?? 0}/{state.config.mandatory_pit_stops}
+                  </strong>
                   {(state.pit_stops_completed ?? 0) > 0 && (
                     <button
                       type="button"
                       onClick={() => updateCfg({ pit_stops_completed: 0 })}
-                      className="text-amber-300 hover:underline"
+                      className="text-amber-300 hover:underline font-sans text-[10px]"
                     >
                       Reset
                     </button>
                   )}
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-col justify-between">
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Boxenstopp-Zeitverlust (s)', 'Pit Stop Time Loss (s)')}
-              </label>
-              <div className="flex items-center gap-1">
-                {[20, 25, 30, 35].map((sec) => (
-                  <button
-                    key={sec}
-                    onClick={() => updateCfg({ pit_stop_loss_s: sec })}
-                    className={`flex-1 py-1 rounded border text-[11px] font-mono ${
-                      Math.round(state.config.pit_stop_loss_s ?? 25) === sec
-                        ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700'
-                    }`}
-                  >
-                    {sec}s
-                  </button>
-                ))}
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer text-slate-300 pt-1.5">
-                <input
-                  type="checkbox"
-                  checked={Boolean(state.config.mandatory_tyre_change)}
-                  onChange={(e) => updateCfg({ mandatory_tyre_change: e.target.checked })}
-                  className="rounded border-carbon-600 bg-carbon-950 text-cyan-400"
-                />
-                {tr('Pflicht-Reifenwechsel', 'Mandatory tyre change')}
-              </label>
-            </div>
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
-                {tr('Sprit-Reserve (Runden)', 'Fuel Safety Margin (Laps)')}
-              </label>
-              <div className="flex gap-1">
-                {[0.5, 1.0, 1.5].map((r) => (
-                  <button
-                    key={r}
-                    onClick={() => updateCfg({ safety_margin_laps: r })}
-                    className={`flex-1 py-1 rounded border text-[11px] font-mono ${
-                      state.config.safety_margin_laps === r
-                        ? 'bg-amber-500/20 text-amber-300 border-amber-400'
-                        : 'bg-carbon-800 text-slate-400 border-carbon-700'
-                    }`}
-                  >
-                    +{r.toFixed(1)}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-slate-400 mb-1">
+          {state.tyre_pressure_available && (
+            <div className="flex items-center justify-between gap-3">
+              <label className="text-[11px] text-slate-400">
                 {tr('Ziel-Reifendruck (PSI)', 'Target Tyre Pressure (PSI)')}
               </label>
               <input
@@ -1432,13 +1345,13 @@ export const RaceModeView: React.FC<Props> = ({
                     updateCfg({ target_tyre_psi: v })
                   }
                 }}
-                className="w-full bg-carbon-950 border border-carbon-700 rounded px-2.5 py-1 font-mono text-slate-100"
+                className="w-24 bg-carbon-950 border border-carbon-700 rounded px-2.5 py-1 font-mono text-slate-100 text-right focus:outline-none focus:border-cyan-400"
               />
             </div>
-          </div>
+          )}
 
-          <div className="pt-1">
-            <label className="block text-[11px] text-slate-400 mb-1">
+          <div>
+            <label className="block text-[11px] text-slate-400 mb-1.5">
               {tr('Wetter-Status (Pitwall-Override für GT7)', 'Weather Condition (Pitwall Override for GT7)')}
             </label>
             <div className="flex flex-wrap gap-1.5">
@@ -1458,7 +1371,7 @@ export const RaceModeView: React.FC<Props> = ({
                   className={`px-2.5 py-1 rounded border text-[11px] transition ${
                     (state.config.weather_override ?? 'auto') === opt.id
                       ? 'bg-cyan-500/20 text-cyan-300 border-cyan-400 font-semibold'
-                      : 'bg-carbon-800 text-slate-400 border-carbon-700 hover:text-slate-200'
+                      : 'bg-carbon-800 text-slate-200 border-carbon-600 hover:border-cyan-400/70'
                   }`}
                 >
                   {opt.label}
