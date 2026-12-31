@@ -1297,6 +1297,7 @@ def build_api_router(
             "safety_margin_laps",
             "weather_override",
             "tyre_compound_override",
+            "allowed_tyre_compounds",
             "preflight_track_name",
             "preflight_track_length_m",
         }
@@ -1342,9 +1343,20 @@ def build_api_router(
                             )
                             if ai_plan and ai_plan.model_used != "pre-race-briefing":
                                 if ai_plan.recommended_start_tyre:
-                                    # Never overwrite an explicit wet start (inter/wet) with a dry slick!
+                                    # Never overwrite an explicit wet start (inter/wet) with a dry slick,
+                                    # and never apply a compound that is locked in the Preflight rules!
                                     was_wet_start = st_snapshot.effective_tyre_compound in ("inter", "wet")
-                                    if not was_wet_start or ai_plan.recommended_start_tyre in ("inter", "wet"):
+                                    allowed_list = st_snapshot.config.allowed_tyre_compounds or [
+                                        "hard",
+                                        "medium",
+                                        "soft",
+                                        "inter",
+                                        "wet",
+                                    ]
+                                    if (
+                                        ai_plan.recommended_start_tyre in allowed_list
+                                        and (not was_wet_start or ai_plan.recommended_start_tyre in ("inter", "wet"))
+                                    ):
                                         race.apply_pre_race_ai_start_tyre(ai_plan.recommended_start_tyre)
                                 ai_reason = (
                                     f"KI Pre-Race Sanity-Check ({st_snapshot.track_name or st_snapshot.config.preflight_track_name})"

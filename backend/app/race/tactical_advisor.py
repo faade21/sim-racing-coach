@@ -592,6 +592,29 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
     track_name = (state.track_name or cfg.preflight_track_name or "").strip()
     track_len_m = float(cfg.preflight_track_length_m or 0.0)
     chosen_tyre = (cfg.tyre_compound_override or "auto").lower()
+    allowed = cfg.allowed_tyre_compounds or ["hard", "medium", "soft", "inter", "wet"]
+    dry_fallback = {
+        "soft": ("soft", "medium", "hard"),
+        "medium": ("medium", "hard", "soft"),
+        "hard": ("hard", "medium", "soft"),
+    }
+    compound_lbl = {
+        "soft": "Soft (RS)",
+        "medium": "Medium (RM)",
+        "hard": "Hard (RH)",
+        "inter": "Inter (IM)",
+        "wet": "Full Wet (W)",
+    }
+
+    def pick_dry(pref: str) -> str:
+        return next((c for c in dry_fallback.get(pref, ("medium", "hard", "soft")) if c in allowed), pref)
+
+    def pick_wet(pref: str) -> str:
+        order = ("inter", "wet") if pref == "inter" else ("wet", "inter")
+        return next((c for c in order if c in allowed), pref)
+
+    def fmt_seq(*comps: str) -> str:
+        return " → ".join(compound_lbl[c] for c in comps)
 
     # Estimate race duration in minutes (refined with real track length when a track is selected!)
     est_lap_min = max(1.0, min(3.2, (track_len_m / 2900.0))) if track_len_m > 300.0 else 2.0
@@ -612,14 +635,29 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
 
     # Determine baseline recommended starting tyre when driver left tyre on 'auto'
     if stint_min <= 22.0 and pit_loss < 40.0:
-        auto_rec = "soft"
+        auto_rec = pick_dry("soft")
     elif stint_min > 36.0 or (stint_min > 30.0 and pit_loss >= 38.0):
-        auto_rec = "hard"
+        auto_rec = pick_dry("hard")
     else:
-        auto_rec = "medium"
+        auto_rec = pick_dry("medium")
 
     if chosen_tyre in ("inter", "wet"):
-        start_lbl = "Inter (IM)" if chosen_tyre == "inter" else "Full Wet (W)"
+        wet_start = pick_wet(chosen_tyre)
+        start_lbl = compound_lbl[wet_start]
+        dry_a = compound_lbl[pick_dry("medium")]
+        dry_b = compound_lbl[pick_dry("soft")]
+        dry_pair_a = f"{dry_a} / {dry_b}" if dry_a != dry_b else dry_a
+        dry_pair_c = f"{dry_b} / {dry_a}" if dry_a != dry_b else dry_b
+        other_wet_note_de = (
+            " (oder Full Wets bei Starkregen)"
+            if wet_start == "inter" and "wet" in allowed
+            else (" (oder Inter bei abtrocknender Linie)" if wet_start == "wet" and "inter" in allowed else "")
+        )
+        other_wet_note_en = (
+            " (or Full Wets if rain intensifies)"
+            if wet_start == "inter" and "wet" in allowed
+            else (" (or Inters as line dries)" if wet_start == "wet" and "inter" in allowed else "")
+        )
         if is_de:
             variants = [
                 StrategyVariant(
@@ -629,7 +667,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Niedrig",
                     pit_window="Bei Crossover (~15% Nässe)",
                     refuel_l=0.0,
-                    tyre_action=f"{start_lbl} → Medium (RM) / Soft (RS) nach Restzeit",
+                    tyre_action=f"{start_lbl} → {dry_pair_a} nach Restzeit",
                     rationale=(
                         f"Sicherer Start auf {start_lbl} für {dist_lbl}. Sobald die Strecke abtrocknet, "
                         "meldet der Ingenieur automatisch den optimalen Trockenreifen-Crossover."
@@ -643,7 +681,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Mittel",
                     pit_window="Rennmitte / bei Tank-Fenster" if stops_est >= 1 else "Kein Stopp",
                     refuel_l=0.0,
-                    tyre_action=f"Frische {start_lbl} (oder Full Wets bei Starkregen)",
+                    tyre_action=f"Frische {start_lbl}{other_wet_note_de}",
                     rationale="Vermeidet verfrühten Wechsel auf Slicks, falls weitere Schauer durchziehen.",
                     trigger_condition="Wenn Nässe stabil über 35% bleibt oder zunimmt.",
                 ),
@@ -654,7 +692,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Hoch",
                     pit_window="Früh bei erstem Abtrocknen",
                     refuel_l=0.0,
-                    tyre_action=f"{start_lbl} → Soft (RS) / Medium (RM) vor dem Feld",
+                    tyre_action=f"{start_lbl} → {dry_pair_c} vor dem Feld",
                     rationale="Hohes Risiko, aber riesiger Zeitgewinn, wenn die Ideallinie schneller abtrocknet als erwartet.",
                     trigger_condition="Sobald Reifentemperaturen über 80 °C steigen und kaum noch Schlupf auftritt.",
                 ),
@@ -674,7 +712,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                 risk_level="Low",
                 pit_window="At crossover (~15% wetness)",
                 refuel_l=0.0,
-                tyre_action=f"{start_lbl} → Medium (RM) / Soft (RS) based on remaining distance",
+                tyre_action=f"{start_lbl} → {dry_pair_a} based on remaining distance",
                 rationale=f"Safe start on {start_lbl} for {dist_lbl}; Pitwall calls the exact slick crossover automatically.",
                 trigger_condition="Default wet start in changeable weather.",
             ),
@@ -685,7 +723,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                 risk_level="Medium",
                 pit_window="Mid-race / fuel window" if stops_est >= 1 else "No stop",
                 refuel_l=0.0,
-                tyre_action=f"Fresh {start_lbl} (or Full Wets if rain intensifies)",
+                tyre_action=f"Fresh {start_lbl}{other_wet_note_en}",
                 rationale="Avoids pitting too early for slicks if another shower arrives.",
                 trigger_condition="If wetness stays above 35% or rain increases.",
             ),
@@ -696,7 +734,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                 risk_level="High",
                 pit_window="Early on first drying line",
                 refuel_l=0.0,
-                tyre_action=f"{start_lbl} → Soft (RS) / Medium (RM) ahead of the pack",
+                tyre_action=f"{start_lbl} → {dry_pair_c} ahead of the pack",
                 rationale="High reward if a dry line forms rapidly and wet tyres start overheating.",
                 trigger_condition="Once tyre temps exceed 80°C and traction slip drops.",
             ),
@@ -709,16 +747,99 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
             model_used="pre-race-briefing",
         )
 
-    # Dry start strategies with concrete multi-stint compound sequences!
-    eff_start = chosen_tyre if chosen_tyre in ("soft", "medium", "hard") else auto_rec
+    # Dry start strategies with concrete multi-stint compound sequences (restricted to allowed compounds!)
+    allowed_dry = [c for c in ("soft", "medium", "hard") if c in allowed]
+    eff_start = pick_dry(chosen_tyre if chosen_tyre in ("soft", "medium", "hard") else auto_rec)
     early_min = max(8, int(round(est_min * 0.32)))
     mid_min = max(10, int(round(est_min * 0.50)))
     late_min = max(12, int(round(est_min * 0.68)))
 
-    if eff_start == "soft":
-        seq_a = "Soft (RS) → Hard (RH)" if stops_est >= 1 else "Soft (RS) Sprint"
-        seq_b = "Soft (RS) → Medium (RM) → Soft (RS)" if stops_est >= 1 else "Soft (RS) → Soft (RS)"
-        seq_c = "Soft (RS) → Medium (RM)" if stops_est >= 1 else "Soft (RS) + Fuel-Save"
+    if len(allowed_dry) == 1:
+        only_c = allowed_dry[0]
+        only_lbl = compound_lbl[only_c]
+        seq_1 = fmt_seq(only_c, only_c) if stops_est >= 1 else f"{only_lbl} {'Durchfahrt' if is_de else 'Non-Stop'}"
+        seq_2 = fmt_seq(only_c, only_c, only_c) if stops_est >= 1 else f"{only_lbl} + {'Sprit sparen' if is_de else 'Fuel Save'}"
+        if is_de:
+            variants = [
+                StrategyVariant(
+                    plan_code="Plan A",
+                    title=f"Standard auf {only_lbl}: {seq_1}",
+                    recommended=True,
+                    risk_level="Niedrig",
+                    pit_window=f"Mitte (~Min {mid_min})" if stops_est >= 1 else "Kein Stopp",
+                    refuel_l=0.0,
+                    tyre_action=f"{seq_1} (nur {only_lbl} erlaubt)",
+                    rationale=f"Für {dist_lbl} ist ausschließlich {only_lbl} freigegeben — Plan A hält das Stopp-Timing ausgewogen in der Rennmitte.",
+                    trigger_condition="Standard-Plan bei Einheitsreifen.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan B",
+                    title=f"Früher Undercut auf {only_lbl}",
+                    recommended=False,
+                    risk_level="Mittel",
+                    pit_window=f"Früh (~Min {early_min})" if stops_est >= 1 else "Optionaler Spät-Stopp",
+                    refuel_l=0.0,
+                    tyre_action=seq_2 if stops_est >= 2 else seq_1,
+                    rationale="Früher Stopp auf frische Reifen für freie Luft und Track-Position gegen direkte Gegner.",
+                    trigger_condition="Wenn du im Verkehr steckst oder ein Undercut offen ist.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan C",
+                    title=f"Langer Overcut / FCY auf {only_lbl}",
+                    recommended=False,
+                    risk_level="Niedrig",
+                    pit_window=f"Spät (~Min {late_min})" if stops_est >= 1 else "FCY / Wetter nutzen",
+                    refuel_l=0.0,
+                    tyre_action=f"{only_lbl} strecken → FCY / Regen abwarten",
+                    rationale="Maximale Flexibilität bei Safety Car, FCY oder einsetzendem Regen.",
+                    trigger_condition="Bei starker Pace auf gebrauchten Reifen oder Wetterrisiko.",
+                ),
+            ]
+        else:
+            variants = [
+                StrategyVariant(
+                    plan_code="Plan A",
+                    title=f"Standard on {only_lbl}: {seq_1}",
+                    recommended=True,
+                    risk_level="Low",
+                    pit_window=f"Mid-race (~min {mid_min})" if stops_est >= 1 else "No stop",
+                    refuel_l=0.0,
+                    tyre_action=f"{seq_1} (only {only_lbl} allowed)",
+                    rationale=f"Only {only_lbl} is permitted for {dist_lbl} — Plan A schedules the stop cleanly mid-race.",
+                    trigger_condition="Default single-compound baseline.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan B",
+                    title=f"Early Undercut on {only_lbl}",
+                    recommended=False,
+                    risk_level="Medium",
+                    pit_window=f"Early (~min {early_min})" if stops_est >= 1 else "Optional late stop",
+                    refuel_l=0.0,
+                    tyre_action=seq_2 if stops_est >= 2 else seq_1,
+                    rationale="Box early for fresh rubber, clean air, and track position.",
+                    trigger_condition="Stuck in traffic or undercut gap available.",
+                ),
+                StrategyVariant(
+                    plan_code="Plan C",
+                    title=f"Long Overcut / FCY on {only_lbl}",
+                    recommended=False,
+                    risk_level="Low",
+                    pit_window=f"Late (~min {late_min})" if stops_est >= 1 else "Use FCY / weather",
+                    refuel_l=0.0,
+                    tyre_action=f"Stretch {only_lbl} → wait for FCY / rain",
+                    rationale="Keeps maximum flexibility for a Safety Car, FCY, or incoming rain.",
+                    trigger_condition="Strong worn-tyre pace or weather uncertainty.",
+                ),
+            ]
+    elif eff_start == "soft":
+        end_a = pick_dry("hard")
+        mid_b = pick_dry("medium")
+        end_c = pick_dry("medium")
+        seq_a = fmt_seq("soft", end_a) if stops_est >= 1 else "Soft (RS) Sprint"
+        seq_b = fmt_seq("soft", mid_b, "soft") if stops_est >= 1 else fmt_seq("soft", "soft")
+        seq_c = fmt_seq("soft", end_c) if stops_est >= 1 else "Soft (RS) + Fuel-Save"
+        end_a_lbl = compound_lbl[end_a]
+        end_c_lbl = compound_lbl[end_c]
         if is_de:
             variants = [
                 StrategyVariant(
@@ -728,10 +849,10 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Mittel",
                     pit_window=f"Früh (~Min {early_min})" if stops_est >= 1 else "Kein Stopp",
                     refuel_l=0.0,
-                    tyre_action=f"Stint 1: Soft (RS) pushen → danach Hard (RH) bis Ziel" if stops_est >= 1 else "Stint 1: Soft (RS) bis Ziel",
+                    tyre_action=f"Stint 1: Soft (RS) pushen → danach {end_a_lbl} bis Ziel" if stops_est >= 1 else "Stint 1: Soft (RS) bis Ziel",
                     rationale=(
                         f"Du startest auf Soft (RS): Nutze den maximalen Start-Grip für Track-Position, "
-                        f"setze bei ~Min {early_min} den Undercut und fahre auf Hard (RH) sauber durch."
+                        f"setze bei ~Min {early_min} den Undercut und fahre auf {end_a_lbl} sauber durch."
                         if stops_est >= 1
                         else f"Für {dist_lbl} ohne Pflichtstopp liefert Soft (RS) die schnellste Gesamtzeit."
                     ),
@@ -756,7 +877,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     pit_window=f"Mitte (~Min {mid_min})" if stops_est >= 1 else "FCY / Wetter abwarten",
                     refuel_l=0.0,
                     tyre_action=seq_c,
-                    rationale="Soft-Stint etwas reifenschonender strecken und dann mit Medium (RM) oder bei Regen auf Intermediates reagieren.",
+                    rationale=f"Soft-Stint etwas reifenschonender strecken und dann mit {end_c_lbl} oder bei Regen auf Intermediates reagieren.",
                     trigger_condition="Bei unsicherem Wetter oder FCY-Wahrscheinlichkeit.",
                 ),
             ]
@@ -769,9 +890,9 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Medium",
                     pit_window=f"Early (~min {early_min})" if stops_est >= 1 else "No stop",
                     refuel_l=0.0,
-                    tyre_action="Stint 1: Push Soft (RS) → Hard (RH) to the flag" if stops_est >= 1 else "Stint 1: Soft (RS) to finish",
+                    tyre_action=f"Stint 1: Push Soft (RS) → {end_a_lbl} to the flag" if stops_est >= 1 else "Stint 1: Soft (RS) to finish",
                     rationale=(
-                        f"Starting on Soft (RS): attack early for track position, undercut around min {early_min}, and run Hard (RH) to the finish."
+                        f"Starting on Soft (RS): attack early for track position, undercut around min {early_min}, and run {end_a_lbl} to the finish."
                         if stops_est >= 1
                         else f"For {dist_lbl} without mandatory stops, Soft (RS) delivers peak sprint pace."
                     ),
@@ -796,14 +917,18 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     pit_window=f"Mid-race (~min {mid_min})" if stops_est >= 1 else "Wait for FCY / weather",
                     refuel_l=0.0,
                     tyre_action=seq_c,
-                    rationale="Manage Softs slightly longer to switch onto Medium (RM) or react to a rain shower.",
+                    rationale=f"Manage Softs slightly longer to switch onto {end_c_lbl} or react to a rain shower.",
                     trigger_condition="Uncertain weather or likely FCY.",
                 ),
             ]
     elif eff_start == "hard":
-        seq_a = "Hard (RH) → Soft (RS)" if stops_est >= 1 else "Hard (RH) Durchfahrt"
-        seq_b = "Hard (RH) → Medium (RM)" if stops_est >= 1 else "Hard (RH) + FCY-Stopp"
-        seq_c = "Hard (RH) → Wetter / FCY"
+        end_a = pick_dry("soft")
+        end_b = pick_dry("medium")
+        end_a_lbl = compound_lbl[end_a]
+        seq_a = fmt_seq("hard", end_a) if stops_est >= 1 else "Hard (RH) Durchfahrt"
+        seq_b = fmt_seq("hard", end_b) if stops_est >= 1 else "Hard (RH) + FCY-Stopp"
+        flex_end = f"Inter / {compound_lbl[end_a]}" if "inter" in allowed else compound_lbl[end_a]
+        seq_c = "Hard (RH) → Wetter / FCY" if is_de else "Hard (RH) → Weather / FCY"
         if is_de:
             variants = [
                 StrategyVariant(
@@ -813,10 +938,10 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Niedrig",
                     pit_window=f"Spät (~Min {late_min})" if stops_est >= 1 else "Kein Stopp",
                     refuel_l=0.0,
-                    tyre_action="Stint 1: Hard (RH) lang → Schlusssprint auf Soft (RS)" if stops_est >= 1 else "Stint 1: Hard (RH) bis Ziel",
+                    tyre_action=f"Stint 1: Hard (RH) lang → Schlusssprint auf {end_a_lbl}" if stops_est >= 1 else "Stint 1: Hard (RH) bis Ziel",
                     rationale=(
                         f"Du startest auf Hard (RH): Fahre einen langen ersten Stint bis ~Min {late_min} in freier Luft "
-                        "und attackiere im Schlussstint auf frischen Softs (RS)."
+                        f"und attackiere im Schlussstint auf frischen {end_a_lbl}."
                         if stops_est >= 1
                         else f"Für {dist_lbl} ohne Stopp hält Hard (RH) konstant bis ins Ziel."
                     ),
@@ -831,7 +956,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     refuel_l=0.0,
                     tyre_action=seq_b,
                     rationale="Vermeidet jedes Risiko auf weichen Reifen und sichert konstante Rundenzeiten im zweiten Stint.",
-                    trigger_condition="Wenn Softs auf dieser Strecke zu schnell überhitzen.",
+                    trigger_condition="Wenn weichere Reifen auf dieser Strecke zu schnell überhitzen.",
                 ),
                 StrategyVariant(
                     plan_code="Plan C",
@@ -840,7 +965,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Mittel",
                     pit_window="So spät wie möglich / bei FCY",
                     refuel_l=0.0,
-                    tyre_action="Hard (RH) maximal strecken → Inter / Soft",
+                    tyre_action=f"Hard (RH) maximal strecken → {flex_end}",
                     rationale="Nutzt die Haltbarkeit von Hard (RH), um einen möglichen Regenschauer oder ein Safety Car abzuwarten.",
                     trigger_condition="Bei Regenrisiko oder hoher FCY-Wahrscheinlichkeit.",
                 ),
@@ -854,9 +979,9 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Low",
                     pit_window=f"Late (~min {late_min})" if stops_est >= 1 else "No stop",
                     refuel_l=0.0,
-                    tyre_action="Stint 1: Long Hard (RH) → Soft (RS) sprint" if stops_est >= 1 else "Stint 1: Hard (RH) to finish",
+                    tyre_action=f"Stint 1: Long Hard (RH) → {end_a_lbl} sprint" if stops_est >= 1 else "Stint 1: Hard (RH) to finish",
                     rationale=(
-                        f"Starting on Hard (RH): extend Stint 1 to ~min {late_min} in clean air, then attack on fresh Softs (RS)."
+                        f"Starting on Hard (RH): extend Stint 1 to ~min {late_min} in clean air, then attack on fresh {end_a_lbl}."
                         if stops_est >= 1
                         else f"For {dist_lbl} non-stop, Hard (RH) stays consistent to the flag."
                     ),
@@ -871,7 +996,7 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     refuel_l=0.0,
                     tyre_action=seq_b,
                     rationale="Zero risk of late soft-tyre drop-off with steady pace to the checkered flag.",
-                    trigger_condition="If Soft tyres overheat quickly on this circuit.",
+                    trigger_condition="If softer tyres overheat quickly on this circuit.",
                 ),
                 StrategyVariant(
                     plan_code="Plan C",
@@ -880,20 +1005,24 @@ def _build_pre_race_briefing(state: RaceStrategyState, lang: str = "de") -> Tact
                     risk_level="Medium",
                     pit_window="As late as possible / under FCY",
                     refuel_l=0.0,
-                    tyre_action="Stretch Hard (RH) → Inter / Soft",
+                    tyre_action=f"Stretch Hard (RH) → {flex_end}",
                     rationale="Leverages Hard durability to wait for a rain shower or cheap FCY pit stop.",
                     trigger_condition="Changeable weather or likely FCY.",
                 ),
             ]
     else:
-        # Medium (RM) or Auto (balanced Medium baseline + Soft->Hard Undercut + Hard->Soft Overcut!)
+        # Medium (RM) or Auto (balanced Medium baseline + undercut + overcut strictly from allowed compounds!)
+        b_start = pick_dry("soft") if chosen_tyre == "auto" else "medium"
+        b_end = pick_dry("hard") if (chosen_tyre == "auto" and b_start == "soft") else pick_dry("soft")
+        c_start = pick_dry("hard") if chosen_tyre == "auto" else "medium"
+        c_end = pick_dry("soft") if (chosen_tyre == "auto" and c_start == "hard") else pick_dry("hard")
         seq_a = (
-            "Medium (RM) → Medium (RM)"
+            fmt_seq("medium", "medium")
             if stops_est == 1
-            else ("Medium (RM) → Soft (RS) → Medium (RM)" if stops_est >= 2 else "Medium (RM) Durchfahrt")
+            else (fmt_seq("medium", pick_dry("soft"), "medium") if stops_est >= 2 else "Medium (RM) Durchfahrt")
         )
-        seq_b = "Soft (RS) → Hard (RH)" if (chosen_tyre == "auto" and stops_est >= 1) else "Medium (RM) → Soft (RS)"
-        seq_c = "Hard (RH) → Soft (RS)" if (chosen_tyre == "auto" and stops_est >= 1) else "Medium (RM) → Hard (RH)"
+        seq_b = fmt_seq(b_start, b_end) if stops_est >= 1 else fmt_seq(b_start)
+        seq_c = fmt_seq(c_start, c_end) if stops_est >= 1 else fmt_seq(c_start)
         if is_de:
             variants = [
                 StrategyVariant(
@@ -1016,27 +1145,38 @@ class TacticalAdvisorService:
         is_de = eff_lang == "de"
         game_lbl = (state.game or state.config.preflight_game or "Sim").strip()
         is_wet_start = state.effective_tyre_compound in ("inter", "wet")
+        allowed = state.config.allowed_tyre_compounds or ["hard", "medium", "soft", "inter", "wet"]
+        allowed_clause_de = (
+            f" WICHTIG: Nur diese Reifenmischungen sind im Rennen erlaubt: {', '.join(allowed)} — empfiehl NIEMALS eine gesperrte Mischung!"
+            if len(allowed) < 5
+            else ""
+        )
+        allowed_clause_en = (
+            f" IMPORTANT: Only these compounds are allowed in this race: {', '.join(allowed)} — NEVER recommend a locked compound!"
+            if len(allowed) < 5
+            else ""
+        )
         if is_wet_start:
             wet_lbl = "Full Wet (W)" if state.effective_tyre_compound == "wet" else "Inter (IM)"
             note = (
                 f"Pre-Race Regenstart Sanity-Check ({game_lbl} • {track_name}): Der Fahrer hat explizit REGENSTART ({wet_lbl}) vorgegeben — "
                 "die Strecke ist beim Start NASS! Empfiehl NIEMALS Slicks als Startreifen, sondern prüfe `inter` vs. `wet` für Stint 1 "
-                "(zurückgeben in `recommended_start_tyre`) und plane den späteren Crossover auf Slicks bei Abtrocknen."
+                f"(zurückgeben in `recommended_start_tyre`) und plane den späteren Crossover auf Slicks bei Abtrocknen.{allowed_clause_de}"
                 if is_de
                 else f"Pre-race wet-start sanity check ({game_lbl} • {track_name}): the driver explicitly set a WET START ({wet_lbl}) — "
                 "the track is WET at race start! NEVER recommend slicks as starting tyre; validate `inter` vs `wet` for Stint 1 "
-                "(return in `recommended_start_tyre`) and plan the later crossover to slicks when drying."
+                f"(return in `recommended_start_tyre`) and plan the later crossover to slicks when drying.{allowed_clause_en}"
             )
         else:
             note = (
-                f"Pre-Race Sanity-Check ({game_lbl} • {track_name}): Prüfe kritisch, welcher Startreifen (soft/medium/hard/inter/wet) "
+                f"Pre-Race Sanity-Check ({game_lbl} • {track_name}): Prüfe kritisch, welcher Startreifen ({'/'.join(allowed)}) "
                 "für Stint 1 optimal zu Spiel, Strecke, Renndistanz, Pflichtstopps und Boxenverlust passt — übernimm den vorgewählten Reifen "
                 "NICHT blind, wenn eine andere Mischung besser ist! Gib den optimalen Stint-1-Reifen zwingend in `recommended_start_tyre` zurück "
-                "und plane passende Stint-Abfolgen (z. B. Soft → Hard Undercut, Medium → Medium, Hard → Soft Overcut, oder Durchfahren bei 0 Stopps)."
+                f"und plane passende Stint-Abfolgen (z. B. Soft → Hard Undercut, Medium → Medium, Hard → Soft Overcut, oder Durchfahren bei 0 Stopps).{allowed_clause_de}"
                 if is_de
-                else f"Pre-race sanity check ({game_lbl} • {track_name}): critically evaluate which starting tyre (soft/medium/hard/inter/wet) "
+                else f"Pre-race sanity check ({game_lbl} • {track_name}): critically evaluate which starting tyre ({'/'.join(allowed)}) "
                 "fits game, track, race length, mandatory stops, and pit loss best — do NOT blindly accept the preselected tyre if another compound "
-                "is better! Return the optimal Stint-1 compound in `recommended_start_tyre` and build concrete stint sequences."
+                f"is better! Return the optimal Stint-1 compound in `recommended_start_tyre` and build concrete stint sequences.{allowed_clause_en}"
             )
         return self.generate_tactical_plans(state, focus_note=note, lang=eff_lang)
 
@@ -1114,6 +1254,7 @@ class TacticalAdvisorService:
             },
             "tyres": {
                 "compound": state.tyre_compound,
+                "allowed_compounds": state.config.allowed_tyre_compounds,
                 "target_psi": state.config.target_tyre_psi,
                 "wear_sensor_available": state.tyre_wear_available,
                 "stint_laps": state.stint_laps,
@@ -1171,8 +1312,9 @@ class TacticalAdvisorService:
                 "7. Genau EINE Variante hat `recommended: true`.\n"
                 "8. Wenn `driver_selected_plan.plan_code` gesetzt ist, hat der Fahrer diesen Plan aktiv gewählt: unterstütze seinen Plan mit konkretem Boxenfenster/Nachtanken und schlage nur bei einer echten Lageänderung (Regen-Crossover, FCY/Safety Car, Reifen-Cliff) aktiv einen Wechsel vor.\n"
                 "9. Plane bei 1+ Stopps stets konkrete Stint-Reifen-Abfolgen (z. B. Soft → Hard für frühen Undercut, Hard → Soft für späten Overcut, Medium → Medium ausgewogen) passend zu Strecke, aktuellem Reifen, Pflichtstopps und Boxenverlust.\n"
-                "10. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter). Schreibe auf Deutsch für Platzierungen IMMER 'Platz 10' statt 'P10', damit die Sprachausgabe es sauber deutsch ausspricht!\n"
-                "11. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
+                "10. Empfiehl NIEMALS eine Reifenmischung, die nicht in `tyres.allowed_compounds` enthalten ist — weder in `recommended_start_tyre` noch in den Stint-Abfolgen!\n"
+                "11. `radio_summary` ist ein knackiger Boxenfunk-Spruch (max. 2 kurze Sätze, unter 35 Wörter). Schreibe auf Deutsch für Platzierungen IMMER 'Platz 10' statt 'P10', damit die Sprachausgabe es sauber deutsch ausspricht!\n"
+                "12. Antworte auf Deutsch als valides JSON mit exakt diesem Schema:\n"
                 "{\n"
                 '  "situation_summary": "1 kurzer Satz zur aktuellen Lage",\n'
                 '  "recommended_plan": "Plan A",\n'
@@ -1208,8 +1350,9 @@ class TacticalAdvisorService:
                 "7. Exactly ONE variant has `recommended: true`.\n"
                 "8. If `driver_selected_plan.plan_code` is set, the driver actively chose that plan: support it with exact pit window and refuel targets, and only recommend switching away if conditions genuinely changed (rain crossover, FCY/Safety Car, or tyre cliff).\n"
                 "9. For 1+ stop races, always propose concrete stint compound sequences (e.g. Soft -> Hard early undercut, Hard -> Soft late overcut, Medium -> Medium balanced) matching track, current tyre, mandatory stops, and pit loss.\n"
-                "10. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
-                "11. Reply in English as valid JSON with this exact schema:\n"
+                "10. NEVER recommend any tyre compound not listed in `tyres.allowed_compounds` — neither in `recommended_start_tyre` nor in stint sequences!\n"
+                "11. `radio_summary` is a crisp pit-radio call (max 2 short sentences, under 35 words) for the recommended plan.\n"
+                "12. Reply in English as valid JSON with this exact schema:\n"
                 "{\n"
                 '  "situation_summary": "1 short sentence summarizing the current situation",\n'
                 '  "recommended_plan": "Plan A",\n'

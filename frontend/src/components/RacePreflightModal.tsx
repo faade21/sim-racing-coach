@@ -2,8 +2,29 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { CheckCircle2, CloudRain, Flag, Fuel, Gamepad2, MapPin, Play, Radio, Search, Timer, Wrench, X } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
-import type { RaceConfig, RaceTrackOption } from '../types'
+import type { PlayableTyreCompound, RaceConfig, RaceTrackOption } from '../types'
 import { TyreCompoundSelector, type TyreCompoundKey } from './TyreCompoundSelector'
+
+const ALL_TYRES: PlayableTyreCompound[] = ['hard', 'medium', 'soft', 'inter', 'wet']
+const TYRE_SHORT: Record<PlayableTyreCompound, string> = {
+  hard: 'RH',
+  medium: 'RM',
+  soft: 'RS',
+  inter: 'IM',
+  wet: 'W',
+}
+const TYRE_LONG: Record<PlayableTyreCompound, string> = {
+  hard: 'Hard',
+  medium: 'Medium',
+  soft: 'Soft',
+  inter: 'Inter',
+  wet: 'Wet',
+}
+const DRY_FALLBACK: Record<'soft' | 'medium' | 'hard', Array<'soft' | 'medium' | 'hard'>> = {
+  soft: ['soft', 'medium', 'hard'],
+  medium: ['medium', 'hard', 'soft'],
+  hard: ['hard', 'medium', 'soft'],
+}
 
 type SimId = 'GranTurismo7' | 'AssettoCorsaCompetizione' | 'IRacing' | 'LeMansUltimate'
 
@@ -80,6 +101,11 @@ export const RacePreflightModal: React.FC<Props> = ({
   const [distMode, setDistMode] = useState<'auto' | 'time_min' | 'laps'>(config.distance_override_mode || 'auto')
   const [distValue, setDistValue] = useState<number>(config.distance_override_value || 0)
   const [startTyre, setStartTyre] = useState<TyreCompoundKey>(config.tyre_compound_override || 'auto')
+  const [allowedTyres, setAllowedTyres] = useState<PlayableTyreCompound[]>(() =>
+    config.allowed_tyre_compounds && config.allowed_tyre_compounds.length > 0
+      ? config.allowed_tyre_compounds
+      : ALL_TYRES
+  )
   const [mandatoryStops, setMandatoryStops] = useState<number>(config.mandatory_pit_stops || 0)
   const [mandatoryTyreChange, setMandatoryTyreChange] = useState<boolean>(Boolean(config.mandatory_tyre_change))
   const [pitLoss, setPitLoss] = useState<number>(config.pit_stop_loss_s ?? 30)
@@ -107,6 +133,11 @@ export const RacePreflightModal: React.FC<Props> = ({
       setDistMode(config.distance_override_mode || 'auto')
       setDistValue(config.distance_override_value || 0)
       setStartTyre(config.tyre_compound_override || 'auto')
+      setAllowedTyres(
+        config.allowed_tyre_compounds && config.allowed_tyre_compounds.length > 0
+          ? config.allowed_tyre_compounds
+          : ALL_TYRES
+      )
       setMandatoryStops(config.mandatory_pit_stops || 0)
       setMandatoryTyreChange(Boolean(config.mandatory_tyre_change))
       setPitLoss(config.pit_stop_loss_s ?? 30)
@@ -157,108 +188,192 @@ export const RacePreflightModal: React.FC<Props> = ({
     const midMin = Math.max(10, Math.round(estMin * 0.5))
     const lateMin = Math.max(12, Math.round(estMin * 0.68))
 
+    const pickDry = (pref: 'soft' | 'medium' | 'hard'): PlayableTyreCompound => {
+      for (const c of DRY_FALLBACK[pref]) {
+        if (allowedTyres.includes(c)) return c
+      }
+      return allowedTyres[0] || pref
+    }
+    const pickWet = (pref: 'inter' | 'wet'): PlayableTyreCompound => {
+      if (allowedTyres.includes(pref)) return pref
+      const other: PlayableTyreCompound = pref === 'inter' ? 'wet' : 'inter'
+      if (allowedTyres.includes(other)) return other
+      return pickDry('medium')
+    }
+    const allowedDry = (['soft', 'medium', 'hard'] as const).filter((c) => allowedTyres.includes(c))
+
     if (startWeather === 'wet' || startWeather === 'heavy_rain') {
-      const wetKey: TyreCompoundKey = startWeather === 'heavy_rain' ? 'wet' : 'inter'
-      const sLbl = wetKey === 'wet' ? 'Wet (W)' : 'Inter (IM)'
+      const wetKey = pickWet(startWeather === 'heavy_rain' ? 'wet' : 'inter')
+      const sLbl = `${TYRE_LONG[wetKey]} (${TYRE_SHORT[wetKey]})`
+      const dryA = pickDry('medium')
+      const dryB = pickDry('soft')
+      const dryPairA = dryA === dryB ? TYRE_SHORT[dryA] : `${TYRE_SHORT[dryA]} / ${TYRE_SHORT[dryB]}`
+      const dryPairC = dryA === dryB ? TYRE_SHORT[dryB] : `${TYRE_SHORT[dryB]} / ${TYRE_SHORT[dryA]}`
       return [
         {
           code: 'Plan A',
           recommended: true,
-          startTyre: wetKey,
-          title: tr(`Regen-Start (${sLbl} → Slicks)`, `Wet Start (${sLbl} → Slicks)`),
+          startTyre: wetKey as TyreCompoundKey,
+          title: tr(`Regen-Start (${sLbl} → Trocken)`, `Wet Start (${sLbl} → Slicks)`),
           window: tr('Bei Crossover (~15% Nässe)', 'At crossover (~15% wet)'),
-          stint: `${sLbl} → RM / RS`,
+          stint: `${TYRE_SHORT[wetKey]} → ${dryPairA}`,
         },
         {
           code: 'Plan B',
           recommended: false,
-          startTyre: wetKey,
+          startTyre: wetKey as TyreCompoundKey,
           title: tr(`Durchgehend Nass (${sLbl})`, `Stay Wet (${sLbl})`),
           window: stopsEst >= 1 ? tr('Rennmitte / Tankfenster', 'Mid-race / fuel window') : tr('Kein Stopp', 'No stop'),
-          stint: `${sLbl} → ${sLbl}`,
+          stint: `${TYRE_SHORT[wetKey]} → ${TYRE_SHORT[wetKey]}`,
         },
         {
           code: 'Plan C',
           recommended: false,
-          startTyre: wetKey,
+          startTyre: wetKey as TyreCompoundKey,
           title: tr('Früher Risiko-Undercut Slicks', 'Early Slick Undercut'),
           window: tr('Erste trockene Linie', 'First drying line'),
-          stint: `${sLbl} → RS / RM`,
+          stint: `${TYRE_SHORT[wetKey]} → ${dryPairC}`,
         },
       ]
     }
 
-    const autoRec: 'soft' | 'medium' | 'hard' =
+    if (allowedDry.length === 1) {
+      const onlyC = allowedDry[0]
+      const onlyS = TYRE_SHORT[onlyC]
+      const onlyL = TYRE_LONG[onlyC]
+      return [
+        {
+          code: 'Plan A',
+          recommended: true,
+          startTyre: onlyC as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr(`Standard auf ${onlyL}`, `Standard on ${onlyL}`) : tr(`${onlyL}-Durchfahrt`, `${onlyL} Non-Stop`),
+          window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 2 ? `${onlyS} → ${onlyS} → ${onlyS}` : stopsEst === 1 ? `${onlyS} → ${onlyS}` : onlyS,
+        },
+        {
+          code: 'Plan B',
+          recommended: false,
+          startTyre: onlyC as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr(`Früher Undercut (${onlyS})`, `Early Undercut (${onlyS})`) : tr(`${onlyL} Attacke`, `${onlyL} Attack`),
+          window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Kein Stopp', 'No stop'),
+          stint: stopsEst >= 1 ? `${onlyS} → ${onlyS}` : onlyS,
+        },
+        {
+          code: 'Plan C',
+          recommended: false,
+          startTyre: onlyC as TyreCompoundKey,
+          title: stopsEst >= 1 ? tr(`Langer Overcut / FCY (${onlyS})`, `Long Overcut / FCY (${onlyS})`) : tr(`${onlyL} / Wetter-Flex`, `${onlyL} / Weather Flex`),
+          window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('FCY / Wetter', 'FCY / weather'),
+          stint: stopsEst >= 1 ? `${onlyS} → ${onlyS}` : onlyS,
+        },
+      ]
+    }
+
+    const basePref: 'soft' | 'medium' | 'hard' =
       stintMin <= 22 && pitLoss < 40
         ? 'soft'
         : stintMin > 36 || (stintMin > 30 && pitLoss >= 38)
           ? 'hard'
           : 'medium'
+    const autoRec = pickDry(basePref)
 
     if (autoRec === 'soft') {
+      const endA = pickDry('medium')
+      const startB = pickDry('medium')
+      const endB = pickDry('soft')
+      const startC = pickDry('hard')
       return [
         {
           code: 'Plan A',
           recommended: true,
           startTyre: 'soft' as TyreCompoundKey,
-          title: stopsEst >= 1 ? tr('Sprint-Attacke: Soft → Medium', 'Sprint Attack: Soft → Medium') : tr('Soft-Sprint durchfahren', 'Soft Sprint Non-Stop'),
+          title:
+            stopsEst >= 1
+              ? tr(`Sprint-Attacke: Soft → ${TYRE_LONG[endA]}`, `Sprint Attack: Soft → ${TYRE_LONG[endA]}`)
+              : tr('Soft-Sprint durchfahren', 'Soft Sprint Non-Stop'),
           window: stopsEst >= 1 ? tr(`~Min ${midMin}`, `~min ${midMin}`) : tr('Kein Stopp', 'No stop'),
-          stint: stopsEst >= 2 ? 'RS → RS → RM' : stopsEst === 1 ? 'RS → RM' : 'RS',
+          stint:
+            stopsEst >= 2
+              ? `RS → RS → ${TYRE_SHORT[endA]}`
+              : stopsEst === 1
+                ? `RS → ${TYRE_SHORT[endA]}`
+                : 'RS',
         },
         {
           code: 'Plan B',
           recommended: false,
-          startTyre: 'medium' as TyreCompoundKey,
-          title: stopsEst >= 1 ? tr('Ausgewogen: Medium → Soft', 'Balanced: Medium → Soft') : tr('Medium konstant', 'Consistent Medium'),
+          startTyre: startB as TyreCompoundKey,
+          title:
+            stopsEst >= 1
+              ? tr(`Ausgewogen: ${TYRE_LONG[startB]} → ${TYRE_LONG[endB]}`, `Balanced: ${TYRE_LONG[startB]} → ${TYRE_LONG[endB]}`)
+              : tr(`${TYRE_LONG[startB]} konstant`, `Consistent ${TYRE_LONG[startB]}`),
           window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('Kein Stopp', 'No stop'),
-          stint: stopsEst >= 1 ? 'RM → RS' : 'RM',
+          stint: stopsEst >= 1 ? `${TYRE_SHORT[startB]} → ${TYRE_SHORT[endB]}` : TYRE_SHORT[startB],
         },
         {
           code: 'Plan C',
           recommended: false,
-          startTyre: 'hard' as TyreCompoundKey,
+          startTyre: startC as TyreCompoundKey,
           title: tr('Langer Stint / Wetter-Flex', 'Long Stint / Weather Flex'),
           window: stopsEst >= 1 ? tr('Spät / FCY', 'Late / FCY') : tr('FCY / Wetter', 'FCY / weather'),
-          stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
+          stint: stopsEst >= 1 ? `${TYRE_SHORT[startC]} → ${TYRE_SHORT[endB]}` : TYRE_SHORT[startC],
         },
       ]
     }
 
     if (autoRec === 'hard') {
+      const endA = pickDry('soft')
+      const startB = pickDry('medium')
+      const startC = pickDry('soft')
       return [
         {
           code: 'Plan A',
           recommended: true,
           startTyre: 'hard' as TyreCompoundKey,
-          title: stopsEst >= 1 ? tr('Langer Overcut: Hard → Soft', 'Long Overcut: Hard → Soft') : tr('Hard-Durchfahrt', 'Hard Non-Stop'),
+          title:
+            stopsEst >= 1
+              ? tr(`Langer Overcut: Hard → ${TYRE_LONG[endA]}`, `Long Overcut: Hard → ${TYRE_LONG[endA]}`)
+              : tr('Hard-Durchfahrt', 'Hard Non-Stop'),
           window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('Kein Stopp', 'No stop'),
-          stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
+          stint: stopsEst >= 1 ? `RH → ${TYRE_SHORT[endA]}` : 'RH',
         },
         {
           code: 'Plan B',
           recommended: false,
-          startTyre: 'medium' as TyreCompoundKey,
-          title: stopsEst >= 1 ? tr('Ausgewogen: Medium → Medium', 'Balanced: Medium → Medium') : tr('Medium + Fuel-Save', 'Medium + Fuel Save'),
+          startTyre: startB as TyreCompoundKey,
+          title:
+            stopsEst >= 1
+              ? tr(`Ausgewogen: ${TYRE_LONG[startB]} → ${TYRE_LONG[startB]}`, `Balanced: ${TYRE_LONG[startB]} → ${TYRE_LONG[startB]}`)
+              : tr(`${TYRE_LONG[startB]} + Fuel-Save`, `${TYRE_LONG[startB]} + Fuel Save`),
           window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
-          stint: stopsEst >= 1 ? 'RM → RM' : 'RM',
+          stint: stopsEst >= 1 ? `${TYRE_SHORT[startB]} → ${TYRE_SHORT[startB]}` : TYRE_SHORT[startB],
         },
         {
           code: 'Plan C',
           recommended: false,
-          startTyre: 'soft' as TyreCompoundKey,
-          title: tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard'),
+          startTyre: startC as TyreCompoundKey,
+          title: tr(`Früher Undercut: ${TYRE_LONG[startC]} → Hard`, `Early Undercut: ${TYRE_LONG[startC]} → Hard`),
           window: tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`),
-          stint: 'RS → RH',
+          stint: `${TYRE_SHORT[startC]} → RH`,
         },
       ]
     }
 
-    const seqA = stopsEst === 1 ? 'RM → RM' : stopsEst >= 2 ? 'RM → RS → RM' : 'RM'
+    const bStart = pickDry('soft')
+    const bEnd = bStart === 'soft' ? pickDry('hard') : pickDry('soft')
+    const cStart = pickDry('hard')
+    const cEnd = cStart === 'hard' ? pickDry('soft') : pickDry('hard')
+    const seqA =
+      stopsEst === 1
+        ? `${TYRE_SHORT[autoRec]} → ${TYRE_SHORT[autoRec]}`
+        : stopsEst >= 2
+          ? `${TYRE_SHORT[autoRec]} → ${TYRE_SHORT[bStart]} → ${TYRE_SHORT[autoRec]}`
+          : TYRE_SHORT[autoRec]
     return [
       {
         code: 'Plan A',
         recommended: true,
-        startTyre: 'medium' as TyreCompoundKey,
+        startTyre: autoRec as TyreCompoundKey,
         title: tr(`Ausgewogen: ${seqA}`, `Balanced: ${seqA}`),
         window: stopsEst >= 1 ? tr(`Mitte (~Min ${midMin})`, `Mid (~min ${midMin})`) : tr('Kein Stopp', 'No stop'),
         stint: `${seqA} (~${Math.round(stintMin)}m/Stint)`,
@@ -266,21 +381,27 @@ export const RacePreflightModal: React.FC<Props> = ({
       {
         code: 'Plan B',
         recommended: false,
-        startTyre: 'soft' as TyreCompoundKey,
-        title: stopsEst >= 1 ? tr('Früher Undercut: Soft → Hard', 'Early Undercut: Soft → Hard') : tr('Soft-Attacke', 'Soft Attack'),
+        startTyre: bStart as TyreCompoundKey,
+        title:
+          stopsEst >= 1
+            ? tr(`Früher Undercut: ${TYRE_LONG[bStart]} → ${TYRE_LONG[bEnd]}`, `Early Undercut: ${TYRE_LONG[bStart]} → ${TYRE_LONG[bEnd]}`)
+            : tr(`${TYRE_LONG[bStart]}-Attacke`, `${TYRE_LONG[bStart]} Attack`),
         window: stopsEst >= 1 ? tr(`Früh (~Min ${earlyMin})`, `Early (~min ${earlyMin})`) : tr('Kein Stopp', 'No stop'),
-        stint: stopsEst >= 1 ? 'RS → RH' : 'RS',
+        stint: stopsEst >= 1 ? `${TYRE_SHORT[bStart]} → ${TYRE_SHORT[bEnd]}` : TYRE_SHORT[bStart],
       },
       {
         code: 'Plan C',
         recommended: false,
-        startTyre: 'hard' as TyreCompoundKey,
-        title: stopsEst >= 1 ? tr('Langer Overcut: Hard → Soft', 'Long Overcut: Hard → Soft') : tr('Hard / Wetter-Flex', 'Hard / Weather Flex'),
+        startTyre: cStart as TyreCompoundKey,
+        title:
+          stopsEst >= 1
+            ? tr(`Langer Overcut: ${TYRE_LONG[cStart]} → ${TYRE_LONG[cEnd]}`, `Long Overcut: ${TYRE_LONG[cStart]} → ${TYRE_LONG[cEnd]}`)
+            : tr(`${TYRE_LONG[cStart]} / Wetter-Flex`, `${TYRE_LONG[cStart]} / Weather Flex`),
         window: stopsEst >= 1 ? tr(`Spät (~Min ${lateMin})`, `Late (~min ${lateMin})`) : tr('FCY / Wetter', 'FCY / weather'),
-        stint: stopsEst >= 1 ? 'RH → RS' : 'RH',
+        stint: stopsEst >= 1 ? `${TYRE_SHORT[cStart]} → ${TYRE_SHORT[cEnd]}` : TYRE_SHORT[cStart],
       },
     ]
-  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, startWeather, tr])
+  }, [distMode, distValue, trackLengthM, mandatoryStops, pitLoss, startWeather, allowedTyres, tr])
 
   // Keep GT7 starting tyre live-synced when race parameters (laps/time/stops/pit loss/start weather) change,
   // unless the driver explicitly picked a manual tyre override in Step 4.
@@ -302,18 +423,42 @@ export const RacePreflightModal: React.FC<Props> = ({
     }
   }
 
+  const handleToggleAllowedTyre = (compound: PlayableTyreCompound) => {
+    setAllowedTyres((prev) => {
+      const has = prev.includes(compound)
+      if (has && prev.length <= 1) return prev
+      const next = has ? prev.filter((c) => c !== compound) : ALL_TYRES.filter((c) => prev.includes(c) || c === compound)
+      if (has && startTyre === compound) {
+        tyreManuallyPickedRef.current = false
+      }
+      if (has) {
+        const hasWet = next.includes('inter') || next.includes('wet')
+        if (!hasWet && startWeather !== 'dry') {
+          setStartWeather('dry')
+          tyreManuallyPickedRef.current = false
+        }
+      }
+      return next
+    })
+  }
+
   const handleSubmit = async () => {
     if (saving) return
     setSaving(true)
     try {
       const matched = chosenPlanCode ? preflightPlans.find((p) => p.code === chosenPlanCode) : null
+      const safeStartTyre: TyreCompoundKey =
+        isGt7 && startTyre !== 'auto' && startTyre !== 'slick' && !allowedTyres.includes(startTyre)
+          ? (preflightPlans.find((p) => p.code === chosenPlanCode)?.startTyre || preflightPlans[0].startTyre)
+          : startTyre
       await onConfirm(
         selectedSim,
         {
           mode: 'race',
           distance_override_mode: distMode,
           distance_override_value: distMode === 'auto' ? 0 : Math.max(1, distValue || 1),
-          tyre_compound_override: isGt7 ? startTyre : 'auto',
+          tyre_compound_override: isGt7 ? safeStartTyre : 'auto',
+          allowed_tyre_compounds: isGt7 ? allowedTyres : ALL_TYRES,
           mandatory_pit_stops: mandatoryStops,
           mandatory_tyre_change: mandatoryStops > 0 ? mandatoryTyreChange : false,
           pit_stop_loss_s: Math.max(5, Math.min(120, pitLoss || 30)),
@@ -810,13 +955,20 @@ export const RacePreflightModal: React.FC<Props> = ({
                     <Wrench className="w-3.5 h-3.5 text-cyan-400" />
                     {tr('4. Startreifen (GT7)', '4. Starting Tyre (GT7)')}
                   </div>
-                  <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
-                    {tr(`Passend zu ${activePlan.code}`, `For ${activePlan.code}`)}:{' '}
-                    <strong className="text-emerald-300">{recLabel}</strong>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[10px] text-slate-500">
+                      {tr('Häkchen abwählen = im Rennen gesperrt', 'Uncheck = locked in this race')}
+                    </span>
+                    <div className="text-[11px] text-slate-400 bg-carbon-950 border border-carbon-800 rounded-md px-2 py-0.5">
+                      {tr(`Passend zu ${activePlan.code}`, `For ${activePlan.code}`)}:{' '}
+                      <strong className="text-emerald-300">{recLabel}</strong>
+                    </div>
                   </div>
                 </div>
                 <TyreCompoundSelector
                   value={startTyre}
+                  allowedCompounds={allowedTyres}
+                  onToggleAllowed={handleToggleAllowedTyre}
                   onChange={(next) => {
                     tyreManuallyPickedRef.current = true
                     setStartTyre(next)

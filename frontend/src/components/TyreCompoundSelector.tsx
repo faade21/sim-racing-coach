@@ -1,18 +1,23 @@
 import React from 'react'
+import { Check } from 'lucide-react'
 import { useI18n } from '../i18n'
-import type { RaceConfig } from '../types'
+import type { PlayableTyreCompound, RaceConfig } from '../types'
 
 export type TyreCompoundKey = NonNullable<RaceConfig['tyre_compound_override']>
 
 interface Props {
   value: TyreCompoundKey
   onChange: (next: TyreCompoundKey) => void
+  allowedCompounds?: PlayableTyreCompound[]
+  onToggleAllowed?: (compound: PlayableTyreCompound) => void
   gridClassName?: string
 }
 
 export const TyreCompoundSelector: React.FC<Props> = ({
   value,
   onChange,
+  allowedCompounds,
+  onToggleAllowed,
   gridClassName = 'grid-cols-2 sm:grid-cols-3',
 }) => {
   const { tr } = useI18n()
@@ -77,48 +82,113 @@ export const TyreCompoundSelector: React.FC<Props> = ({
   return (
     <div className={`grid gap-2 ${gridClassName}`}>
       {options.map((opt) => {
-        const isActive = value === opt.id || (value === 'slick' && opt.id === 'medium')
+        const isPlayable = opt.id !== 'auto'
+        const isAllowed = !isPlayable || !allowedCompounds || allowedCompounds.includes(opt.id)
+        const isLastAllowed =
+          isPlayable && isAllowed && allowedCompounds !== undefined && allowedCompounds.length <= 1
+        const isActive = isAllowed && (value === opt.id || (value === 'slick' && opt.id === 'medium'))
+        const showCheckbox = isPlayable && Boolean(onToggleAllowed)
+
         return (
-          <button
-            key={opt.id}
-            type="button"
-            onClick={() => onChange(opt.id)}
-            className={`flex items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left transition active:scale-[0.98] ${
-              isActive
-                ? opt.activeCls
-                : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
-            }`}
-          >
-            {opt.id === 'auto' ? (
-              <span
-                className="w-7 h-7 rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center text-xs font-extrabold shrink-0"
-                aria-hidden="true"
-              >
-                A
+          <div key={opt.id} className="relative">
+            <button
+              type="button"
+              disabled={!isAllowed}
+              onClick={() => onChange(opt.id)}
+              title={
+                !isAllowed
+                  ? tr('Im Preflight für dieses Rennen gesperrt', 'Locked for this race in Preflight')
+                  : undefined
+              }
+              className={`w-full flex items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left transition ${
+                showCheckbox ? 'pr-8' : ''
+              } ${
+                !isAllowed
+                  ? 'opacity-45 bg-carbon-950 border-carbon-800 text-slate-500 cursor-not-allowed'
+                  : isActive
+                    ? `${opt.activeCls} active:scale-[0.98]`
+                    : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70 active:scale-[0.98]'
+              }`}
+            >
+              {opt.id === 'auto' ? (
+                <span
+                  className="w-7 h-7 rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center text-xs font-extrabold shrink-0"
+                  aria-hidden="true"
+                >
+                  A
+                </span>
+              ) : (
+                <span
+                  className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    backgroundColor: '#111827',
+                    border: `3.5px solid ${opt.ring}`,
+                    boxShadow: `0 0 0 1px ${opt.ringOutline}`,
+                  }}
+                  aria-hidden="true"
+                >
+                  <span className="w-2 h-2 rounded-full bg-slate-500" />
+                </span>
+              )}
+              <span className="min-w-0 leading-tight">
+                <span
+                  className={`block text-sm font-extrabold font-mono tracking-tight ${
+                    !isAllowed ? 'line-through' : ''
+                  }`}
+                >
+                  {opt.code}
+                </span>
+                <span className="block text-[11px] opacity-85 truncate">
+                  {!isAllowed ? tr('Gesperrt', 'Locked') : opt.label}
+                </span>
               </span>
-            ) : (
-              <span
-                className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
-                style={{
-                  backgroundColor: '#111827',
-                  border: `3.5px solid ${opt.ring}`,
-                  boxShadow: `0 0 0 1px ${opt.ringOutline}`,
+              {isActive && !showCheckbox && (
+                <span className="ml-auto text-xs font-extrabold shrink-0" aria-hidden="true">
+                  ✓
+                </span>
+              )}
+              {isActive && showCheckbox && (
+                <span
+                  className="ml-auto self-end text-[11px] font-extrabold leading-none shrink-0"
+                  aria-hidden="true"
+                >
+                  ✓
+                </span>
+              )}
+            </button>
+
+            {showCheckbox && (
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={isAllowed}
+                aria-label={
+                  isAllowed
+                    ? tr(`${opt.code} sperren`, `Lock ${opt.code}`)
+                    : tr(`${opt.code} freigeben`, `Allow ${opt.code}`)
+                }
+                disabled={isLastAllowed}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onToggleAllowed?.(opt.id)
                 }}
-                aria-hidden="true"
+                title={
+                  isLastAllowed
+                    ? tr('Mindestens ein Reifen muss erlaubt bleiben', 'At least one tyre must stay allowed')
+                    : isAllowed
+                      ? tr('Erlaubt — klicken zum Sperren', 'Allowed — click to lock')
+                      : tr('Gesperrt — klicken zum Freigeben', 'Locked — click to allow')
+                }
+                className={`absolute top-1.5 right-1.5 z-10 w-5 h-5 rounded border flex items-center justify-center transition ${
+                  isAllowed
+                    ? 'bg-cyan-500/25 border-cyan-400 text-cyan-200 hover:bg-cyan-500/35'
+                    : 'bg-carbon-950 border-carbon-600 text-transparent hover:border-slate-400'
+                } ${isLastAllowed ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer'}`}
               >
-                <span className="w-2 h-2 rounded-full bg-slate-500" />
-              </span>
+                <Check className="w-3.5 h-3.5 stroke-[3]" />
+              </button>
             )}
-            <span className="min-w-0 leading-tight">
-              <span className="block text-sm font-extrabold font-mono tracking-tight">{opt.code}</span>
-              <span className="block text-[11px] opacity-85 truncate">{opt.label}</span>
-            </span>
-            {isActive && (
-              <span className="ml-auto text-xs font-extrabold shrink-0" aria-hidden="true">
-                ✓
-              </span>
-            )}
-          </button>
+          </div>
         )
       })}
     </div>

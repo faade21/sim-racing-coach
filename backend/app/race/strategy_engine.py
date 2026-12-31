@@ -28,6 +28,9 @@ class RaceConfig(BaseModel):
     auto_tactics_enabled: bool = True
     weather_override: Literal["auto", "dry", "damp", "wet", "heavy_rain"] = "auto"
     tyre_compound_override: Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"] = "auto"
+    allowed_tyre_compounds: list[Literal["hard", "medium", "soft", "inter", "wet"]] = Field(
+        default_factory=lambda: ["hard", "medium", "soft", "inter", "wet"]
+    )
     preflight_track_name: str = ""
     preflight_track_length_m: float = 0.0
     preflight_game: str = ""
@@ -48,9 +51,25 @@ class RaceConfigUpdate(BaseModel):
     auto_tactics_enabled: Optional[bool] = None
     weather_override: Optional[Literal["auto", "dry", "damp", "wet", "heavy_rain"]] = None
     tyre_compound_override: Optional[Literal["auto", "hard", "medium", "soft", "slick", "inter", "wet"]] = None
+    allowed_tyre_compounds: Optional[list[Literal["hard", "medium", "soft", "inter", "wet"]]] = None
     preflight_track_name: Optional[str] = None
     preflight_track_length_m: Optional[float] = None
     preflight_game: Optional[str] = None
+
+
+ALL_TYRE_COMPOUNDS: tuple[Literal["hard", "medium", "soft", "inter", "wet"], ...] = (
+    "hard",
+    "medium",
+    "soft",
+    "inter",
+    "wet",
+)
+
+_DRY_FALLBACK_ORDER: dict[str, tuple[Literal["hard", "medium", "soft"], ...]] = {
+    "soft": ("soft", "medium", "hard"),
+    "medium": ("medium", "hard", "soft"),
+    "hard": ("hard", "medium", "soft"),
+}
 
 
 _TYRE_COMPOUND_LABELS: dict[str, str] = {
@@ -345,7 +364,10 @@ class RaceStrategyEngine:
     def apply_pre_race_ai_start_tyre(self, compound: str) -> bool:
         """Applies AI Sanity Check's recommended Stint-1 starting tyre while still in Pre-Race Standby."""
         c = (compound or "").strip().lower()
-        if c not in ("hard", "medium", "soft", "inter", "wet"):
+        if c not in ALL_TYRE_COMPOUNDS:
+            return False
+        allowed = self.config.allowed_tyre_compounds or list(ALL_TYRE_COMPOUNDS)
+        if c not in allowed:
             return False
         now = time.monotonic()
         connected = self._is_demo or (self._last_frame_mono > 0 and (now - self._last_frame_mono) < 4.0)
@@ -590,6 +612,21 @@ class RaceStrategyEngine:
             self._pit_stops_completed = max(0, int(updates.pop("pit_stops_completed")))
         merged = self.config.model_dump()
         merged.update(updates)
+        if "allowed_tyre_compounds" in updates:
+            raw_allowed = merged.get("allowed_tyre_compounds") or []
+            filtered_allowed = [c for c in ALL_TYRE_COMPOUNDS if c in raw_allowed]
+            merged["allowed_tyre_compounds"] = filtered_allowed or list(ALL_TYRE_COMPOUNDS)
+        allowed = merged.get("allowed_tyre_compounds") or list(ALL_TYRE_COMPOUNDS)
+        cur_override = str(merged.get("tyre_compound_override") or "auto").lower()
+        if cur_override in ALL_TYRE_COMPOUNDS and cur_override not in allowed:
+            if cur_override in ("hard", "medium", "soft"):
+                pref_order = _DRY_FALLBACK_ORDER[cur_override]
+                fallback = next((c for c in pref_order if c in allowed), allowed[0])
+            else:
+                wet_order = ("inter", "wet") if cur_override == "inter" else ("wet", "inter")
+                fallback = next((c for c in wet_order if c in allowed), allowed[0])
+            merged["tyre_compound_override"] = fallback
+            updates["tyre_compound_override"] = fallback
         if int(merged.get("mandatory_pit_stops") or 0) <= 0:
             merged["mandatory_tyre_change"] = False
         self.config = RaceConfig.model_validate(merged)
@@ -2274,6 +2311,13 @@ class RaceStrategyEngine:
                     rec_idx = prev_idx
 
             rec = compounds[rec_idx]
+            allowed_all = self.config.allowed_tyre_compounds or list(ALL_TYRE_COMPOUNDS)
+            allowed_dry = [c for c in ("soft", "medium", "hard") if c in allowed_all]
+            adjusted_from: Optional[str] = None
+            if allowed_dry and rec not in allowed_dry:
+                adjusted_from = rec
+                rec = next((c for c in _DRY_FALLBACK_ORDER[rec] if c in allowed_dry), allowed_dry[0])
+                rec_idx = compounds.index(rec)
             prev_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[self._last_dry_stint_compound]
             if is_de:
                 if rec_idx > prev_idx:
@@ -2285,6 +2329,9 @@ class RaceStrategyEngine:
                     reason = f"Kurzer Rest-Stint (~{target_stint_laps:.0f} R / {target_stint_km:.0f} km) — genug Grip für weichere Mischung"
                 else:
                     reason = f"Bewährt aus erstem {prev_lbl}-Stint ({self._last_dry_stint_laps} R) für ~{target_stint_laps:.0f} R Rest-Stint"
+                if adjusted_from:
+                    adj_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[adjusted_from]
+                    reason = f"{reason} ({adj_lbl} gesperrt)"
             else:
                 if rec_idx > prev_idx:
                     reason = (
@@ -2295,6 +2342,9 @@ class RaceStrategyEngine:
                     reason = f"Short final stint (~{target_stint_laps:.0f} laps / {target_stint_km:.0f} km) — softer sprint compound fits"
                 else:
                     reason = f"Proven in earlier {prev_lbl} stint ({self._last_dry_stint_laps} laps) for ~{target_stint_laps:.0f}-lap stint"
+                if adjusted_from:
+                    adj_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[adjusted_from]
+                    reason = f"{reason} ({adj_lbl} locked)"
             return rec, reason
 
         # Case B: Started in wet (no prior dry stint measured yet) -> distance, pit loss & car class
@@ -2313,10 +2363,23 @@ class RaceStrategyEngine:
         else:
             rec = "hard"
 
+        allowed_all = self.config.allowed_tyre_compounds or list(ALL_TYRE_COMPOUNDS)
+        allowed_dry = [c for c in ("soft", "medium", "hard") if c in allowed_all]
+        adjusted_from_b: Optional[str] = None
+        if allowed_dry and rec not in allowed_dry:
+            adjusted_from_b = rec
+            rec = next((c for c in _DRY_FALLBACK_ORDER[rec] if c in allowed_dry), allowed_dry[0])
+
         if is_de:
             reason = f"~{target_stint_km:.0f} km Ziel-Stint ({target_stint_laps:.0f} R) bei {pit_loss_s:.0f} s Boxenverlust"
+            if adjusted_from_b:
+                adj_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[adjusted_from_b]
+                reason = f"{reason} ({adj_lbl} gesperrt)"
         else:
             reason = f"~{target_stint_km:.0f} km target stint ({target_stint_laps:.0f} laps) with {pit_loss_s:.0f}s pit loss"
+            if adjusted_from_b:
+                adj_lbl = {"soft": "Soft", "medium": "Medium", "hard": "Hard"}[adjusted_from_b]
+                reason = f"{reason} ({adj_lbl} locked)"
         return rec, reason
 
     def _compute_weather_and_crossover(self, f: TelemetryFrame, *, is_de: bool) -> dict:

@@ -939,6 +939,7 @@ export const RaceModeView: React.FC<Props> = ({
                 </div>
                 <TyreCompoundSelector
                   value={state.effective_tyre_compound ?? state.config.tyre_compound_override ?? 'auto'}
+                  allowedCompounds={state.config.allowed_tyre_compounds}
                   onChange={(id) => updateCfg({ tyre_compound_override: id })}
                 />
                 {state.tyre_set_by_ai_sanity && !state.tyre_compound_assumed_on_pit && (

@@ -979,4 +979,57 @@ def test_pre_race_briefing_on_preflight_save_and_live_game_laps_override_stale_m
     assert st_live.laps_remaining_in_race == 7.0
 
 
+def test_allowed_tyre_compounds_restrict_strategy_and_crossover(tmp_path: Path, monkeypatch):
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    settings.update_ai_settings(AISettingsUpdate(language="de"))
+
+    from app.race.tactical_advisor import _build_pre_race_briefing
+
+    eng = RaceStrategyEngine()
+    # 1. Locking an already selected starting tyre automatically falls back to an allowed compound
+    eng.update_config(RaceConfigUpdate(mode="race", tyre_compound_override="soft"))
+    cfg = eng.update_config(RaceConfigUpdate(allowed_tyre_compounds=["hard", "medium", "inter", "wet"]))
+    assert cfg.allowed_tyre_compounds == ["hard", "medium", "inter", "wet"]
+    assert cfg.tyre_compound_override == "medium"
+
+    # 2. AI sanity check must reject locked compounds
+    assert eng.apply_pre_race_ai_start_tyre("soft") is False
+    assert eng.apply_pre_race_ai_start_tyre("hard") is True
+    assert eng.config.tyre_compound_override == "hard"
+
+    # 3. _recommend_dry_compound must never return locked Soft even on a short final stint
+    short_frame = _make_race_frame(
+        game="GranTurismo7",
+        track_length_m=4000.0,
+        session_time_left_s=0.0,
+        remaining_laps=4,
+        total_laps=10,
+        current_lap=7,
+    )
+    rec, reason = eng._recommend_dry_compound(short_frame, is_de=True)
+    assert rec == "medium"
+    assert "Soft gesperrt" in reason
+
+    # 4. Pre-race briefing must never mention locked Soft (RS) in Plan A/B/C
+    eng.update_config(
+        RaceConfigUpdate(
+            distance_override_mode="time_min",
+            distance_override_value=60,
+            mandatory_pit_stops=1,
+            tyre_compound_override="hard",
+        )
+    )
+    briefing = _build_pre_race_briefing(eng.get_state(lang="de"), lang="de")
+    for v in briefing.variants:
+        assert "Soft (RS)" not in v.title
+        assert "Soft (RS)" not in v.tyre_action
+
+    # 5. Single allowed dry compound builds timing-based Plan A/B/C solely on Hard (RH)
+    eng.update_config(RaceConfigUpdate(allowed_tyre_compounds=["hard", "inter"]))
+    briefing_single = _build_pre_race_briefing(eng.get_state(lang="de"), lang="de")
+    assert all("Hard (RH)" in v.title for v in briefing_single.variants)
+    assert all("Medium (RM)" not in v.title and "Soft (RS)" not in v.title for v in briefing_single.variants)
+
+
 

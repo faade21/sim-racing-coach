@@ -370,6 +370,8 @@ export interface AISettingsUpdate {
   auto_generate_car_images?: boolean
 }
 
+export type PlayableTyreCompound = 'hard' | 'medium' | 'soft' | 'inter' | 'wet'
+
 export interface RaceConfig {
   mode: 'auto' | 'practice' | 'race'
   distance_override_mode: 'auto' | 'time_min' | 'laps'
@@ -384,6 +386,7 @@ export interface RaceConfig {
   auto_tactics_enabled: boolean
   weather_override?: 'auto' | 'dry' | 'damp' | 'wet' | 'heavy_rain'
   tyre_compound_override?: 'auto' | 'hard' | 'medium' | 'soft' | 'slick' | 'inter' | 'wet'
+  allowed_tyre_compounds?: PlayableTyreCompound[]
   preflight_track_name?: string
   preflight_track_length_m?: number
   preflight_game?: string
