@@ -20,7 +20,7 @@ class AISettingsState(BaseModel):
     ai_api_version: Literal["v1beta", "v1"] = "v1beta"
     ai_model: str = "gemini-3.8-flash"
 
-    tts_provider: Literal["gemini", "openai_compatible"] = "gemini"
+    tts_provider: Literal["gemini", "local_piper", "openai_compatible"] = "gemini"
     tts_api_key: str = ""  # optional override; defaults to ai_api_key when empty
     tts_base_url: str = ""  # optional override; defaults to ai_base_url when empty
     tts_model: str = "gemini-2.5-flash-preview-tts"
@@ -45,7 +45,7 @@ class AISettingsPublic(BaseModel):
     ai_api_version: Literal["v1beta", "v1"]
     ai_model: str
 
-    tts_provider: Literal["gemini", "openai_compatible"]
+    tts_provider: Literal["gemini", "local_piper", "openai_compatible"]
     tts_api_key_set: bool
     tts_base_url: str
     tts_model: str
@@ -69,7 +69,7 @@ class AISettingsUpdate(BaseModel):
     ai_api_version: Optional[Literal["v1beta", "v1"]] = None
     ai_model: Optional[str] = None
 
-    tts_provider: Optional[Literal["gemini", "openai_compatible"]] = None
+    tts_provider: Optional[Literal["gemini", "local_piper", "openai_compatible"]] = None
     tts_api_key: Optional[str] = None
     tts_base_url: Optional[str] = None
     tts_model: Optional[str] = None
@@ -119,6 +119,17 @@ VOICE_PRESETS: dict[str, dict[str, str]] = {
     },
 }
 
+PIPER_VOICE_PRESETS: dict[str, dict[str, str]] = {
+    "de": {
+        "male": "de_DE-thorsten-medium",
+        "female": "de_DE-kerstin-medium",
+    },
+    "en": {
+        "male": "en_US-joe-medium",
+        "female": "en_US-kristin-medium",
+    },
+}
+
 
 def normalize_language(lang: Optional[str], default: Literal["de", "en"] = "en") -> Literal["de", "en"]:
     if not lang:
@@ -131,9 +142,13 @@ def normalize_language(lang: Optional[str], default: Literal["de", "en"] = "en")
     return default
 
 
-def resolve_voice_name(provider: str, gender: str, custom_name: str) -> str:
+def resolve_voice_name(provider: str, gender: str, custom_name: str, lang: str = "en") -> str:
     if gender == "custom" and custom_name.strip():
         return custom_name.strip()
+    if provider == "local_piper":
+        eff_lang = normalize_language(lang, default="en")
+        lang_map = PIPER_VOICE_PRESETS.get(eff_lang, PIPER_VOICE_PRESETS["en"])
+        return lang_map.get(gender, lang_map["male"])
     prov_map = VOICE_PRESETS.get(provider, VOICE_PRESETS["gemini"])
     return prov_map.get(gender, prov_map["male"])
 
@@ -193,6 +208,14 @@ class Settings(BaseSettings):
     @property
     def audio_dir(self) -> Path:
         return self.data_dir / "audio"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.data_dir / "models"
+
+    @property
+    def tts_models_dir(self) -> Path:
+        return self.models_dir / "tts"
 
     @property
     def car_images_dir(self) -> Path:
@@ -299,8 +322,11 @@ class Settings(BaseSettings):
         # Keep tts_voice_name synced with selected gender preset unless custom
         gender = current.get("tts_voice_gender", "male")
         tts_prov = current.get("tts_provider", "gemini")
+        eff_lang = normalize_language(current.get("language"), default="en")
         if gender in ("male", "female"):
-            current["tts_voice_name"] = resolve_voice_name(tts_prov, gender, current.get("tts_voice_name", ""))
+            current["tts_voice_name"] = resolve_voice_name(
+                tts_prov, gender, current.get("tts_voice_name", ""), lang=eff_lang
+            )
 
         new_state = AISettingsState.model_validate(current)
         self._ai_state = new_state
@@ -335,7 +361,9 @@ class Settings(BaseSettings):
             tts_base_url=st.tts_base_url,
             tts_model=st.tts_model,
             tts_voice_gender=st.tts_voice_gender,
-            tts_voice_name=resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name),
+            tts_voice_name=resolve_voice_name(
+                st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=st.language
+            ),
             radio_effect_preset=st.radio_effect_preset,
             radio_beep_enabled=st.radio_beep_enabled,
             pit_radio_enabled=st.pit_radio_enabled,

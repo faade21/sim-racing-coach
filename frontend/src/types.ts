@@ -329,7 +329,7 @@ export interface AISettingsPublic {
   ai_api_version: 'v1beta' | 'v1'
   ai_model: string
 
-  tts_provider: 'gemini' | 'openai_compatible'
+  tts_provider: 'gemini' | 'local_piper' | 'openai_compatible'
   tts_api_key_set: boolean
   tts_base_url: string
   tts_model: string
@@ -353,7 +353,7 @@ export interface AISettingsUpdate {
   ai_api_version?: 'v1beta' | 'v1'
   ai_model?: string
 
-  tts_provider?: 'gemini' | 'openai_compatible'
+  tts_provider?: 'gemini' | 'local_piper' | 'openai_compatible'
   tts_api_key?: string
   tts_base_url?: string
   tts_model?: string

@@ -91,6 +91,16 @@ export const SettingsModal: React.FC<Props> = ({
     message: string
     audio_url: string | null
   } | null>(null)
+  const [localTtsStatus, setLocalTtsStatus] = useState<{
+    available: boolean
+    voice: string
+    downloaded: boolean
+    loaded: boolean
+    downloading: boolean
+    status: string
+    last_error: string
+  } | null>(null)
+  const [downloadingLocalTts, setDownloadingLocalTts] = useState(false)
   const audioRef = useRef<HTMLAudioElement>(null)
 
   const [authInfo, setAuthInfo] = useState<AuthMeResponse | null>(null)
@@ -174,6 +184,54 @@ export const SettingsModal: React.FC<Props> = ({
     }, 2500)
     return () => window.clearInterval(timer)
   }, [tab, gt7UdpDirty])
+
+  useEffect(() => {
+    if (tab !== 'radio' || !cfg) return
+    let cancelled = false
+    const fetchStatus = () => {
+      api
+        .getLocalTtsStatus(cfg.language)
+        .then((res) => {
+          if (!cancelled) setLocalTtsStatus(res)
+        })
+        .catch(() => {})
+    }
+    fetchStatus()
+    const timer = window.setInterval(fetchStatus, 3000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [tab, cfg?.language, cfg?.tts_provider, cfg?.tts_voice_gender, cfg?.tts_voice_name])
+
+  const defaultVoiceFor = (
+    provider: 'gemini' | 'local_piper' | 'openai_compatible',
+    gender: 'male' | 'female' | 'custom',
+    language: 'de' | 'en',
+    currentCustom: string
+  ): string => {
+    if (gender === 'custom') return currentCustom
+    if (provider === 'local_piper') {
+      if (language === 'de') return gender === 'female' ? 'de_DE-kerstin-medium' : 'de_DE-thorsten-medium'
+      return gender === 'female' ? 'en_US-kristin-medium' : 'en_US-joe-medium'
+    }
+    if (provider === 'openai_compatible') return gender === 'female' ? 'nova' : 'onyx'
+    return gender === 'female' ? 'Kore' : 'Charon'
+  }
+
+  const handleDownloadLocalTts = async () => {
+    if (!cfg || downloadingLocalTts) return
+    setDownloadingLocalTts(true)
+    try {
+      await saveCurrent()
+      const res = await api.downloadLocalTtsVoice(cfg.language)
+      setLocalTtsStatus(res)
+    } catch {
+      // ignore
+    } finally {
+      setDownloadingLocalTts(false)
+    }
+  }
 
   const saveCurrent = async (): Promise<boolean> => {
     if (!cfg) return false
@@ -672,6 +730,144 @@ export const SettingsModal: React.FC<Props> = ({
                 </div>
               </div>
 
+              {/* TTS Engine Selection (always visible so users can switch off Google rate limits!) */}
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1.5">
+                  {tr('Sprachausgabe (TTS-Engine)', 'Voice Synthesis (TTS Engine)')}
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {[
+                    {
+                      id: 'local_piper' as const,
+                      title: tr('Lokal (Piper · Offline)', 'Local (Piper · Offline)'),
+                      sub: tr('Kein API-Key, kein Rate-Limit (CPU)', 'No API key, zero rate limits (CPU)'),
+                    },
+                    {
+                      id: 'gemini' as const,
+                      title: 'Google Gemini Cloud',
+                      sub: tr('Cloud-Stimme + Piper-Fallback bei 429', 'Cloud voice + Piper fallback on 429'),
+                    },
+                    {
+                      id: 'openai_compatible' as const,
+                      title: tr('OpenAI-kompatibel', 'OpenAI-compatible'),
+                      sub: tr('Kokoro (GPU) / OpenedAI / Cloud', 'Kokoro (GPU) / OpenedAI / Cloud'),
+                    },
+                  ].map((eng) => {
+                    const active = cfg.tts_provider === eng.id
+                    return (
+                      <button
+                        key={eng.id}
+                        type="button"
+                        onClick={() =>
+                          setCfg({
+                            ...cfg,
+                            tts_provider: eng.id,
+                            tts_model:
+                              eng.id === 'gemini'
+                                ? 'gemini-2.5-flash-preview-tts'
+                                : eng.id === 'local_piper'
+                                  ? 'piper-onnx'
+                                  : cfg.tts_model === 'piper-onnx' || cfg.tts_model.startsWith('gemini-')
+                                    ? 'tts-1'
+                                    : cfg.tts_model,
+                            tts_voice_name: defaultVoiceFor(
+                              eng.id,
+                              cfg.tts_voice_gender,
+                              cfg.language,
+                              cfg.tts_voice_name
+                            ),
+                          })
+                        }
+                        className={`p-2.5 rounded-lg border text-left transition ${
+                          active
+                            ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
+                            : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                        }`}
+                      >
+                        <div className="font-semibold">{eng.title}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{eng.sub}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+
+                {/* Flat read-only Piper status bar */}
+                {cfg.tts_provider === 'local_piper' && localTtsStatus && (
+                  <div className="mt-2 px-3 py-2 rounded-lg bg-carbon-950 border border-carbon-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-2 h-2 rounded-full shrink-0 ${
+                          localTtsStatus.status === 'ready' || localTtsStatus.status === 'loaded'
+                            ? 'bg-emerald-400'
+                            : localTtsStatus.status === 'downloading' || localTtsStatus.status === 'not_downloaded'
+                              ? 'bg-amber-400'
+                              : 'bg-rose-400'
+                        }`}
+                      />
+                      <span className="text-slate-300 truncate">
+                        <strong className="font-mono text-slate-100">{localTtsStatus.voice}</strong>
+                        {' · '}
+                        {localTtsStatus.status === 'loaded'
+                          ? tr('Im RAM geladen & aktiv (entlädt nach 5 Min Leerlauf)', 'Loaded in RAM (auto-unloads after 5m idle)')
+                          : localTtsStatus.status === 'ready'
+                            ? tr('Bereit auf Disk (lädt bei Bedarf in <1 s)', 'Ready on disk (loads on demand in <1s)')
+                            : localTtsStatus.status === 'downloading'
+                              ? tr('Lädt Stimme herunter (~40 MB)…', 'Downloading voice (~40 MB)…')
+                              : localTtsStatus.status === 'not_downloaded'
+                                ? tr('Noch nicht geladen (~40 MB einmalig)', 'Not downloaded yet (~40 MB once)')
+                                : localTtsStatus.status === 'unavailable'
+                                  ? tr('piper-tts Paket nicht installiert', 'piper-tts package not installed')
+                                  : `${tr('Fehler', 'Error')}: ${localTtsStatus.last_error}`}
+                      </span>
+                    </div>
+                    {!localTtsStatus.downloaded && localTtsStatus.available && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadLocalTts}
+                        disabled={downloadingLocalTts || localTtsStatus.downloading}
+                        className="px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-slate-100 hover:border-cyan-400/70 disabled:opacity-50 font-semibold transition shrink-0"
+                      >
+                        {downloadingLocalTts || localTtsStatus.downloading
+                          ? tr('Lädt…', 'Downloading…')
+                          : tr('Stimme jetzt laden', 'Download voice now')}
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Quick presets for self-hosted OpenAI-compatible TTS containers (e.g. GPU Kokoro) */}
+                {cfg.tts_provider === 'openai_compatible' && (
+                  <div className="mt-2 p-2.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                      {tr('Lokale TTS-Server Presets (kein API-Key nötig)', 'Local TTS Server Presets (no API key required)')}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: 'Kokoro FastAPI (GPU/CPU)', url: 'http://localhost:8880/v1', model: 'kokoro', voice: 'af_sky' },
+                        { label: 'OpenedAI-Speech', url: 'http://localhost:8000/v1', model: 'tts-1', voice: 'onyx' },
+                        { label: 'LocalAI', url: 'http://localhost:8080/v1', model: 'tts-1', voice: 'onyx' },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() =>
+                            setCfg({
+                              ...cfg,
+                              tts_base_url: p.url,
+                              tts_model: p.model,
+                              tts_voice_name: cfg.tts_voice_gender === 'custom' ? p.voice : cfg.tts_voice_name,
+                            })
+                          }
+                          className="px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-[11px] text-slate-200 hover:border-cyan-400/70 transition"
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
               {/* Gender / Consistent Voice Selection */}
               <div>
                 <label className="block text-slate-400 font-semibold mb-1.5">
@@ -685,14 +881,28 @@ export const SettingsModal: React.FC<Props> = ({
                     {
                       id: 'male' as const,
                       title: tr('Mann', 'Male'),
-                      sub: cfg.tts_provider === 'gemini' ? tr('Charon (ruhig, tief)', 'Charon (calm, deep)') : 'onyx',
-                      voice: cfg.tts_provider === 'gemini' ? 'Charon' : 'onyx',
+                      sub:
+                        cfg.tts_provider === 'gemini'
+                          ? tr('Charon (ruhig, tief)', 'Charon (calm, deep)')
+                          : cfg.tts_provider === 'local_piper'
+                            ? cfg.language === 'de'
+                              ? 'Thorsten (DE · medium)'
+                              : 'Joe (EN · medium)'
+                            : 'onyx',
+                      voice: defaultVoiceFor(cfg.tts_provider, 'male', cfg.language, cfg.tts_voice_name),
                     },
                     {
                       id: 'female' as const,
                       title: tr('Frau', 'Female'),
-                      sub: cfg.tts_provider === 'gemini' ? tr('Kore (klar, bestimmt)', 'Kore (clear, crisp)') : 'nova',
-                      voice: cfg.tts_provider === 'gemini' ? 'Kore' : 'nova',
+                      sub:
+                        cfg.tts_provider === 'gemini'
+                          ? tr('Kore (klar, bestimmt)', 'Kore (clear, crisp)')
+                          : cfg.tts_provider === 'local_piper'
+                            ? cfg.language === 'de'
+                              ? 'Kerstin (DE · medium)'
+                              : 'Kristin (EN · medium)'
+                            : 'nova',
+                      voice: defaultVoiceFor(cfg.tts_provider, 'female', cfg.language, cfg.tts_voice_name),
                     },
                     ...(expertMode || cfg.tts_voice_gender === 'custom'
                       ? [
@@ -789,37 +999,10 @@ export const SettingsModal: React.FC<Props> = ({
                 </label>
               </div>
 
-              {/* TTS Provider & Model (Expert Mode) */}
-              {expertMode && (
+              {/* TTS Endpoint & Model Details (Expert Mode — only for Cloud / OpenAI-compatible) */}
+              {expertMode && cfg.tts_provider !== 'local_piper' && (
                 <>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-carbon-800">
-                    <div>
-                      <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Provider', 'TTS Provider')}</label>
-                      <select
-                        value={cfg.tts_provider}
-                        onChange={(e) => {
-                          const prov = e.target.value as 'gemini' | 'openai_compatible'
-                          setCfg({
-                            ...cfg,
-                            tts_provider: prov,
-                            tts_model: prov === 'gemini' ? 'gemini-2.5-flash-preview-tts' : 'tts-1',
-                            tts_voice_name:
-                              cfg.tts_voice_gender === 'female'
-                                ? prov === 'gemini'
-                                  ? 'Kore'
-                                  : 'nova'
-                                : prov === 'gemini'
-                                  ? 'Charon'
-                                  : 'onyx',
-                          })
-                        }}
-                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 text-slate-100"
-                      >
-                        <option value="gemini">Google Gemini TTS</option>
-                        <option value="openai_compatible">{tr('OpenAI-kompatibel (/audio/speech)', 'OpenAI-compatible (/audio/speech)')}</option>
-                      </select>
-                    </div>
-
                     <div>
                       <label className="block text-slate-400 font-semibold mb-1">{tr('TTS-Modell', 'TTS Model')}</label>
                       <input
@@ -841,9 +1024,7 @@ export const SettingsModal: React.FC<Props> = ({
                         ))}
                       </div>
                     </div>
-                  </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-slate-400 font-semibold mb-1">
                         {tr('Optionaler TTS-Endpunkt (leer = LLM-Endpunkt)', 'Optional TTS Endpoint (empty = LLM endpoint)')}
@@ -853,9 +1034,12 @@ export const SettingsModal: React.FC<Props> = ({
                         value={cfg.tts_base_url}
                         onChange={(e) => setCfg({ ...cfg, tts_base_url: e.target.value })}
                         placeholder="Optional"
-                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
+                        className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100"
                       />
                     </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-slate-400 font-semibold mb-1">
                         {tr('Optionaler TTS-Token (leer = LLM-Token)', 'Optional TTS Token (empty = LLM token)')}

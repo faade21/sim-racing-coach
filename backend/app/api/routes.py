@@ -643,11 +643,32 @@ def build_api_router(
         return settings.get_public_ai_settings()
 
     @router.put("/settings/ai", response_model=AISettingsPublic)
-    def update_ai_settings(req: AISettingsUpdate, request: Request) -> AISettingsPublic:
+    async def update_ai_settings(req: AISettingsUpdate, request: Request) -> AISettingsPublic:
         auth.require_driver(request)
         updated = settings.update_ai_settings(req)
         receiver.radio_enabled = updated.pit_radio_enabled
+        if updated.tts_provider == "local_piper" and radio.piper.is_available():
+            voice = resolve_voice_name(
+                "local_piper", updated.tts_voice_gender, updated.tts_voice_name, lang=updated.language
+            )
+            if not radio.piper.is_downloaded(voice):
+                asyncio.create_task(asyncio.to_thread(radio.piper.ensure_downloaded, voice))
         return settings.get_public_ai_settings()
+
+    @router.get("/radio/local-tts/status")
+    def get_local_tts_status(request: Request, lang: Optional[str] = None) -> dict:
+        auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request, lang)
+        return radio.get_local_tts_status(lang=eff_lang)
+
+    @router.post("/radio/local-tts/download")
+    async def trigger_local_tts_download(request: Request, lang: Optional[str] = None) -> dict:
+        auth.require_driver(request)
+        eff_lang = _resolve_req_lang(request, lang)
+        ok = await asyncio.to_thread(radio.ensure_active_local_voice_downloaded, eff_lang)
+        st_local = radio.get_local_tts_status(lang=eff_lang)
+        st_local["ok"] = ok
+        return st_local
 
     @router.post("/settings/test-llm")
     def test_llm_connection(request: Request) -> dict:
@@ -660,7 +681,7 @@ def build_api_router(
         eff_lang = _resolve_req_lang(request, req.lang)
         is_de = eff_lang == "de"
         st = settings.get_ai_settings()
-        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
         sample = req.sample_text.strip()
         if not sample:
             sample = (
@@ -678,23 +699,35 @@ def build_api_router(
                 "audio_url": None,
                 "voice_name": voice,
                 "preset": st.radio_effect_preset,
+                "backend_used": "",
                 "message": (
-                    "TTS-Synthese fehlgeschlagen. Prüfe API-Key, TTS-Modell und Endpunkt."
+                    "TTS-Synthese fehlgeschlagen. Prüfe TTS-Provider, Stimme oder API-Key."
                     if is_de
-                    else "TTS synthesis failed. Check API key, TTS model, and endpoint."
+                    else "TTS synthesis failed. Check TTS provider, voice, or API key."
                 ),
             }
         if req.play_locally:
             radio.play_wav_locally(wav_path)
+        backend_used = radio.last_tts_backend or st.tts_provider
+        backend_tag = (
+            "Lokal Piper"
+            if backend_used == "local_piper"
+            else (
+                "Lokal Piper (Fallback)"
+                if backend_used == "local_piper_fallback"
+                else ("Windows SAPI (Fallback)" if backend_used == "windows_fallback" else backend_used)
+            )
+        )
         return {
             "ok": True,
             "audio_url": f"/api/audio/{wav_path.name}",
             "voice_name": voice,
             "preset": st.radio_effect_preset,
+            "backend_used": backend_used,
             "message": (
-                f"Boxenfunk-Test erfolgreich ({voice} • Preset: {st.radio_effect_preset})."
+                f"Boxenfunk-Test erfolgreich ({backend_tag} • {voice} • Preset: {st.radio_effect_preset})."
                 if is_de
-                else f"Pit radio test succeeded ({voice} • Preset: {st.radio_effect_preset})."
+                else f"Pit radio test succeeded ({backend_tag} • {voice} • Preset: {st.radio_effect_preset})."
             ),
         }
 
@@ -1085,7 +1118,7 @@ def build_api_router(
         ref_id = comp.reference_lap.id
 
         st = settings.get_ai_settings()
-        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
         audio_stem = f"lap_{lap_id}_ref_{ref_id}_{eff_lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
 
         cached = db.get_debrief(lap_id, ref_id)

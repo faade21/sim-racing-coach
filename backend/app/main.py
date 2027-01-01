@@ -141,7 +141,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
             st = settings.get_ai_settings()
             lang = settings.get_language()
-            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=lang)
 
             # 0-ms local audio cache for fixed recurring flag, stay-out & wheel mute ack alerts (zero API latency & cost!)
             cacheable_flags = {
@@ -255,7 +255,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
 
             st = settings.get_ai_settings()
             lang = settings.get_language()
-            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+            voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=lang)
             audio_stem = f"lap_{lap_id}_ref_{ref_id}_{lang}_{voice}_{st.radio_effect_preset}_{int(st.radio_beep_enabled)}"
 
             comp = analyze_lap_comparison(
@@ -353,6 +353,7 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         except Exception as exc:
             logger.warning("Sector/incident backfill skipped: %s", exc)
         bg_refresh_task: asyncio.Task | None = None
+        bg_piper_task: asyncio.Task | None = None
         radio_queue.start()
         if start_udp:
             try:
@@ -380,13 +381,23 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
                 except Exception as exc:
                     logger.debug("Background GT7 catalog check skipped: %s", exc)
 
+            async def _bg_piper_preload() -> None:
+                try:
+                    await asyncio.to_thread(radio.ensure_active_local_voice_downloaded)
+                except Exception as exc:
+                    logger.debug("Background Piper voice preload skipped: %s", exc)
+
             bg_refresh_task = asyncio.create_task(_bg_gt7_refresh())
+            bg_piper_task = asyncio.create_task(_bg_piper_preload())
         try:
             yield
         finally:
             radio_queue.stop()
+            radio.piper.models.unload_all()
             if bg_refresh_task and not bg_refresh_task.done():
                 bg_refresh_task.cancel()
+            if bg_piper_task and not bg_piper_task.done():
+                bg_piper_task.cancel()
             if start_udp:
                 await gt7_udp.stop()
                 await receiver.stop()

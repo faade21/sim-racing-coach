@@ -227,13 +227,44 @@ export const api = {
     ),
 
   testRadio: (sample_text?: string) =>
-    req<{ ok: boolean; audio_url: string | null; voice_name: string; preset: string; message: string }>(
-      '/api/settings/test-radio',
-      {
-        method: 'POST',
-        body: JSON.stringify(sample_text ? { sample_text } : {}),
-      }
-    ),
+    req<{
+      ok: boolean
+      audio_url: string | null
+      voice_name: string
+      preset: string
+      backend_used?: string
+      message: string
+    }>('/api/settings/test-radio', {
+      method: 'POST',
+      body: JSON.stringify(sample_text ? { sample_text } : {}),
+    }),
+
+  getLocalTtsStatus: (lang?: 'de' | 'en') =>
+    req<{
+      available: boolean
+      voice: string
+      downloaded: boolean
+      loaded: boolean
+      downloading: boolean
+      status: 'unavailable' | 'downloading' | 'loaded' | 'ready' | 'error' | 'not_downloaded'
+      last_error: string
+      models_dir: string
+    }>(lang ? `/api/radio/local-tts/status?lang=${lang}` : '/api/radio/local-tts/status'),
+
+  downloadLocalTtsVoice: (lang?: 'de' | 'en') =>
+    req<{
+      ok: boolean
+      available: boolean
+      voice: string
+      downloaded: boolean
+      loaded: boolean
+      downloading: boolean
+      status: 'unavailable' | 'downloading' | 'loaded' | 'ready' | 'error' | 'not_downloaded'
+      last_error: string
+      models_dir: string
+    }>(lang ? `/api/radio/local-tts/download?lang=${lang}` : '/api/radio/local-tts/download', {
+      method: 'POST',
+    }),
 
   listSessions: (
     game?: string,

@@ -1138,3 +1138,84 @@ def test_early_lap2_full_race_stop_reduction_vs_pit_loss(tmp_path: Path, monkeyp
     plan = TacticalAdvisorService(GeminiCoachService()).generate_tactical_plans(st)
     assert plan.recommended_plan == "Plan A"
     assert ("1-stop instead of 2" in plan.variants[0].title or "1-Stopp statt 2" in plan.variants[0].title)
+
+
+def test_local_piper_tts_lazy_lifecycle_dsp_and_gemini_fallback(tmp_path: Path, monkeypatch):
+    import io
+    import wave
+    import numpy as np
+    from app.coach.local_models import LocalModelManager
+    from app.coach.pit_radio import PitRadioService
+    from app.config import AISettingsUpdate, resolve_voice_name, settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    # 1. Generic LocalModelManager lazy-loads once and unloads cleanly
+    mgr = LocalModelManager(idle_timeout_s=60.0)
+    loads = {"n": 0}
+
+    def _loader():
+        loads["n"] += 1
+        return {"id": loads["n"]}
+
+    m1 = mgr.get_or_load("tts:test", _loader)
+    m2 = mgr.get_or_load("tts:test", _loader)
+    assert m1 is m2 and loads["n"] == 1
+    assert mgr.is_loaded("tts:test") is True
+    assert mgr.unload("tts:test") is True
+    assert mgr.is_loaded("tts:test") is False
+
+    # 2. Voice preset resolution for local_piper respects language & gender
+    assert resolve_voice_name("local_piper", "male", "", lang="de") == "de_DE-thorsten-medium"
+    assert resolve_voice_name("local_piper", "female", "", lang="de") == "de_DE-kerstin-medium"
+    assert resolve_voice_name("local_piper", "male", "", lang="en") == "en_US-joe-medium"
+    assert resolve_voice_name("local_piper", "female", "", lang="en") == "en_US-kristin-medium"
+
+    # Build a valid 22050 Hz mono PCM WAV fixture as mocked Piper output
+    def _fake_piper_wav(text: str, voice_name: str):
+        sr = 22050
+        t = np.linspace(0.0, 0.25, int(sr * 0.25), endpoint=False, dtype=np.float32)
+        pcm = (np.sin(2.0 * np.pi * 440.0 * t) * 12000.0).astype(np.int16)
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(sr)
+            wf.writeframes(pcm.tobytes())
+        return buf.getvalue(), "audio/wav"
+
+    radio = PitRadioService()
+    monkeypatch.setattr(radio.piper, "is_available", lambda: True)
+    monkeypatch.setattr(radio.piper, "synthesize_wav_bytes", _fake_piper_wav)
+
+    # 3. Direct local_piper synthesis runs through GT3 DSP without any API key
+    settings.update_ai_settings(
+        AISettingsUpdate(
+            tts_provider="local_piper",
+            tts_voice_gender="male",
+            language="de",
+            radio_effect_preset="gt3",
+            radio_beep_enabled=True,
+        )
+    )
+    out = radio.synthesize_radio_wav("Box diese Runde.", filename_stem="test_local_piper", lang="de")
+    assert out is not None and out.exists() and out.stat().st_size > 1000
+    assert radio.last_tts_backend == "local_piper"
+
+    # 4. Automatic Piper fallback kicks in when Gemini hits 429 / returns None
+    settings.update_ai_settings(AISettingsUpdate(tts_provider="gemini", language="de"))
+    monkeypatch.setattr(radio, "_synthesize_gemini", lambda text, voice: None)
+    out_fb = radio.synthesize_radio_wav("Gelbe Flagge Sektor eins.", filename_stem="test_piper_fb", lang="de")
+    assert out_fb is not None and out_fb.exists()
+    assert radio.last_tts_backend == "local_piper_fallback"
+
+    # 5. Status endpoint responds cleanly
+    app = create_app(start_udp=False, seed_demo=False)
+    with TestClient(app) as client:
+        r = client.get("/api/radio/local-tts/status?lang=de")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["voice"] == "de_DE-thorsten-medium"
+        assert "status" in body

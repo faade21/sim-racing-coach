@@ -50,6 +50,15 @@ SOFTWARE.
 - **Attribution:** Official real-world track corner numbers, turn names, straights, and sector splits are provided by **Lovely Sim Racing**.
 - **Separation Notice:** No files from `lovely-track-data` are committed to this repository or bundled into published Docker images. They are optionally fetched at runtime by the user's instance and cached locally under `data/track_data/`. Users intending commercial use must disable or replace this external track data source in accordance with CC BY-NC-SA 4.0.
 
+### Piper Voice Models (`rhasspy/piper-voices`)
+- **Source:** https://huggingface.co/rhasspy/piper-voices
+- **Default Voices & Licenses:**
+  - `de_DE-thorsten-medium` — **CC0 (Public Domain)**
+  - `de_DE-kerstin-medium` — **CC0 (Public Domain)**
+  - `en_US-joe-medium` — **CC0 (Public Domain)**
+  - `en_US-kristin-medium` — **Public Domain**
+- **Separation Notice:** No voice model files are committed to this repository or baked into published Docker images. They are downloaded at runtime on first startup or voice selection and stored in the user's local `data/models/tts/` volume. If you configure a custom Piper voice ID, please check that voice's individual `MODEL_CARD` license.
+
 ---
 
 ## 3. SimHub Plugin References (Not Bundled)
@@ -72,6 +81,11 @@ The SimHub C# plugin project (`simhub-plugin/SimRacingCoachPlugin.csproj`) links
 - **google-genai** — Apache License 2.0
 - **python-dotenv** — BSD-3-Clause License
 - **pytest** — MIT License
+- **piper-tts** (bundles `espeak-ng`) — **GNU General Public License v3.0 or later (GPL-3.0-or-later)** (https://www.gnu.org/licenses/gpl-3.0.html)
+- **onnxruntime** — MIT License
+- **pathvalidate** — MIT License
+
+> **Combined Distribution Notice (Docker Image / Bundled Runtime):** While the `sim-racing-coach` source code in this repository is licensed under the **Apache License 2.0**, published Docker images and runtime environments that include `piper-tts` / `espeak-ng` are distributed as a combined work under the terms of the **GPL-3.0-or-later** license. Full source code for `sim-racing-coach` is publicly available in this repository; users requiring a strictly Apache-2.0-only runtime may remove `piper-tts` from `backend/requirements.txt` and use an external HTTP TTS server instead.
 
 ### Frontend (TypeScript / React)
 - **React / React DOM** — MIT License

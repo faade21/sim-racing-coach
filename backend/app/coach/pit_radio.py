@@ -11,6 +11,7 @@ import httpx
 import numpy as np
 from scipy.signal import butter, sosfilt
 
+from app.coach.local_models import PiperTTSManager
 from app.config import resolve_voice_name, settings
 
 logger = logging.getLogger(__name__)
@@ -152,13 +153,35 @@ def _save_wav(path: Path, pcm: np.ndarray, sample_rate: int) -> Path:
 
 class PitRadioService:
     """
-    Post-lap pit radio service supporting Gemini Cloud TTS & OpenAI-compatible TTS
-    with consistent male/female voice anchoring, authentic motorsport radio DSP,
-    and automatic local Windows SAPI5 fallback if Cloud TTS hits quota/offline errors.
+    Post-lap pit radio service supporting Local Piper (offline CPU ONNX),
+    Gemini Cloud TTS & OpenAI-compatible TTS with consistent male/female voice
+    anchoring, authentic motorsport radio DSP, and automatic local fallback
+    if Cloud TTS hits quota/offline errors.
     """
 
     def __init__(self) -> None:
         self.last_tts_backend: str = ""
+        self.piper = PiperTTSManager()
+
+    def _synthesize_local_piper(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
+        if not self.piper.is_available():
+            return None
+        return self.piper.synthesize_wav_bytes(text, voice)
+
+    def ensure_active_local_voice_downloaded(self, lang: Optional[str] = None) -> bool:
+        """Background-safe helper to pre-download the configured Piper voice on startup or voice change."""
+        if not self.piper.is_available():
+            return False
+        st = settings.get_ai_settings()
+        eff_lang = settings.get_language(lang)
+        voice = resolve_voice_name("local_piper", st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
+        return self.piper.ensure_downloaded(voice)
+
+    def get_local_tts_status(self, lang: Optional[str] = None) -> dict:
+        st = settings.get_ai_settings()
+        eff_lang = settings.get_language(lang)
+        voice = resolve_voice_name("local_piper", st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
+        return self.piper.get_status(voice)
 
     def _synthesize_windows_sapi_fallback(
         self, text: str, gender: str, lang: str = "en"
@@ -296,12 +319,16 @@ class PitRadioService:
 
         st = settings.get_ai_settings()
         eff_lang = settings.get_language(lang)
-        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name)
+        voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
 
         try:
             result: Optional[tuple[bytes, str]] = None
             backend_used = ""
-            if st.tts_provider == "openai_compatible":
+            if st.tts_provider == "local_piper":
+                result = self._synthesize_local_piper(text, voice)
+                if result is not None:
+                    backend_used = "local_piper"
+            elif st.tts_provider == "openai_compatible":
                 try:
                     result = self._synthesize_openai_compatible(text, voice)
                     if result is not None:
@@ -313,7 +340,20 @@ class PitRadioService:
                 if result is not None:
                     backend_used = "gemini"
 
-            # Automatic local Windows SAPI5 fallback (e.g. if Gemini hits 429 daily TTS quota)
+            # Automatic offline Piper fallback (e.g. if Gemini hits 429 daily TTS quota on Linux/Docker!)
+            if result is None and st.tts_provider != "local_piper" and self.piper.is_available():
+                fallback_voice = resolve_voice_name(
+                    "local_piper", st.tts_voice_gender, "", lang=eff_lang
+                )
+                result = self._synthesize_local_piper(text, fallback_voice)
+                if result is not None:
+                    backend_used = "local_piper_fallback"
+                    logger.info(
+                        "Pit radio synthesized via local Piper fallback (%s, with GT3 radio DSP).",
+                        fallback_voice,
+                    )
+
+            # Last-resort local Windows SAPI5 fallback
             if result is None:
                 result = self._synthesize_windows_sapi_fallback(text, st.tts_voice_gender, eff_lang)
                 if result is not None:
