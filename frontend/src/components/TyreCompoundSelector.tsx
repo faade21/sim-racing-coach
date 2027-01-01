@@ -11,6 +11,7 @@ interface Props {
   allowedCompounds?: PlayableTyreCompound[]
   onToggleAllowed?: (compound: PlayableTyreCompound) => void
   gridClassName?: string
+  size?: 'default' | 'large'
 }
 
 export const TyreCompoundSelector: React.FC<Props> = ({
@@ -19,8 +20,10 @@ export const TyreCompoundSelector: React.FC<Props> = ({
   allowedCompounds,
   onToggleAllowed,
   gridClassName = 'grid-cols-2 sm:grid-cols-3',
+  size = 'default',
 }) => {
   const { tr } = useI18n()
+  const isLarge = size === 'large'
 
   const options = [
     {
@@ -80,7 +83,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
   ]
 
   return (
-    <div className={`grid gap-2 ${gridClassName}`}>
+    <div className={`grid gap-2 ${gridClassName} ${isLarge ? 'h-full' : ''}`}>
       {options.map((opt) => {
         const isPlayable = opt.id !== 'auto'
         const isAllowed = !isPlayable || !allowedCompounds || allowedCompounds.includes(opt.id)
@@ -90,7 +93,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
         const showCheckbox = isPlayable && Boolean(onToggleAllowed)
 
         return (
-          <div key={opt.id} className="relative">
+          <div key={opt.id} className={isLarge ? 'relative h-full' : 'relative'}>
             <button
               type="button"
               disabled={!isAllowed}
@@ -100,7 +103,9 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                   ? tr('Im Preflight für dieses Rennen gesperrt', 'Locked for this race in Preflight')
                   : undefined
               }
-              className={`w-full flex items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left transition ${
+              className={`w-full flex items-center gap-2.5 text-left transition ${
+                isLarge ? 'h-full min-h-[64px] px-3 py-2.5 rounded-xl border-2' : 'px-2.5 py-2 min-h-[52px] rounded-lg border-2'
+              } ${
                 showCheckbox ? 'pr-8' : ''
               } ${
                 !isAllowed
@@ -112,38 +117,47 @@ export const TyreCompoundSelector: React.FC<Props> = ({
             >
               {opt.id === 'auto' ? (
                 <span
-                  className="w-7 h-7 rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center text-xs font-extrabold shrink-0"
+                  className={`${
+                    isLarge ? 'w-9 h-9 sm:w-10 sm:h-10 text-sm' : 'w-7 h-7 text-xs'
+                  } rounded-full border-2 border-dashed border-cyan-400 text-cyan-300 flex items-center justify-center font-extrabold shrink-0`}
                   aria-hidden="true"
                 >
                   A
                 </span>
               ) : (
                 <span
-                  className="w-7 h-7 rounded-full flex items-center justify-center shrink-0"
+                  className={`${
+                    isLarge ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-7 h-7'
+                  } rounded-full flex items-center justify-center shrink-0`}
                   style={{
                     backgroundColor: '#111827',
-                    border: `3.5px solid ${opt.ring}`,
+                    border: `${isLarge ? '4.5px' : '3.5px'} solid ${opt.ring}`,
                     boxShadow: `0 0 0 1px ${opt.ringOutline}`,
                   }}
                   aria-hidden="true"
                 >
-                  <span className="w-2 h-2 rounded-full bg-slate-500" />
+                  <span className={`${isLarge ? 'w-2.5 h-2.5' : 'w-2 h-2'} rounded-full bg-slate-500`} />
                 </span>
               )}
               <span className="min-w-0 leading-tight">
                 <span
-                  className={`block text-sm font-extrabold font-mono tracking-tight ${
+                  className={`block font-mono tracking-tight ${
+                    isLarge ? 'text-base sm:text-lg font-black' : 'text-sm font-extrabold'
+                  } ${
                     !isAllowed ? 'line-through' : ''
                   }`}
                 >
                   {opt.code}
                 </span>
-                <span className="block text-[11px] opacity-85 truncate">
+                <span className={`block opacity-85 truncate ${isLarge ? 'text-xs' : 'text-[11px]'}`}>
                   {!isAllowed ? tr('Gesperrt', 'Locked') : opt.label}
                 </span>
               </span>
               {isActive && !showCheckbox && (
-                <span className="ml-auto text-xs font-extrabold shrink-0" aria-hidden="true">
+                <span
+                  className={`ml-auto font-extrabold shrink-0 ${isLarge ? 'text-sm' : 'text-xs'}`}
+                  aria-hidden="true"
+                >
                   ✓
                 </span>
               )}

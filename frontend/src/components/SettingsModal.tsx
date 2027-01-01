@@ -411,7 +411,7 @@ export const SettingsModal: React.FC<Props> = ({
 
   return (
     <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center z-50 p-2 sm:p-4">
-      <div className="bg-carbon-900 border border-carbon-600 rounded-xl w-full max-w-2xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
+      <div className="bg-carbon-900 border border-carbon-600 rounded-xl w-full max-w-3xl shadow-2xl overflow-hidden flex flex-col max-h-[92dvh]">
         {/* Header */}
         <div className="px-3.5 sm:px-5 py-3 border-b border-carbon-700 flex flex-wrap items-center justify-between gap-2 bg-carbon-950/60">
           <div className="min-w-0">
@@ -462,8 +462,8 @@ export const SettingsModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Tabs (horizontally scrollable on narrow smartphones) */}
-        <div className="px-3 sm:px-5 pt-2 border-b border-carbon-700 flex items-center gap-1 sm:gap-2 bg-carbon-900 overflow-x-auto">
+        {/* Tabs (horizontally scrollable only on very narrow smartphones) */}
+        <div className="px-3 sm:px-5 pt-2 border-b border-carbon-700 flex items-center gap-1 bg-carbon-900 overflow-x-auto">
           {[
             { id: 'llm' as const, label: tr('KI-API & Modell', 'AI API & Model'), icon: Cpu },
             { id: 'radio' as const, label: tr('Stimme & Boxenfunk', 'Voice & Pit Radio'), icon: Radio },
@@ -477,7 +477,7 @@ export const SettingsModal: React.FC<Props> = ({
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
-                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-2 text-xs font-semibold border-b-2 whitespace-nowrap shrink-0 transition ${
+                className={`inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-semibold border-b-2 whitespace-nowrap shrink-0 transition ${
                   active
                     ? 'border-cyan-400 text-cyan-300'
                     : 'border-transparent text-slate-400 hover:text-slate-200'
@@ -2453,10 +2453,10 @@ export const SettingsModal: React.FC<Props> = ({
               },
             ]
             return (
-              <div className="space-y-3">
+              <div className="space-y-2.5">
                 {/* Project & Version Card */}
-                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2.5">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="text-sm font-bold text-slate-100">
                         AI Racing Sim Driver Coach &amp; Live Pitwall Strategist
@@ -2465,12 +2465,8 @@ export const SettingsModal: React.FC<Props> = ({
                         v{pkg.version}
                         {buildNum ? ` · Build #${buildNum}` : ' · Local Dev'}
                         {gitSha ? ` · ${gitSha.slice(0, 7)}` : ''}
+                        {buildTime ? ` · ${buildTime.slice(0, 10)}` : ''}
                       </div>
-                      {buildTime && (
-                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">
-                          {buildTime.replace('T', ' ').replace('Z', ' UTC')}
-                        </div>
-                      )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       <a
@@ -2504,85 +2500,86 @@ export const SettingsModal: React.FC<Props> = ({
                   </div>
                 </div>
 
-                {/* Origin Story & Local-First */}
-                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                    {tr('Urheber & Entstehung', 'Author & Background')}
-                  </div>
-                  <p className="text-xs text-slate-200 leading-relaxed">
-                    {tr(
-                      'Entstanden als Vater-Sohn-Hobbyprojekt für unser eigenes Sim-Rig (Gran Turismo 7 & SimHub) – praxiserprobt in echten Stints und Rennen. Alle Telemetriedaten, Runden, Einstellungen und Konten bleiben konsequent lokal auf deinem eigenen PC oder Homeserver (Local-First).',
-                      'Started as a father-and-son hobby project for our home sim rig (Gran Turismo 7 & SimHub) — battle-tested in real stints and races. All telemetry laps, settings, and accounts stay strictly local on your own PC or homeserver (Local-First).'
-                    )}
-                  </p>
-                </div>
-
-                {/* License */}
-                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                {/* Origin Story & License side-by-side on desktop */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                      {tr('Lizenz', 'License')}
+                      {tr('Urheber & Entstehung', 'Author & Background')}
                     </div>
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={`${repoUrl}/blob/main/LICENSE`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
-                      >
-                        LICENSE <ExternalLink className="w-3 h-3" />
-                      </a>
-                      <a
-                        href={`${repoUrl}/blob/main/THIRD_PARTY_NOTICES.md`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
-                      >
-                        THIRD_PARTY_NOTICES.md <ExternalLink className="w-3 h-3" />
-                      </a>
-                    </div>
+                    <p className="text-[11px] text-slate-200 leading-relaxed">
+                      {tr(
+                        'Entstanden als Vater-Sohn-Hobbyprojekt für unser eigenes Sim-Rig (Gran Turismo 7 & SimHub) – praxiserprobt in echten Stints und Rennen. Alle Telemetriedaten, Runden, Einstellungen und Konten bleiben lokal auf deinem eigenen PC oder Homeserver (Local-First).',
+                        'Started as a father-and-son hobby project for our home sim rig (Gran Turismo 7 & SimHub) — battle-tested in real stints and races. All telemetry laps, settings, and accounts stay strictly local on your own PC or homeserver (Local-First).'
+                      )}
+                    </p>
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">
-                    {tr(
-                      'Der Quellcode von sim-racing-coach steht unter der Apache License 2.0. Veröffentlichte Docker-Images und Laufzeitumgebungen mit integriertem piper-tts / espeak-ng werden als kombiniertes Werk unter GPL-3.0-or-later verteilt.',
-                      'The sim-racing-coach source code is licensed under the Apache License 2.0. Published Docker images and runtimes bundling piper-tts / espeak-ng are distributed as a combined work under GPL-3.0-or-later.'
-                    )}
-                  </p>
+
+                  <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                        {tr('Lizenz', 'License')}
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <a
+                          href={`${repoUrl}/blob/main/LICENSE`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline"
+                        >
+                          LICENSE <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                        <a
+                          href={`${repoUrl}/blob/main/THIRD_PARTY_NOTICES.md`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[10px] text-cyan-300 hover:underline"
+                        >
+                          NOTICES <ExternalLink className="w-2.5 h-2.5" />
+                        </a>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                      {tr(
+                        'Quellcode: Apache License 2.0. Docker-Images / Laufzeiten mit integriertem piper-tts / espeak-ng werden als kombiniertes Werk unter GPL-3.0-or-later verteilt.',
+                        'Source code: Apache License 2.0. Docker images / runtimes bundling piper-tts / espeak-ng are distributed as a combined work under GPL-3.0-or-later.'
+                      )}
+                    </p>
+                  </div>
                 </div>
 
-                {/* Acknowledgements & Third-Party Credits */}
-                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
+                {/* Acknowledgements & Third-Party Credits (2-column grid on desktop -> zero vertical scroll!) */}
+                <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
                   <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                     {tr('Danksagungen & Open-Source-Komponenten', 'Acknowledgements & Open-Source Credits')}
                   </div>
-                  <div className="space-y-1.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {credits.map((c) => (
                       <div
                         key={c.name}
-                        className="flex flex-wrap items-start justify-between gap-2 py-1.5 border-b border-carbon-800/80 last:border-b-0"
+                        className="p-2 rounded-md bg-carbon-900/70 border border-carbon-800 flex items-start justify-between gap-2"
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs font-semibold text-slate-100">{c.name}</span>
-                            <span className="px-1.5 py-0.5 rounded bg-carbon-900 border border-carbon-700 text-[10px] font-mono text-slate-400">
+                            <span className="text-[11px] font-semibold text-slate-100">{c.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-carbon-950 border border-carbon-700 text-[9px] font-mono text-slate-400">
                               {c.license}
                             </span>
                           </div>
-                          <div className="text-[11px] text-slate-400 mt-0.5">{c.desc}</div>
+                          <div className="text-[10px] text-slate-400 mt-0.5 leading-snug">{c.desc}</div>
                         </div>
                         <a
                           href={c.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline shrink-0"
+                          className="inline-flex items-center gap-0.5 text-[10px] text-cyan-300 hover:underline shrink-0 mt-0.5"
+                          title={c.url}
                         >
-                          {tr('Link', 'Link')}
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       </div>
                     ))}
                   </div>
-                  <div className="pt-1 text-[10px] text-slate-500 leading-relaxed">
+                  <div className="pt-0.5 text-[10px] text-slate-500 leading-snug">
                     {tr(
                       'Weitere Kern-Bibliotheken: FastAPI, Uvicorn, Pydantic, NumPy, SciPy, Pandas, PyArrow, React, Apache ECharts, Tailwind CSS, Lucide Icons, Vite. Alle Markennamen (Gran Turismo 7, PlayStation, ACC, iRacing, LMU, SimHub, Google Gemini) gehören ihren jeweiligen Rechteinhabern.',
                       'Core libraries: FastAPI, Uvicorn, Pydantic, NumPy, SciPy, Pandas, PyArrow, React, Apache ECharts, Tailwind CSS, Lucide Icons, Vite. All trademarks (Gran Turismo 7, PlayStation, ACC, iRacing, LMU, SimHub, Google Gemini) belong to their respective owners.'

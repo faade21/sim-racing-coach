@@ -101,9 +101,14 @@ export const ButtonBoardView: React.FC<Props> = ({
   const isTablet = viewport.w >= 768 && viewport.h >= 480
   const isLandscape = viewport.w > viewport.h
 
-  const effectiveGame = (raceState?.game || activeSimGame || '').trim()
+  const effectiveGame = (
+    raceState?.game ||
+    raceState?.config?.preflight_game ||
+    activeSimGame ||
+    ''
+  ).trim()
   const isGT7 = /gt7|gran\s*turismo/i.test(effectiveGame)
-  const showTyres = manualTyreOverride !== null ? manualTyreOverride : isTablet && isGT7
+  const showTyres = manualTyreOverride !== null ? manualTyreOverride : isGT7
 
   const pitConfirmed = Boolean(raceState?.pit_confirmed)
   const currentWeather = normalizeWeatherKey(raceState?.config?.weather_override)
@@ -398,7 +403,11 @@ export const ButtonBoardView: React.FC<Props> = ({
       <main className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden">
         {isTablet ? (
           /* TABLET LAYOUT: Direct selection for Weather (4 tiles) + Plan A/B/C Override + Large Pit Confirm & Mute */
-          <div className="flex-1 min-h-0 grid grid-rows-[0.82fr_1.18fr] gap-2.5 overflow-hidden">
+          <div
+            className={`flex-1 min-h-0 grid gap-2.5 overflow-hidden ${
+              showTyres ? 'grid-rows-[0.8fr_1.15fr_0.55fr]' : 'grid-rows-[0.82fr_1.18fr]'
+            }`}
+          >
             {/* Row 1: PIT CONFIRM (2/3) + FUNK MUTE (1/3) */}
             <div className="min-h-0 grid grid-cols-3 gap-2.5">
               <button
@@ -543,6 +552,25 @@ export const ButtonBoardView: React.FC<Props> = ({
                 </div>
               </div>
             </div>
+
+            {/* Row 3 (Tablet): Large proportional Motorsport Tyre Bar when enabled (GT7 default ON) */}
+            {showTyres && (
+              <div
+                key={tyreBarFp.key}
+                style={tyreBarFp.style}
+                className={`min-h-0 rounded-xl ${tyreBarFp.className}`}
+              >
+                <TyreCompoundSelector
+                  value={currentTyre}
+                  onChange={(next) => {
+                    if (canEdit) void handleSelectTyre(next)
+                  }}
+                  allowedCompounds={allowedTyres}
+                  gridClassName="grid-cols-6"
+                  size="large"
+                />
+              </div>
+            )}
           </div>
         ) : (
           /* SMARTPHONE LAYOUT (Portrait 1x4 / Landscape 2x2): Zero scroll, Weather Cycle + Inline Plan A/B/C */
@@ -671,8 +699,8 @@ export const ButtonBoardView: React.FC<Props> = ({
           </div>
         )}
 
-        {/* Optional Motorsport Tyre Selector Bar (Auto-shown on Tablet + GT7, toggleable anytime) */}
-        {showTyres && (
+        {/* Optional Motorsport Tyre Selector Bar on Smartphone (GT7 default ON, toggleable anytime) */}
+        {!isTablet && showTyres && (
           <div key={tyreBarFp.key} style={tyreBarFp.style} className={`shrink-0 rounded-xl ${tyreBarFp.className}`}>
             <TyreCompoundSelector
               value={currentTyre}
@@ -680,7 +708,8 @@ export const ButtonBoardView: React.FC<Props> = ({
                 if (canEdit) void handleSelectTyre(next)
               }}
               allowedCompounds={allowedTyres}
-              gridClassName={isTablet || isLandscape ? 'grid-cols-6' : 'grid-cols-3'}
+              gridClassName={isLandscape ? 'grid-cols-6' : 'grid-cols-3'}
+              size="large"
             />
           </div>
         )}
