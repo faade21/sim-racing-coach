@@ -513,9 +513,9 @@ export const ButtonBoardView: React.FC<Props> = ({
                     disabled={!canEdit || busyAction === 'strat-refresh'}
                     onClick={handleRefreshStrategy}
                     style={stratRefreshFp.style}
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-carbon-800 border border-carbon-600 text-[11px] font-bold text-cyan-300 hover:border-cyan-400 transition disabled:opacity-50 ${stratRefreshFp.className}`}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-xs font-bold text-cyan-300 hover:border-cyan-400 transition disabled:opacity-50 ${stratRefreshFp.className}`}
                   >
-                    <RefreshCw className={`w-3 h-3 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3.5 h-3.5 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
                     {tr('Update', 'Update')}
                   </button>
                 </div>
@@ -659,25 +659,9 @@ export const ButtonBoardView: React.FC<Props> = ({
                 </span>
               </button>
 
-              {/* 4. STRATEGY OVERRIDE (PLAN A / B / C + Refresh) */}
-              <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-1.5 flex flex-col gap-1 min-h-0 overflow-hidden">
-                <div className="flex items-center justify-between px-1 shrink-0 gap-1">
-                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 truncate">
-                    {tr('Plan', 'Plan')}
-                  </span>
-                  <button
-                    key={stratRefreshFp.key}
-                    type="button"
-                    disabled={!canEdit || busyAction === 'strat-refresh'}
-                    onClick={handleRefreshStrategy}
-                    style={stratRefreshFp.style}
-                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-carbon-800 border border-carbon-600 text-[10px] font-bold text-cyan-300 disabled:opacity-50 shrink-0 ${stratRefreshFp.className}`}
-                  >
-                    <RefreshCw className={`w-2.5 h-2.5 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
-                    ↻
-                  </button>
-                </div>
-                <div className="flex-1 min-h-0 grid grid-cols-3 gap-1">
+              {/* 4. STRATEGY OVERRIDE (PLAN A / B / C + Large Full-Width Update Button) */}
+              <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-2 flex flex-col gap-1.5 min-h-0 overflow-hidden">
+                <div className="flex-[1.55] min-h-0 grid grid-cols-3 gap-1.5">
                   {PLAN_CODES.map((code) => {
                     const isActive = activePlanCode === code
                     const fp = flashProps(`plan-${code}`)
@@ -694,11 +678,25 @@ export const ButtonBoardView: React.FC<Props> = ({
                             : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
                         } ${fp.className}`}
                       >
-                        <span className="text-lg font-black leading-none">{code}</span>
+                        <span className="text-[9px] uppercase font-bold text-slate-400 leading-none">
+                          Plan
+                        </span>
+                        <span className="text-xl font-black leading-tight mt-0.5">{code}</span>
                       </button>
                     )
                   })}
                 </div>
+                <button
+                  key={stratRefreshFp.key}
+                  type="button"
+                  disabled={!canEdit || busyAction === 'strat-refresh'}
+                  onClick={handleRefreshStrategy}
+                  style={stratRefreshFp.style}
+                  className={`flex-1 min-h-0 w-full rounded-xl bg-carbon-800 border-2 border-carbon-600 hover:border-cyan-400/70 active:scale-[0.98] inline-flex items-center justify-center gap-1.5 text-xs font-extrabold tracking-wide text-cyan-300 transition disabled:opacity-50 ${stratRefreshFp.className}`}
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 shrink-0 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
+                  <span>{tr('UPDATE', 'UPDATE')}</span>
+                </button>
               </div>
             </div>
 
