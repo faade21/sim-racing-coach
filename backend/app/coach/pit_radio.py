@@ -21,13 +21,19 @@ from app.config import resolve_voice_name, settings
 logger = logging.getLogger(__name__)
 
 
+def _de_decimal_spoken(whole: str, frac: str) -> str:
+    """Spell out German decimals with explicit 'Komma' so Chirp 3 HD & Piper never drop it."""
+    frac_spoken = " ".join(frac) if (len(frac) > 1 and frac.startswith("0")) else frac
+    return f"{whole} Komma {frac_spoken}"
+
+
 def _fmt_spoken_number(raw_num: str, is_de: bool, max_decimals: int = 2) -> str:
-    """Format numeric strings cleanly for TTS (round 3-decimal telemetry values, use comma in German)."""
+    """Format numeric strings cleanly for TTS (round 3-decimal telemetry values, spell 'Komma' in German)."""
     norm = raw_num.replace(",", ".")
     try:
         val = float(norm)
     except ValueError:
-        return raw_num.replace(".", ",") if is_de else raw_num
+        return raw_num
     if "." in norm:
         dec_len = len(norm.split(".", 1)[1])
         if dec_len > max_decimals:
@@ -36,7 +42,10 @@ def _fmt_spoken_number(raw_num: str, is_de: bool, max_decimals: int = 2) -> str:
             formatted = norm.rstrip("0").rstrip(".") if dec_len > 1 and norm.endswith("0") else norm
     else:
         formatted = str(int(val))
-    return formatted.replace(".", ",") if is_de else formatted
+    if is_de and "." in formatted:
+        whole, frac = formatted.split(".", 1)
+        return _de_decimal_spoken(whole, frac)
+    return formatted
 
 
 def normalize_speech_text(text: str, lang: str = "en") -> str:
@@ -126,9 +135,16 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
     out = re.sub(r"(?<!\w)\+(\d+(?:[.,]\d+)?)", r"plus \1", out)
     out = re.sub(r"(?:(?<=^)|(?<=[\s(\[]))-(\d+(?:[.,]\d+)?)", r"minus \1", out)
 
-    # 6. German decimal comma for any remaining decimal numbers (e.g. "2.4 Sekunden", "27.3 PSI")
+    # 6. German explicit 'Komma' for any remaining decimal numbers (e.g. "2.4 Sekunden", "44,5", "27.3 PSI")
     if is_de:
-        out = re.sub(r"(?<=\d)\.(?=\d)", ",", out)
+        def _repl_de_dec(m: re.Match[str]) -> str:
+            whole, sep, frac = m.group(1), m.group(2), m.group(3)
+            # Keep German thousands separators like "1.000" intact
+            if sep == "." and whole != "0" and len(frac) == 3 and frac == "000":
+                return m.group(0)
+            return _de_decimal_spoken(whole, frac)
+
+        out = re.sub(r"\b(\d+)([.,])(\d+)\b", _repl_de_dec, out)
 
     return out
 

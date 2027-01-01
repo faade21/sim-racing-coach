@@ -1408,16 +1408,17 @@ def test_normalize_speech_text_for_tts():
     from app.coach.pit_radio import normalize_speech_text
 
     de = normalize_speech_text(
-        "Runde 4, +0.658s vs. Ref: 0.84s. Bremse ca. 12m später, noch 2.4L (2.1 L/Runde) und 27.3 PSI bei 1:48.520.",
+        "Runde 4, +0.658s vs. Ref: 0.08s. Bremse ca. 12m später, noch 2.4L (2.1 L/Runde), 44,5 und 27.3 PSI bei 1:48.520.",
         "de",
     )
-    assert "plus 0,66 Sekunden" in de
-    assert "gegenüber Referenz 0,84 Sekunden" in de
+    assert "plus 0 Komma 66 Sekunden" in de
+    assert "gegenüber Referenz 0 Komma 0 8 Sekunden" in de
     assert "circa 12 Meter" in de
-    assert "2,4 Liter" in de
-    assert "2,1 Liter pro Runde" in de
-    assert "27,3 PSI" in de
-    assert "1 Minute 48,52" in de
+    assert "2 Komma 4 Liter" in de
+    assert "2 Komma 1 Liter pro Runde" in de
+    assert "44 Komma 5" in de
+    assert "27 Komma 3 PSI" in de
+    assert "1 Minute 48 Komma 52" in de
 
     en = normalize_speech_text("Lap 4, -0.240s vs. Ref: 0.84s. Brake 12m later, 2.4L left (2.1 L/lap).", "en")
     assert "minus 0.24 seconds" in en
