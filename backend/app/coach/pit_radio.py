@@ -293,6 +293,7 @@ class PitRadioService:
         candidates = [
             st.tts_model,
             "gemini-3.8-flash-lite-tts",
+            "gemini-3.1-flash-tts-preview",
             "gemini-2.5-flash-preview-tts",
         ]
         seen: set[str] = set()

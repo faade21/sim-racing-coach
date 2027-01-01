@@ -1293,12 +1293,12 @@ def test_gemini_tts_cascade_cooldown_and_content_cache(tmp_path: Path, monkeypat
     radio = PitRadioService()
     monkeypatch.setattr(radio.piper, "is_available", lambda: False)
 
-    # 1. First call: 3.8 hits 429 -> falls back to 2.5 and succeeds; 3.8 enters cooldown
+    # 1. First call: 3.8 hits 429 -> falls back to 3.1 and succeeds; 3.8 enters cooldown
     wav1 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call1", lang="de")
     assert wav1 is not None and wav1.exists()
     assert radio.last_tts_backend == "gemini"
-    assert radio.last_gemini_model == "gemini-2.5-flash-preview-tts"
-    assert attempted_models == ["gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
+    assert radio.last_gemini_model == "gemini-3.1-flash-tts-preview"
+    assert attempted_models == ["gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"]
 
     # 2. Second call with IDENTICAL text: served directly from content-hash cache (0 new API calls!)
     wav2 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call2", lang="de")
@@ -1306,11 +1306,14 @@ def test_gemini_tts_cascade_cooldown_and_content_cache(tmp_path: Path, monkeypat
     assert radio.last_tts_backend == "cache"
     assert len(attempted_models) == 2
 
-    # 3. Third call with NEW text: 3.8 is skipped due to cooldown, goes straight to 2.5!
+    # 3. Third call with NEW text: 3.8 is skipped due to cooldown; if 3.1 also hits 429, cascades to 2.5!
+    fail_models.add("gemini-3.1-flash-tts-preview")
     wav3 = radio.synthesize_radio_wav("Achtung Boxeneinfahrt, Tempo runter.", filename_stem="call3", lang="de")
     assert wav3 is not None and wav3.exists() and wav3 != wav1
+    assert radio.last_gemini_model == "gemini-2.5-flash-preview-tts"
     assert attempted_models == [
         "gemini-3.8-flash-lite-tts",
-        "gemini-2.5-flash-preview-tts",
+        "gemini-3.1-flash-tts-preview",
+        "gemini-3.1-flash-tts-preview",
         "gemini-2.5-flash-preview-tts",
     ]
