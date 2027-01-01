@@ -1224,3 +1224,93 @@ def test_local_piper_tts_lazy_lifecycle_dsp_and_gemini_fallback(tmp_path: Path, 
         body = r.json()
         assert body["voice"] == "de_DE-thorsten-medium"
         assert "status" in body
+
+
+def test_gemini_tts_cascade_cooldown_and_content_cache(tmp_path: Path, monkeypatch):
+    import sys
+    import types
+    import numpy as np
+    from app.coach.pit_radio import PitRadioService
+    from app.config import AISettingsUpdate, settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    settings.update_ai_settings(
+        AISettingsUpdate(
+            ai_api_key="test-key-123",
+            tts_provider="gemini",
+            tts_model="gemini-3.8-flash-lite-tts",
+            language="de",
+            radio_effect_preset="gt3",
+            radio_beep_enabled=True,
+        )
+    )
+
+    pcm_bytes = (np.zeros(4000, dtype=np.int16)).tobytes()
+    attempted_models: list[str] = []
+    fail_models: set[str] = {"gemini-3.8-flash-lite-tts"}
+
+    class _FakeInlineData:
+        data = pcm_bytes
+        mime_type = "audio/pcm"
+
+    class _FakePart:
+        inline_data = _FakeInlineData()
+
+    class _FakeContent:
+        parts = [_FakePart()]
+
+    class _FakeCandidate:
+        content = _FakeContent()
+
+    class _FakeResponse:
+        candidates = [_FakeCandidate()]
+
+    class _FakeModels:
+        def generate_content(self, *, model, contents, config):
+            attempted_models.append(model)
+            if model in fail_models:
+                raise RuntimeError("429 RESOURCE_EXHAUSTED: Quota exceeded")
+            return _FakeResponse()
+
+    class _FakeClient:
+        def __init__(self, **kwargs):
+            self.models = _FakeModels()
+
+    fake_genai = types.ModuleType("google.genai")
+    fake_genai.Client = _FakeClient  # type: ignore[attr-defined]
+    fake_types = types.ModuleType("google.genai.types")
+    for name in ("GenerateContentConfig", "SpeechConfig", "VoiceConfig", "PrebuiltVoiceConfig"):
+        setattr(fake_types, name, lambda **kw: kw)
+    fake_genai.types = fake_types  # type: ignore[attr-defined]
+    fake_google = sys.modules.get("google") or types.ModuleType("google")
+    monkeypatch.setattr(fake_google, "genai", fake_genai, raising=False)
+    monkeypatch.setitem(sys.modules, "google", fake_google)
+    monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
+    monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
+
+    radio = PitRadioService()
+    monkeypatch.setattr(radio.piper, "is_available", lambda: False)
+
+    # 1. First call: 3.8 hits 429 -> falls back to 2.5 and succeeds; 3.8 enters cooldown
+    wav1 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call1", lang="de")
+    assert wav1 is not None and wav1.exists()
+    assert radio.last_tts_backend == "gemini"
+    assert radio.last_gemini_model == "gemini-2.5-flash-preview-tts"
+    assert attempted_models == ["gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]
+
+    # 2. Second call with IDENTICAL text: served directly from content-hash cache (0 new API calls!)
+    wav2 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call2", lang="de")
+    assert wav2 == wav1
+    assert radio.last_tts_backend == "cache"
+    assert len(attempted_models) == 2
+
+    # 3. Third call with NEW text: 3.8 is skipped due to cooldown, goes straight to 2.5!
+    wav3 = radio.synthesize_radio_wav("Achtung Boxeneinfahrt, Tempo runter.", filename_stem="call3", lang="de")
+    assert wav3 is not None and wav3.exists() and wav3 != wav1
+    assert attempted_models == [
+        "gemini-3.8-flash-lite-tts",
+        "gemini-2.5-flash-preview-tts",
+        "gemini-2.5-flash-preview-tts",
+    ]

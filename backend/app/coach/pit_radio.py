@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import logging
 import sys
+import time
 import wave
 from pathlib import Path
 from typing import Optional
@@ -161,6 +163,8 @@ class PitRadioService:
 
     def __init__(self) -> None:
         self.last_tts_backend: str = ""
+        self.last_gemini_model: str = ""
+        self._gemini_model_cooldown_until: dict[str, float] = {}
         self.piper = PiperTTSManager()
 
     def _synthesize_local_piper(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
@@ -288,13 +292,23 @@ class PitRadioService:
 
         candidates = [
             st.tts_model,
-            "gemini-2.5-flash-preview-tts",
             "gemini-3.8-flash-lite-tts",
+            "gemini-2.5-flash-preview-tts",
         ]
         seen: set[str] = set()
         models_to_try = [m for m in candidates if m and not (m in seen or seen.add(m))]
 
         for model_name in models_to_try:
+            now = time.monotonic()
+            cooldown_until = self._gemini_model_cooldown_until.get(model_name, 0.0)
+            if now < cooldown_until:
+                logger.info(
+                    "Skipping Gemini TTS model %s (429 cooldown active for %.0fs more).",
+                    model_name,
+                    cooldown_until - now,
+                )
+                continue
+
             try:
                 response = client.models.generate_content(
                     model=model_name,
@@ -315,37 +329,71 @@ class PitRadioService:
                 for part in parts:
                     inline = getattr(part, "inline_data", None)
                     if inline and inline.data:
+                        self.last_gemini_model = model_name
                         return inline.data, (inline.mime_type or "").lower()
             except Exception as exc:
-                logger.warning("Gemini TTS failed with model %s (voice=%s): %s", model_name, voice, exc)
+                err_str = str(exc)
+                err_upper = err_str.upper()
+                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_upper:
+                    is_daily = any(k in err_upper for k in ("PERDAY", "DAILY", "RPD"))
+                    cooldown_s = 1800.0 if is_daily else 300.0
+                    self._gemini_model_cooldown_until[model_name] = time.monotonic() + cooldown_s
+                    logger.warning(
+                        "Gemini TTS rate-limited on %s (voice=%s); cooling down for %.0fs: %s",
+                        model_name,
+                        voice,
+                        cooldown_s,
+                        exc,
+                    )
+                else:
+                    logger.warning("Gemini TTS failed with model %s (voice=%s): %s", model_name, voice, exc)
         return None
 
     def synthesize_radio_wav(
         self, text: str, filename_stem: str, lang: Optional[str] = None
     ) -> Optional[Path]:
-        if not text.strip():
+        clean_text = text.strip()
+        if not clean_text:
             return None
 
         st = settings.get_ai_settings()
         eff_lang = settings.get_language(lang)
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
 
+        cache_sig = "|".join(
+            [
+                clean_text,
+                st.tts_provider,
+                st.tts_model,
+                voice,
+                eff_lang,
+                st.radio_effect_preset,
+                str(int(st.radio_beep_enabled)),
+                st.tts_speech_rate,
+            ]
+        )
+        cache_hash = hashlib.sha256(cache_sig.encode("utf-8")).hexdigest()[:20]
+        cache_path = settings.audio_dir / f"cache_{cache_hash}.wav"
+        if cache_path.exists() and cache_path.stat().st_size > 44:
+            self.last_tts_backend = "cache"
+            return cache_path
+
         try:
             result: Optional[tuple[bytes, str]] = None
             backend_used = ""
             if st.tts_provider == "local_piper":
-                result = self._synthesize_local_piper(text, voice)
+                result = self._synthesize_local_piper(clean_text, voice)
                 if result is not None:
                     backend_used = "local_piper"
             elif st.tts_provider == "openai_compatible":
                 try:
-                    result = self._synthesize_openai_compatible(text, voice)
+                    result = self._synthesize_openai_compatible(clean_text, voice)
                     if result is not None:
                         backend_used = "openai"
                 except Exception as exc:
                     logger.warning("OpenAI-compatible TTS failed, trying local fallback: %s", exc)
             else:
-                result = self._synthesize_gemini(text, voice)
+                result = self._synthesize_gemini(clean_text, voice)
                 if result is not None:
                     backend_used = "gemini"
 
@@ -354,7 +402,7 @@ class PitRadioService:
                 fallback_voice = resolve_voice_name(
                     "local_piper", st.tts_voice_gender, "", lang=eff_lang
                 )
-                result = self._synthesize_local_piper(text, fallback_voice)
+                result = self._synthesize_local_piper(clean_text, fallback_voice)
                 if result is not None:
                     backend_used = "local_piper_fallback"
                     logger.info(
@@ -364,7 +412,7 @@ class PitRadioService:
 
             # Last-resort local Windows SAPI5 fallback
             if result is None:
-                result = self._synthesize_windows_sapi_fallback(text, st.tts_voice_gender, eff_lang)
+                result = self._synthesize_windows_sapi_fallback(clean_text, st.tts_voice_gender, eff_lang)
                 if result is not None:
                     backend_used = "windows_fallback"
                     logger.info("Pit radio synthesized via local Windows SAPI fallback (with GT3 radio DSP).")
@@ -381,7 +429,10 @@ class PitRadioService:
                 preset=st.radio_effect_preset,
                 beep_enabled=st.radio_beep_enabled,
             )
-            out_path = settings.audio_dir / f"{filename_stem}.wav"
+            # Only persist to the shared content-hash cache when the primary provider succeeded
+            # (never cache temporary offline fallbacks under a cloud provider key).
+            is_primary_success = backend_used in ("gemini", "local_piper", "openai")
+            out_path = cache_path if is_primary_success else (settings.audio_dir / f"{filename_stem}.wav")
             return _save_wav(out_path, processed, sr)
         except Exception as exc:
             logger.warning("Pit radio synthesis failed: %s", exc)

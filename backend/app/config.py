@@ -23,7 +23,7 @@ class AISettingsState(BaseModel):
     tts_provider: Literal["gemini", "local_piper", "openai_compatible"] = "gemini"
     tts_api_key: str = ""  # optional override; defaults to ai_api_key when empty
     tts_base_url: str = ""  # optional override; defaults to ai_base_url when empty
-    tts_model: str = "gemini-2.5-flash-preview-tts"
+    tts_model: str = "gemini-3.8-flash-lite-tts"
     tts_voice_gender: Literal["male", "female", "custom"] = "male"
     tts_voice_name: str = "Charon"
     tts_speech_rate: Literal["normal", "brisk", "fast"] = "brisk"
@@ -177,7 +177,7 @@ class Settings(BaseSettings):
     # Cloud AI defaults from .env
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
-    gemini_tts_model: str = "gemini-2.5-flash-preview-tts"
+    gemini_tts_model: str = "gemini-3.8-flash-lite-tts"
     gemini_tts_voice: str = "Charon"
 
     # SimHub UDP bridge (0.0.0.0 accepts both local 127.0.0.1 and remote Gaming-PC / Docker SimHub plugins)

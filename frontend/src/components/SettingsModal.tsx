@@ -44,7 +44,7 @@ const MIN_PASSWORD_LEN = 5
 
 const GEMINI_LLM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
 const OPENAI_LLM_PRESETS = ['gpt-4o-mini', 'gpt-4.1-mini']
-const GEMINI_TTS_PRESETS = ['gemini-2.5-flash-preview-tts', 'gemini-3.8-flash-lite-tts']
+const GEMINI_TTS_PRESETS = ['gemini-3.8-flash-lite-tts', 'gemini-2.5-flash-preview-tts']
 const OPENAI_TTS_PRESETS = ['tts-1', 'gpt-4o-mini-tts']
 const IMAGE_MODEL_PRESETS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'imagen-3.0-generate-002']
 
@@ -777,7 +777,7 @@ export const SettingsModal: React.FC<Props> = ({
                             tts_provider: eng.id,
                             tts_model:
                               eng.id === 'gemini'
-                                ? 'gemini-2.5-flash-preview-tts'
+                                ? 'gemini-3.8-flash-lite-tts'
                                 : eng.id === 'local_piper'
                                   ? 'piper-onnx'
                                   : cfg.tts_model === 'piper-onnx' || cfg.tts_model.startsWith('gemini-')
