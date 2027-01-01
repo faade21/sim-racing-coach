@@ -13,7 +13,9 @@ import {
   Flag,
   Gamepad2,
   Globe,
+  Info,
   LayoutDashboard,
+  LayoutGrid,
   List,
   LogIn,
   LogOut,
@@ -41,6 +43,7 @@ import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
 import { useI18n, type Language } from './i18n'
 import { useScreenWakeLock } from './hooks/useScreenWakeLock'
 import { CoachPanel } from './components/CoachPanel'
+import { ButtonBoardView } from './components/ButtonBoardView'
 import { CornerTable } from './components/CornerTable'
 import { GameSwitcherModal } from './components/GameSwitcherModal'
 import { SetupWizardModal } from './components/SetupWizardModal'
@@ -92,6 +95,7 @@ const DEFAULT_PANELS: PanelState = {
 
 const THEMES = [
   { id: 'carbon-cyan', name: 'Carbon Cyan', swatch: '#22d3ee', bg: '#0d1119' },
+  { id: 'pure-black', name: 'Pure Black', swatch: '#22d3ee', bg: '#000000' },
   { id: 'scuderia-red', name: 'Scuderia Rosso', swatch: '#ef4444', bg: '#170e10' },
   { id: 'papaya-orange', name: 'Papaya McLaren', swatch: '#f97316', bg: '#15151a' },
   { id: 'racing-green', name: 'British Racing Green', swatch: '#34d399', bg: '#0a1813' },
@@ -320,6 +324,14 @@ export default function App() {
     }
   })
   const [appView, setAppView] = useState<'analysis' | 'race'>(initialUi.appView)
+  const [showButtonBoard, setShowButtonBoard] = useState<boolean>(() => {
+    try {
+      const p = new URLSearchParams(window.location.search).get('view')
+      return p === 'board' || p === 'buttonboard'
+    } catch {
+      return false
+    }
+  })
   const wakeLock = useScreenWakeLock()
   const [auth, setAuth] = useState<AuthMeResponse | null>(null)
   const [showLoginModal, setShowLoginModal] = useState(false)
@@ -404,6 +416,24 @@ export default function App() {
   useEffect(() => {
     refreshAuth()
   }, [refreshAuth])
+
+  const openButtonBoard = () => {
+    setShowQuickMenu(false)
+    setShowButtonBoard(true)
+  }
+
+  const closeButtonBoard = () => {
+    setShowButtonBoard(false)
+    try {
+      const url = new URL(window.location.href)
+      if (url.searchParams.has('view')) {
+        url.searchParams.delete('view')
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash)
+      }
+    } catch {
+      // ignore
+    }
+  }
 
   const switchAppView = async (view: 'analysis' | 'race') => {
     setAppView(view)
@@ -1080,6 +1110,17 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col bg-carbon-950 text-slate-100 overflow-hidden">
+      {showButtonBoard ? (
+        <ButtonBoardView
+          canEdit={canEdit}
+          activeSimGame={activeSimHubGameRaw}
+          radioEnabled={Boolean(live?.radio_enabled)}
+          radioMutedByWheel={Boolean(live?.radio_muted_by_wheel)}
+          onToggleRadio={handleToggleRadio}
+          onCloseBoard={closeButtonBoard}
+        />
+      ) : (
+        <>
       {/* Top Bar — Clean, collision-free across Smartphone, Tablet & Desktop */}
       <header className="min-h-[54px] shrink-0 border-b border-carbon-700 bg-carbon-900 px-2 sm:px-4 py-1.5 flex items-center justify-between gap-1.5 sm:gap-2 z-30">
         {/* Left: Brand + Primary Mode Switcher + Compact Live Indicator */}
@@ -1122,6 +1163,15 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
             >
               <Flag className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span>{tr('Rennen', 'Race')}</span>
+            </button>
+            <button
+              type="button"
+              onClick={openButtonBoard}
+              title={tr('Touch-Buttonboard für Tablet & Smartphone öffnen (?view=board)', 'Open Touch Buttonboard for Tablet & Smartphone (?view=board)')}
+              className="hidden md:inline-flex items-center gap-1.5 h-full px-2.5 rounded-md text-xs sm:text-[13px] font-bold text-slate-400 hover:text-cyan-300 border border-transparent transition"
+            >
+              <LayoutGrid className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span>Board</span>
             </button>
           </div>
 
@@ -1428,12 +1478,17 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
                     <span className="text-xs font-bold text-slate-100">
                       {tr('Steuerung & Einstellungen', 'Controls & Settings')}
                     </span>
-                    <span
-                      title={versionBuildTooltip}
-                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-950 text-slate-400 border border-carbon-800 whitespace-nowrap"
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickMenu(false)
+                        setSettingsTab('about')
+                      }}
+                      title={`${versionBuildTooltip} — ${tr('Über das Projekt öffnen', 'Open About')}`}
+                      className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-carbon-950 text-slate-300 hover:text-cyan-300 border border-carbon-800 hover:border-cyan-400/60 whitespace-nowrap transition"
                     >
                       {versionBadgeLabel}
-                    </span>
+                    </button>
                   </div>
                   {versionSubline && (
                     <div className="text-[10px] font-mono text-slate-500 mt-0.5 truncate">
@@ -1450,6 +1505,22 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
                 <X className="w-4 h-4" />
               </button>
             </div>
+
+            {/* Prominent Touch Buttonboard Entry (1-tap on Phone & Tablet) */}
+            <button
+              type="button"
+              onClick={openButtonBoard}
+              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <LayoutGrid className="w-4 h-4 text-cyan-400 shrink-0" />
+                <span className="truncate">{tr('Touch-Buttonboard (Rig)', 'Touch Buttonboard (Rig)')}</span>
+              </span>
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-slate-400 shrink-0">
+                ?view=board
+                <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+              </span>
+            </button>
 
             {/* Prominent Simulator Switcher Entry (Unified Secondary Button + Ampel Badge) */}
             {canEdit && (
@@ -1720,6 +1791,24 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
                   </button>
                 ))}
               </div>
+            </div>
+
+            {/* About / License & Credits */}
+            <div className="pt-2 border-t border-carbon-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowQuickMenu(false)
+                  setSettingsTab('about')
+                }}
+                className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-200 border border-carbon-600 hover:border-cyan-400/70 transition"
+              >
+                <span className="flex items-center gap-2">
+                  <Info className="w-4 h-4 text-slate-400 shrink-0" />
+                  {tr('Über / Lizenz & Credits', 'About / License & Credits')}
+                </span>
+                <ChevronRight className="w-3.5 h-3.5 opacity-70" />
+              </button>
             </div>
 
             {/* Account / Role */}
@@ -2918,6 +3007,8 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
         </div>
       )}
       {/* Hidden Live Browser Pit-Radio Audio Player (Priority Queue) */}
+        </>
+      )}
       <audio
         ref={liveRadioAudioRef}
         className="hidden"

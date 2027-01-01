@@ -5,6 +5,8 @@ import {
   Cpu,
   Database,
   Download,
+  ExternalLink,
+  Info,
   KeyRound,
   Pencil,
   Radio,
@@ -19,6 +21,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
+import pkg from '../../package.json'
 import { api } from '../api'
 import { useI18n, type Language } from '../i18n'
 import type {
@@ -29,7 +32,7 @@ import type {
   LiveStatus,
 } from '../types'
 
-export type SettingsTab = 'llm' | 'radio' | 'simhub' | 'auth'
+export type SettingsTab = 'llm' | 'radio' | 'simhub' | 'auth' | 'about'
 
 interface Props {
   initialTab: SettingsTab
@@ -466,6 +469,7 @@ export const SettingsModal: React.FC<Props> = ({
             { id: 'radio' as const, label: tr('Stimme & Boxenfunk', 'Voice & Pit Radio'), icon: Radio },
             { id: 'simhub' as const, label: 'SimHub & GT7', icon: Activity },
             { id: 'auth' as const, label: tr('Zugang & Beobachter', 'Access & Spectators'), icon: Shield },
+            { id: 'about' as const, label: tr('Über', 'About'), icon: Info },
           ].map((t) => {
             const Icon = t.icon
             const active = tab === t.id
@@ -625,6 +629,8 @@ export const SettingsModal: React.FC<Props> = ({
                           </label>
                           <input
                             type="password"
+                            name="llm_api_token"
+                            autoComplete="new-password"
                             value={tokenInput}
                             onChange={(e) => setTokenInput(e.target.value)}
                             placeholder={
@@ -940,8 +946,8 @@ export const SettingsModal: React.FC<Props> = ({
                 {cfg.tts_provider === 'google_cloud_tts' && (
                   <div className="mt-2 px-3 py-2 rounded-lg bg-carbon-950 border border-carbon-800 text-[11px] text-slate-300">
                     {tr(
-                      'Nutzt deinen Google-API-Key (oder einen separaten TTS-Token im Expertenmodus). Voraussetzung: „Cloud Text-to-Speech API“ im Google-Cloud-Projekt aktiviert. Bei Fehler greift automatisch lokales Piper als Fallback.',
-                      'Uses your Google API key (or a separate TTS token in Expert Mode). Prerequisite: enable "Cloud Text-to-Speech API" in your Google Cloud project. Automatically falls back to local Piper on error.'
+                      'Nutzt deinen Google-API-Key (bei eingeschränkten Google-Cloud-Keys: bitte im Expertenmodus einen separaten TTS-Token hinterlegen, da Gemini API & Cloud TTS nicht auf einem eingeschränkten Key kombinierbar sind). Voraussetzung: „Cloud Text-to-Speech API“ im Projekt aktiviert. Bei Fehler greift automatisch lokales Piper als Fallback.',
+                      'Uses your Google API key (for restricted Google Cloud keys: enter a separate TTS token in Expert Mode, as Gemini API & Cloud TTS cannot share one restricted key). Prerequisite: enable "Cloud Text-to-Speech API" in your Google Cloud project. Automatically falls back to local Piper on error.'
                     )}
                   </div>
                 )}
@@ -2396,6 +2402,196 @@ export const SettingsModal: React.FC<Props> = ({
             </div>
             )
           })()}
+
+          {tab === 'about' && (() => {
+            const buildNum = (import.meta.env.VITE_BUILD_NUMBER || '').trim()
+            const gitSha = (import.meta.env.VITE_GIT_SHA || '').trim()
+            const buildTime = (import.meta.env.VITE_BUILD_TIME || '').trim()
+            const repoUrl = 'https://github.com/faade21/sim-racing-coach'
+            const credits = [
+              {
+                name: 'Lovely Sim Racing — lovely-track-data',
+                license: 'CC BY-NC-SA 4.0',
+                desc: tr(
+                  'Offizielle FIA-Kurvennummern, Kurvennamen, Geraden & Sektor-Splits (optional zur Laufzeit geladen, nicht gebündelt).',
+                  'Official FIA turn numbers, corner names, straights & sector splits (optionally fetched at runtime, not bundled).'
+                ),
+                url: 'https://github.com/Lovely-Sim-Racing/lovely-track-data',
+              },
+              {
+                name: 'gt7-datalogger (jbhoorasingh)',
+                license: 'MIT',
+                desc: tr(
+                  'Gran Turismo 7 Fahrzeug- und Streckensignatur-Katalog sowie Telemetrie-Referenzen.',
+                  'Gran Turismo 7 car & track signature catalog and telemetry references.'
+                ),
+                url: 'https://github.com/jbhoorasingh/gt7-datalogger',
+              },
+              {
+                name: 'gt7info (ddm999)',
+                license: 'MIT-0',
+                desc: tr('Gran Turismo 7 Fahrzeug-Metadaten.', 'Gran Turismo 7 vehicle metadata.'),
+                url: 'https://github.com/ddm999/gt7info',
+              },
+              {
+                name: 'Piper TTS & rhasspy/piper-voices',
+                license: 'GPL-3.0 / CC0',
+                desc: tr(
+                  'Lokale Offline-Sprachsynthese (ONNX) mit gemeinfreien deutschen & englischen Stimmen.',
+                  'Local offline speech synthesis (ONNX) with public-domain German & English voices.'
+                ),
+                url: 'https://huggingface.co/rhasspy/piper-voices',
+              },
+              {
+                name: 'SimHub (Wotever)',
+                license: 'Plugin SDK',
+                desc: tr(
+                  'Lokale PC-Telemetrie-Brücke für ACC, iRacing, LMU & GT7 (keine SimHub-Binaries gebündelt).',
+                  'Local PC telemetry bridge for ACC, iRacing, LMU & GT7 (no SimHub binaries bundled).'
+                ),
+                url: 'https://www.simhubdash.com/',
+              },
+            ]
+            return (
+              <div className="space-y-3">
+                {/* Project & Version Card */}
+                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2.5">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-bold text-slate-100">
+                        AI Racing Sim Driver Coach &amp; Live Pitwall Strategist
+                      </div>
+                      <div className="text-[11px] font-mono text-cyan-300 mt-0.5">
+                        v{pkg.version}
+                        {buildNum ? ` · Build #${buildNum}` : ' · Local Dev'}
+                        {gitSha ? ` · ${gitSha.slice(0, 7)}` : ''}
+                      </div>
+                      {buildTime && (
+                        <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                          {buildTime.replace('T', ' ').replace('Z', ' UTC')}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <a
+                        href={repoUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-100 text-[11px] font-semibold hover:border-cyan-400/70 hover:text-cyan-200 transition"
+                      >
+                        GitHub
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                      <a
+                        href={`${repoUrl}/blob/main/CHANGELOG.md`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-200 text-[11px] font-semibold hover:border-cyan-400/70 hover:text-cyan-200 transition"
+                      >
+                        Changelog
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                      <a
+                        href={`${repoUrl}/issues`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-slate-200 text-[11px] font-semibold hover:border-cyan-400/70 hover:text-cyan-200 transition"
+                      >
+                        Issues
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Origin Story & Local-First */}
+                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {tr('Urheber & Entstehung', 'Author & Background')}
+                  </div>
+                  <p className="text-xs text-slate-200 leading-relaxed">
+                    {tr(
+                      'Entstanden als Vater-Sohn-Hobbyprojekt für unser eigenes Sim-Rig (Gran Turismo 7 & SimHub) – praxiserprobt in echten Stints und Rennen. Alle Telemetriedaten, Runden, Einstellungen und Konten bleiben konsequent lokal auf deinem eigenen PC oder Homeserver (Local-First).',
+                      'Started as a father-and-son hobby project for our home sim rig (Gran Turismo 7 & SimHub) — battle-tested in real stints and races. All telemetry laps, settings, and accounts stay strictly local on your own PC or homeserver (Local-First).'
+                    )}
+                  </p>
+                </div>
+
+                {/* License */}
+                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                      {tr('Lizenz', 'License')}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <a
+                        href={`${repoUrl}/blob/main/LICENSE`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
+                      >
+                        LICENSE <ExternalLink className="w-3 h-3" />
+                      </a>
+                      <a
+                        href={`${repoUrl}/blob/main/THIRD_PARTY_NOTICES.md`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline"
+                      >
+                        THIRD_PARTY_NOTICES.md <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  </div>
+                  <p className="text-xs text-slate-300 leading-relaxed">
+                    {tr(
+                      'Der Quellcode von sim-racing-coach steht unter der Apache License 2.0. Veröffentlichte Docker-Images und Laufzeitumgebungen mit integriertem piper-tts / espeak-ng werden als kombiniertes Werk unter GPL-3.0-or-later verteilt.',
+                      'The sim-racing-coach source code is licensed under the Apache License 2.0. Published Docker images and runtimes bundling piper-tts / espeak-ng are distributed as a combined work under GPL-3.0-or-later.'
+                    )}
+                  </p>
+                </div>
+
+                {/* Acknowledgements & Third-Party Credits */}
+                <div className="p-3.5 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2">
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                    {tr('Danksagungen & Open-Source-Komponenten', 'Acknowledgements & Open-Source Credits')}
+                  </div>
+                  <div className="space-y-1.5">
+                    {credits.map((c) => (
+                      <div
+                        key={c.name}
+                        className="flex flex-wrap items-start justify-between gap-2 py-1.5 border-b border-carbon-800/80 last:border-b-0"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs font-semibold text-slate-100">{c.name}</span>
+                            <span className="px-1.5 py-0.5 rounded bg-carbon-900 border border-carbon-700 text-[10px] font-mono text-slate-400">
+                              {c.license}
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-slate-400 mt-0.5">{c.desc}</div>
+                        </div>
+                        <a
+                          href={c.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[11px] text-cyan-300 hover:underline shrink-0"
+                        >
+                          {tr('Link', 'Link')}
+                          <ExternalLink className="w-3 h-3" />
+                        </a>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="pt-1 text-[10px] text-slate-500 leading-relaxed">
+                    {tr(
+                      'Weitere Kern-Bibliotheken: FastAPI, Uvicorn, Pydantic, NumPy, SciPy, Pandas, PyArrow, React, Apache ECharts, Tailwind CSS, Lucide Icons, Vite. Alle Markennamen (Gran Turismo 7, PlayStation, ACC, iRacing, LMU, SimHub, Google Gemini) gehören ihren jeweiligen Rechteinhabern.',
+                      'Core libraries: FastAPI, Uvicorn, Pydantic, NumPy, SciPy, Pandas, PyArrow, React, Apache ECharts, Tailwind CSS, Lucide Icons, Vite. All trademarks (Gran Turismo 7, PlayStation, ACC, iRacing, LMU, SimHub, Google Gemini) belong to their respective owners.'
+                    )}
+                  </div>
+                </div>
+              </div>
+            )
+          })()}
         </div>
 
         {/* Footer — ONE single Save button matching the active tab */}
@@ -2415,15 +2611,17 @@ export const SettingsModal: React.FC<Props> = ({
             >
               {tr('Schließen', 'Close')}
             </button>
-            <button
-              type="button"
-              onClick={handleFooterSave}
-              disabled={saving}
-              className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
-            >
-              <Save className="w-3.5 h-3.5" />
-              {saving ? tr('Speichert...', 'Saving...') : tr('Speichern', 'Save')}
-            </button>
+            {tab !== 'about' && (
+              <button
+                type="button"
+                onClick={handleFooterSave}
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold bg-cyan-500 text-carbon-950 hover:bg-cyan-400 disabled:opacity-40 transition"
+              >
+                <Save className="w-3.5 h-3.5" />
+                {saving ? tr('Speichert...', 'Saving...') : tr('Speichern', 'Save')}
+              </button>
+            )}
           </div>
         </div>
       </div>
