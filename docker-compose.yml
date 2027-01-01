@@ -80,7 +80,8 @@ services:
       - --alias
       - gemma3:4b
       - --no-mmproj
-      - --no-mmap
+      - --load-mode
+      - "none"
       - -np
       - "1"
       - -c
