@@ -576,144 +576,152 @@ export const ButtonBoardView: React.FC<Props> = ({
             )}
           </div>
         ) : (
-          /* SMARTPHONE LAYOUT (Portrait 1x4 / Landscape 2x2): Zero scroll, Weather Cycle + Inline Plan A/B/C */
+          /* SMARTPHONE LAYOUT: Always 2x2 main buttons + side-by-side (Landscape) or stacked (Portrait) 3x2 big tyre tiles */
           <div
-            className={`flex-1 min-h-0 grid gap-2.5 overflow-hidden ${
-              isLandscape ? 'grid-cols-2 grid-rows-2' : 'grid-cols-1 grid-rows-4'
+            className={`flex-1 min-h-0 flex gap-2.5 overflow-hidden ${
+              isLandscape ? 'flex-row' : 'flex-col'
             }`}
           >
-            {/* 1. PIT CONFIRM */}
-            <button
-              key={pitFp.key}
-              type="button"
-              disabled={!canEdit}
-              onClick={handlePitConfirm}
-              style={pitFp.style}
-              className={`rounded-2xl border-2 p-2.5 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 ${
-                pitConfirmed
-                  ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
-                  : 'bg-carbon-800 border-carbon-600 text-slate-100 hover:border-cyan-400/70'
-              } ${pitFp.className}`}
+            <div
+              className={`${
+                showTyres ? (isLandscape ? 'flex-[1.25]' : 'flex-[1.12]') : 'flex-1'
+              } min-h-0 min-w-0 grid grid-cols-2 grid-rows-2 gap-2.5 overflow-hidden`}
             >
-              <span className="text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                {tr('Boxenstopp', 'Pit Stop')}
-              </span>
-              <span className="text-2xl font-black tracking-tight leading-tight">
-                {pitConfirmed ? tr('BOX BESTÄTIGT', 'PIT CONFIRMED') : 'PIT CONFIRM'}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {pitConfirmed ? tr('Tippen zum Abbrechen', 'Tap to cancel') : tr('Antippen zum Anmelden', 'Tap to confirm')}
-              </span>
-            </button>
-
-            {/* 2. WEATHER CYCLE */}
-            <button
-              key={weatherCycleFp.key}
-              type="button"
-              disabled={!canEdit}
-              onClick={handleCycleWeather}
-              style={weatherCycleFp.style}
-              className={`rounded-2xl border-2 p-2.5 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 ${
-                currentWeather === 'auto'
-                  ? 'bg-carbon-800 border-carbon-600 text-slate-100 hover:border-cyan-400/70'
-                  : activeWeatherOpt.activeCls
-              } ${weatherCycleFp.className}`}
-            >
-              <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                <ActiveWeatherIcon className="w-3 h-3" />
-                {tr('Wetter (Zyklus)', 'Weather (Cycle)')}
-              </span>
-              <span className="text-2xl font-black tracking-tight leading-tight">{activeWeatherOpt.label}</span>
-              <span className="text-[11px] text-slate-400">
-                {activeWeatherOpt.sub} · {tr('Tippen zum Wechseln', 'Tap to cycle')}
-              </span>
-            </button>
-
-            {/* 3. RADIO MUTE */}
-            <button
-              key={muteFp.key}
-              type="button"
-              disabled={!canEdit}
-              onClick={handleToggleMute}
-              style={muteFp.style}
-              className={`rounded-2xl border-2 p-2.5 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 ${
-                effectiveRadioOn
-                  ? 'bg-carbon-800 border-carbon-600 text-emerald-300 hover:border-cyan-400/70'
-                  : 'bg-amber-500/20 border-amber-400 text-amber-200'
-              } ${muteFp.className}`}
-            >
-              <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                {effectiveRadioOn ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
-                {tr('Boxenfunk', 'Pit Radio')}
-              </span>
-              <span className="text-2xl font-black tracking-tight leading-tight">
-                {effectiveRadioOn ? tr('FUNK EIN', 'RADIO ON') : tr('STUMM', 'MUTED')}
-              </span>
-              <span className="text-[11px] text-slate-400">
-                {effectiveRadioOn ? tr('Tippen für Stumm', 'Tap to mute') : tr('Tippen für EIN', 'Tap to unmute')}
-              </span>
-            </button>
-
-            {/* 4. STRATEGY OVERRIDE (PLAN A / B / C + Refresh) */}
-            <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-2 flex flex-col gap-1.5 min-h-0">
-              <div className="flex items-center justify-between px-1 shrink-0">
-                <span className="text-[10px] uppercase tracking-widest font-bold text-slate-400">
-                  {tr('Strategie (Plan A/B/C)', 'Strategy (Plan A/B/C)')}
+              {/* 1. PIT CONFIRM */}
+              <button
+                key={pitFp.key}
+                type="button"
+                disabled={!canEdit}
+                onClick={handlePitConfirm}
+                style={pitFp.style}
+                className={`rounded-2xl border-2 p-2 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 overflow-hidden ${
+                  pitConfirmed
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                    : 'bg-carbon-800 border-carbon-600 text-slate-100 hover:border-cyan-400/70'
+                } ${pitFp.className}`}
+              >
+                <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  {tr('Boxenstopp', 'Pit Stop')}
                 </span>
-                <button
-                  key={stratRefreshFp.key}
-                  type="button"
-                  disabled={!canEdit || busyAction === 'strat-refresh'}
-                  onClick={handleRefreshStrategy}
-                  style={stratRefreshFp.style}
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded bg-carbon-800 border border-carbon-600 text-[10px] font-bold text-cyan-300 disabled:opacity-50 ${stratRefreshFp.className}`}
-                >
-                  <RefreshCw className={`w-2.5 h-2.5 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
-                  Update
-                </button>
-              </div>
-              <div className="flex-1 min-h-0 grid grid-cols-3 gap-1.5">
-                {PLAN_CODES.map((code) => {
-                  const info = planLookup[code]
-                  const isActive = activePlanCode === code
-                  const fp = flashProps(`plan-${code}`)
-                  return (
-                    <button
-                      key={fp.key}
-                      type="button"
-                      disabled={!canEdit}
-                      onClick={() => handleSelectPlan(code)}
-                      style={fp.style}
-                      className={`rounded-xl border-2 p-1 flex flex-col items-center justify-center text-center transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
-                        isActive
-                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
-                          : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
-                      } ${fp.className}`}
-                    >
-                      <span className="text-lg font-black leading-none">{code}</span>
-                      <span className="text-[10px] text-slate-400 mt-1 leading-tight line-clamp-2 max-w-full">
-                        {info.title}
-                      </span>
-                    </button>
-                  )
-                })}
+                <span className="text-xl sm:text-2xl font-black tracking-tight leading-tight">
+                  {pitConfirmed ? tr('BOX BESTÄTIGT', 'PIT CONFIRMED') : 'PIT CONFIRM'}
+                </span>
+                <span className="text-[10px] text-slate-400 leading-tight">
+                  {pitConfirmed ? tr('Tippen: Abbrechen', 'Tap to cancel') : tr('Tippen: Anmelden', 'Tap to confirm')}
+                </span>
+              </button>
+
+              {/* 2. WEATHER CYCLE */}
+              <button
+                key={weatherCycleFp.key}
+                type="button"
+                disabled={!canEdit}
+                onClick={handleCycleWeather}
+                style={weatherCycleFp.style}
+                className={`rounded-2xl border-2 p-2 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 overflow-hidden ${
+                  currentWeather === 'auto'
+                    ? 'bg-carbon-800 border-carbon-600 text-slate-100 hover:border-cyan-400/70'
+                    : activeWeatherOpt.activeCls
+                } ${weatherCycleFp.className}`}
+              >
+                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  <ActiveWeatherIcon className="w-3 h-3" />
+                  {tr('Wetter', 'Weather')}
+                </span>
+                <span className="text-xl sm:text-2xl font-black tracking-tight leading-tight">
+                  {activeWeatherOpt.label}
+                </span>
+                <span className="text-[10px] text-slate-400 leading-tight">{activeWeatherOpt.sub}</span>
+              </button>
+
+              {/* 3. RADIO MUTE */}
+              <button
+                key={muteFp.key}
+                type="button"
+                disabled={!canEdit}
+                onClick={handleToggleMute}
+                style={muteFp.style}
+                className={`rounded-2xl border-2 p-2 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.98] disabled:opacity-50 min-h-0 overflow-hidden ${
+                  effectiveRadioOn
+                    ? 'bg-carbon-800 border-carbon-600 text-emerald-300 hover:border-cyan-400/70'
+                    : 'bg-amber-500/20 border-amber-400 text-amber-200'
+                } ${muteFp.className}`}
+              >
+                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-wider font-bold text-slate-400">
+                  {effectiveRadioOn ? <Volume2 className="w-3 h-3" /> : <VolumeX className="w-3 h-3" />}
+                  {tr('Boxenfunk', 'Pit Radio')}
+                </span>
+                <span className="text-xl sm:text-2xl font-black tracking-tight leading-tight">
+                  {effectiveRadioOn ? tr('FUNK EIN', 'RADIO ON') : tr('STUMM', 'MUTED')}
+                </span>
+                <span className="text-[10px] text-slate-400 leading-tight">
+                  {effectiveRadioOn ? tr('Tippen: Stumm', 'Tap to mute') : tr('Tippen: EIN', 'Tap to unmute')}
+                </span>
+              </button>
+
+              {/* 4. STRATEGY OVERRIDE (PLAN A / B / C + Refresh) */}
+              <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-1.5 flex flex-col gap-1 min-h-0 overflow-hidden">
+                <div className="flex items-center justify-between px-1 shrink-0 gap-1">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 truncate">
+                    {tr('Plan', 'Plan')}
+                  </span>
+                  <button
+                    key={stratRefreshFp.key}
+                    type="button"
+                    disabled={!canEdit || busyAction === 'strat-refresh'}
+                    onClick={handleRefreshStrategy}
+                    style={stratRefreshFp.style}
+                    className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-carbon-800 border border-carbon-600 text-[10px] font-bold text-cyan-300 disabled:opacity-50 shrink-0 ${stratRefreshFp.className}`}
+                  >
+                    <RefreshCw className={`w-2.5 h-2.5 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
+                    ↻
+                  </button>
+                </div>
+                <div className="flex-1 min-h-0 grid grid-cols-3 gap-1">
+                  {PLAN_CODES.map((code) => {
+                    const isActive = activePlanCode === code
+                    const fp = flashProps(`plan-${code}`)
+                    return (
+                      <button
+                        key={fp.key}
+                        type="button"
+                        disabled={!canEdit}
+                        onClick={() => handleSelectPlan(code)}
+                        style={fp.style}
+                        className={`rounded-xl border-2 p-1 flex flex-col items-center justify-center text-center transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
+                          isActive
+                            ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                            : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                        } ${fp.className}`}
+                      >
+                        <span className="text-lg font-black leading-none">{code}</span>
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
             </div>
-          </div>
-        )}
 
-        {/* Optional Motorsport Tyre Selector Bar on Smartphone (GT7 default ON, toggleable anytime) */}
-        {!isTablet && showTyres && (
-          <div key={tyreBarFp.key} style={tyreBarFp.style} className={`shrink-0 rounded-xl ${tyreBarFp.className}`}>
-            <TyreCompoundSelector
-              value={currentTyre}
-              onChange={(next) => {
-                if (canEdit) void handleSelectTyre(next)
-              }}
-              allowedCompounds={allowedTyres}
-              gridClassName={isLandscape ? 'grid-cols-6' : 'grid-cols-3'}
-              size="large"
-            />
+            {/* Big proportional 3x2 Motorsport Tyre Block (below on Portrait, right side on Landscape) */}
+            {showTyres && (
+              <div
+                key={tyreBarFp.key}
+                style={tyreBarFp.style}
+                className={`${
+                  isLandscape ? 'flex-[1]' : 'flex-[0.98]'
+                } min-h-0 min-w-0 rounded-xl ${tyreBarFp.className}`}
+              >
+                <TyreCompoundSelector
+                  value={currentTyre}
+                  onChange={(next) => {
+                    if (canEdit) void handleSelectTyre(next)
+                  }}
+                  allowedCompounds={allowedTyres}
+                  gridClassName="grid-cols-3 grid-rows-2"
+                  size="tile"
+                />
+              </div>
+            )}
           </div>
         )}
       </main>

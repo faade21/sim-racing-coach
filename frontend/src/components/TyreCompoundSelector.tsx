@@ -106,7 +106,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
               }
               className={`w-full relative flex transition ${
                 isTile
-                  ? 'h-full min-h-[88px] flex-col items-center justify-center text-center gap-1.5 px-2 py-2.5 rounded-2xl border-2'
+                  ? 'h-full min-h-0 flex-col items-center justify-center text-center gap-1 px-1.5 py-2 rounded-2xl border-2 overflow-hidden'
                   : isLarge
                     ? 'h-full min-h-[64px] items-center gap-2.5 px-3 py-2.5 rounded-xl border-2 text-left'
                     : 'items-center gap-2 px-2.5 py-2 min-h-[52px] rounded-lg border-2 text-left'
@@ -124,7 +124,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                 <span
                   className={`${
                     isTile
-                      ? 'w-12 h-12 text-base'
+                      ? 'w-11 h-11 sm:w-12 sm:h-12 text-base'
                       : isLarge
                         ? 'w-9 h-9 sm:w-10 sm:h-10 text-sm'
                         : 'w-7 h-7 text-xs'
@@ -137,7 +137,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                 <span
                   className={`${
                     isTile
-                      ? 'w-12 h-12'
+                      ? 'w-11 h-11 sm:w-12 sm:h-12'
                       : isLarge
                         ? 'w-9 h-9 sm:w-10 sm:h-10'
                         : 'w-7 h-7'
@@ -158,7 +158,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                 <span
                   className={`block font-mono tracking-tight ${
                     isTile
-                      ? 'text-lg font-black'
+                      ? 'text-base sm:text-lg font-black'
                       : isLarge
                         ? 'text-base sm:text-lg font-black'
                         : 'text-sm font-extrabold'
@@ -168,7 +168,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                 >
                   {opt.code}
                 </span>
-                <span className={`block opacity-85 truncate ${isTile || isLarge ? 'text-xs' : 'text-[11px]'}`}>
+                <span className={`block opacity-85 truncate ${isTile ? 'text-[11px] sm:text-xs' : isLarge ? 'text-xs' : 'text-[11px]'}`}>
                   {!isAllowed ? tr('Gesperrt', 'Locked') : opt.label}
                 </span>
               </span>
@@ -176,7 +176,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                 <span
                   className={
                     isTile
-                      ? 'absolute top-2 right-2.5 text-sm font-extrabold'
+                      ? 'absolute top-1.5 right-2 text-xs sm:text-sm font-extrabold'
                       : `ml-auto font-extrabold shrink-0 ${isLarge ? 'text-sm' : 'text-xs'}`
                   }
                   aria-hidden="true"
