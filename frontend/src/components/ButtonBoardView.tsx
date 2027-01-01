@@ -64,6 +64,7 @@ export const ButtonBoardView: React.FC<Props> = ({
   const [raceState, setRaceState] = useState<RaceStrategyState | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [flash, setFlash] = useState<FlashState | null>(null)
+  const [tyreFlash, setTyreFlash] = useState<{ compound: TyreCompoundKey; seq: number } | null>(null)
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => Boolean(document.fullscreenElement))
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1024,
@@ -306,7 +307,14 @@ export const ButtonBoardView: React.FC<Props> = ({
 
   const handleSelectTyre = async (next: TyreCompoundKey) => {
     if (!canTap('tyre', 300)) return
-    triggerAck('tyre-bar', '#22d3ee', 'rgba(34,211,238,0.45)')
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([35, 45, 35])
+      }
+    } catch {
+      // ignore
+    }
+    setTyreFlash((prev) => ({ compound: next, seq: (prev?.seq || 0) + 1 }))
     setBusyAction('tyre')
     try {
       const updated = await api.updateRaceConfig({ tyre_compound_override: next })
@@ -337,7 +345,6 @@ export const ButtonBoardView: React.FC<Props> = ({
   const muteFp = flashProps('mute')
   const weatherCycleFp = flashProps('weather-cycle')
   const stratRefreshFp = flashProps('strat-refresh')
-  const tyreBarFp = flashProps('tyre-bar')
 
   return (
     <div className="h-[100dvh] max-h-[100dvh] w-full bg-carbon-950 text-slate-100 flex flex-col overflow-hidden select-none touch-manipulation overscroll-none">
@@ -558,11 +565,7 @@ export const ButtonBoardView: React.FC<Props> = ({
 
             {/* Row 3 (Tablet): Large proportional Motorsport Tyre Bar when enabled (GT7 default ON) */}
             {showTyres && (
-              <div
-                key={tyreBarFp.key}
-                style={tyreBarFp.style}
-                className={`min-h-0 rounded-xl ${tyreBarFp.className}`}
-              >
+              <div className="min-h-0">
                 <TyreCompoundSelector
                   value={currentTyre}
                   onChange={(next) => {
@@ -571,6 +574,7 @@ export const ButtonBoardView: React.FC<Props> = ({
                   allowedCompounds={allowedTyres}
                   gridClassName="grid-cols-6"
                   size="tile"
+                  ackFlash={tyreFlash}
                 />
               </div>
             )}
@@ -702,13 +706,7 @@ export const ButtonBoardView: React.FC<Props> = ({
 
             {/* Big proportional 3x2 Motorsport Tyre Block (below on Portrait, right side on Landscape) */}
             {showTyres && (
-              <div
-                key={tyreBarFp.key}
-                style={tyreBarFp.style}
-                className={`${
-                  isLandscape ? 'flex-[1]' : 'flex-[0.98]'
-                } min-h-0 min-w-0 rounded-xl ${tyreBarFp.className}`}
-              >
+              <div className={`${isLandscape ? 'flex-[1]' : 'flex-[0.98]'} min-h-0 min-w-0`}>
                 <TyreCompoundSelector
                   value={currentTyre}
                   onChange={(next) => {
@@ -717,6 +715,7 @@ export const ButtonBoardView: React.FC<Props> = ({
                   allowedCompounds={allowedTyres}
                   gridClassName="grid-cols-3 grid-rows-2"
                   size="tile"
+                  ackFlash={tyreFlash}
                 />
               </div>
             )}

@@ -12,6 +12,7 @@ interface Props {
   onToggleAllowed?: (compound: PlayableTyreCompound) => void
   gridClassName?: string
   size?: 'default' | 'large' | 'tile'
+  ackFlash?: { compound: TyreCompoundKey; seq: number } | null
 }
 
 export const TyreCompoundSelector: React.FC<Props> = ({
@@ -21,6 +22,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
   onToggleAllowed,
   gridClassName = 'grid-cols-2 sm:grid-cols-3',
   size = 'default',
+  ackFlash = null,
 }) => {
   const { tr } = useI18n()
   const isLarge = size === 'large'
@@ -92,13 +94,23 @@ export const TyreCompoundSelector: React.FC<Props> = ({
           isPlayable && isAllowed && allowedCompounds !== undefined && allowedCompounds.length <= 1
         const isActive = isAllowed && (value === opt.id || (value === 'slick' && opt.id === 'medium'))
         const showCheckbox = isPlayable && Boolean(onToggleAllowed)
+        const isFlashing = Boolean(ackFlash && ackFlash.compound === opt.id)
 
         return (
           <div key={opt.id} className={isLarge || isTile ? 'relative h-full' : 'relative'}>
             <button
+              key={isFlashing ? `${opt.id}-ack-${ackFlash?.seq}` : opt.id}
               type="button"
               disabled={!isAllowed}
               onClick={() => onChange(opt.id)}
+              style={
+                isFlashing
+                  ? ({
+                      '--ack-flash-color': opt.ring,
+                      '--ack-flash-glow': `${opt.ring}88`,
+                    } as React.CSSProperties)
+                  : undefined
+              }
               title={
                 !isAllowed
                   ? tr('Im Preflight für dieses Rennen gesperrt', 'Locked for this race in Preflight')
@@ -118,7 +130,7 @@ export const TyreCompoundSelector: React.FC<Props> = ({
                   : isActive
                     ? `${opt.activeCls} active:scale-[0.98]`
                     : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70 active:scale-[0.98]'
-              }`}
+              } ${isFlashing ? 'animate-button-ack' : ''}`}
             >
               {opt.id === 'auto' ? (
                 <span
