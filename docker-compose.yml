@@ -3,9 +3,10 @@ services:
     # Public Alpha / Beta channel (switch to :latest once stable v1.0.0 is released)
     # or run `docker compose up -d --build` to build locally from source.
     image: ghcr.io/faade21/sim-racing-coach:beta
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # Uncomment only if you cloned the full repo and want to build locally:
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     container_name: sim-racing-coach
     restart: unless-stopped
 
@@ -34,29 +35,67 @@ services:
   # In Dockhand / Portainer: simply set `COMPOSE_PROFILES=local-ai-intel` (or
   # `local-ai-nvidia` / `local-ai`) in the Stack Environment Variables.
   #
-  # Option A — Intel Arc / Core Ultra & AMD iGPU via Vulkan:
+  # Option A — Intel Arc / Core Ultra via SYCL (fastest on Intel iGPU/dGPU):
   #   COMPOSE_PROFILES=local-ai-intel  (docker compose --profile local-ai-intel up -d)
   #   -> Dashboard -> AI Provider: "Local AI (Docker)" (127.0.0.1:11435/v1, gemma3:4b)
   #
-  # Option B — NVIDIA GPU via CUDA (requires nvidia-container-toolkit):
+  # Option B — AMD / Intel GPU via Vulkan (small universal image, no oneAPI runtime):
+  #   COMPOSE_PROFILES=local-ai-vulkan (docker compose --profile local-ai-vulkan up -d)
+  #   -> Dashboard -> AI Provider: "Local AI (Docker)" (127.0.0.1:11435/v1, gemma3:4b)
+  #
+  # Option C — NVIDIA GPU via CUDA (requires nvidia-container-toolkit):
   #   COMPOSE_PROFILES=local-ai-nvidia (docker compose --profile local-ai-nvidia up -d)
   #   -> Dashboard -> AI Provider: "Local AI (Docker)" (127.0.0.1:11435/v1, gemma3:4b)
   #
-  # Option C — Ollama (CPU or Vulkan iGPU):
+  # Option D — Ollama (CPU or Vulkan iGPU):
   #   COMPOSE_PROFILES=local-ai        (docker compose --profile local-ai up -d)
   #   docker exec -it sim-racing-coach-ollama ollama pull gemma3:4b
-  #   -> Dashboard -> AI Provider: "Local AI (Docker)" -> "Ollama (11434)"
+  #   -> Dashboard -> AI Provider: "Local AI (Docker)" -> "Ollama (:11434)"
   # ---------------------------------------------------------------------------
   llama-cpp-intel:
-    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+    image: ghcr.io/ggml-org/llama.cpp:server-intel
     container_name: sim-racing-coach-llm
     profiles: ["local-ai-intel"]
     restart: unless-stopped
     ports:
       # Bound to localhost only (reachable by sim-racing-coach via host networking)
       - "127.0.0.1:${LOCAL_LLM_PORT:-11435}:8080"
+    environment:
+      - ONEAPI_DEVICE_SELECTOR=level_zero:0
     devices:
-      # Passes Intel Arc / Core Ultra or AMD iGPU (/dev/dri) for Vulkan acceleration
+      # Passes Intel Arc / Core Ultra GPU (/dev/dri) for SYCL acceleration
+      - /dev/dri:/dev/dri
+    volumes:
+      - ./data/models/llm:/root/.cache
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8080"
+      - -hf
+      - ${LOCAL_LLM_HF_MODEL:-ggml-org/gemma-3-4b-it-GGUF:Q4_K_M}
+      - --alias
+      - gemma3:4b
+      - --no-mmproj
+      - -np
+      - "1"
+      - -c
+      - "4096"
+      - --flash-attn
+      - "on"
+      - -ngl
+      - "99"
+
+  llama-cpp-vulkan:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+    container_name: sim-racing-coach-llm
+    profiles: ["local-ai-vulkan"]
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only (reachable by sim-racing-coach via host networking)
+      - "127.0.0.1:${LOCAL_LLM_PORT:-11435}:8080"
+    devices:
+      # Passes AMD or Intel iGPU/dGPU (/dev/dri) for Vulkan acceleration
       - /dev/dri:/dev/dri
     volumes:
       - ./data/models/llm:/root/.cache

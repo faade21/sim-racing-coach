@@ -606,7 +606,9 @@ export const SettingsModal: React.FC<Props> = ({
                             'Dockhand / Compose profiles: '
                           )}
                           <code className="text-slate-200 font-mono">COMPOSE_PROFILES=local-ai-intel</code>{' '}
-                          ({tr('Intel/AMD Vulkan', 'Intel/AMD Vulkan')}) ·{' '}
+                          (Intel SYCL) ·{' '}
+                          <code className="text-slate-200 font-mono">local-ai-vulkan</code>{' '}
+                          (AMD/Intel Vulkan) ·{' '}
                           <code className="text-slate-200 font-mono">local-ai-nvidia</code>{' '}
                           (NVIDIA CUDA) ·{' '}
                           <code className="text-slate-200 font-mono">local-ai</code> (Ollama)
