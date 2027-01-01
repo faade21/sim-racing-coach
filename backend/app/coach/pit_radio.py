@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import io
 import logging
@@ -265,6 +266,61 @@ class PitRadioService:
             resp.raise_for_status()
             return resp.content, "audio/wav"
 
+    def _synthesize_google_cloud_tts(
+        self, text: str, voice: str, lang: str = "en"
+    ) -> Optional[tuple[bytes, str]]:
+        """Google Cloud Text-to-Speech v1 REST API (Chirp 3 HD / Neural2 / WaveNet).
+        1M chars/month free for Chirp 3 HD & Neural2 with no 100-RPD daily cap."""
+        st = settings.get_ai_settings()
+        api_key = (st.tts_api_key or st.ai_api_key).strip()
+        if not api_key or api_key == "your_gemini_api_key_here":
+            return None
+
+        custom_base = st.tts_base_url.strip()
+        if custom_base and custom_base.startswith(("http://", "https://")):
+            base = custom_base.rstrip("/")
+            url = base if base.endswith(":synthesize") else f"{base}/v1/text:synthesize"
+        else:
+            url = "https://texttospeech.googleapis.com/v1/text:synthesize"
+
+        # Infer BCP-47 languageCode from voice prefix (e.g. "de-DE-Chirp3-HD-Charon" -> "de-DE")
+        parts = voice.split("-")
+        if len(parts) >= 2 and len(parts[0]) == 2 and len(parts[1]) == 2:
+            lang_code = f"{parts[0].lower()}-{parts[1].upper()}"
+        else:
+            lang_code = "de-DE" if lang == "de" else "en-US"
+
+        payload = {
+            "input": {"text": text.strip()},
+            "voice": {
+                "languageCode": lang_code,
+                "name": voice,
+            },
+            "audioConfig": {
+                "audioEncoding": "LINEAR16",
+                "sampleRateHertz": 24000,
+            },
+        }
+        headers = {
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Goog-Api-Key": api_key,
+        }
+        with httpx.Client(timeout=25.0) as client:
+            resp = client.post(url, headers=headers, json=payload)
+            if resp.status_code >= 400:
+                logger.warning(
+                    "Google Cloud TTS failed (HTTP %s, voice=%s): %s",
+                    resp.status_code,
+                    voice,
+                    resp.text[:300],
+                )
+                return None
+            data = resp.json()
+            audio_b64 = data.get("audioContent")
+            if not audio_b64:
+                return None
+            return base64.b64decode(audio_b64), "audio/wav"
+
     def _synthesize_gemini(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
         st = settings.get_ai_settings()
         api_key = (st.tts_api_key or st.ai_api_key).strip()
@@ -290,64 +346,55 @@ class PitRadioService:
         # Pass ONLY the exact spoken text so Gemini TTS never reads instructions aloud
         spoken_text = text.strip()
 
-        candidates = [
-            st.tts_model,
-            "gemini-3.8-flash-lite-tts",
-            "gemini-3.1-flash-tts-preview",
-            "gemini-2.5-flash-preview-tts",
-        ]
-        seen: set[str] = set()
-        models_to_try = [m for m in candidates if m and not (m in seen or seen.add(m))]
+        model_name = (st.tts_model or "gemini-3.8-flash-lite-tts").strip()
+        now = time.monotonic()
+        cooldown_until = self._gemini_model_cooldown_until.get(model_name, 0.0)
+        if now < cooldown_until:
+            logger.info(
+                "Skipping Gemini TTS model %s (429 cooldown active for %.0fs more).",
+                model_name,
+                cooldown_until - now,
+            )
+            return None
 
-        for model_name in models_to_try:
-            now = time.monotonic()
-            cooldown_until = self._gemini_model_cooldown_until.get(model_name, 0.0)
-            if now < cooldown_until:
-                logger.info(
-                    "Skipping Gemini TTS model %s (429 cooldown active for %.0fs more).",
-                    model_name,
-                    cooldown_until - now,
-                )
-                continue
-
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=spoken_text,
-                    config=types.GenerateContentConfig(
-                        temperature=0.1,
-                        response_modalities=["AUDIO"],
-                        speech_config=types.SpeechConfig(
-                            voice_config=types.VoiceConfig(
-                                prebuilt_voice_config=types.PrebuiltVoiceConfig(
-                                    voice_name=voice
-                                )
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=spoken_text,
+                config=types.GenerateContentConfig(
+                    temperature=0.1,
+                    response_modalities=["AUDIO"],
+                    speech_config=types.SpeechConfig(
+                        voice_config=types.VoiceConfig(
+                            prebuilt_voice_config=types.PrebuiltVoiceConfig(
+                                voice_name=voice
                             )
-                        ),
+                        )
                     ),
+                ),
+            )
+            parts = response.candidates[0].content.parts
+            for part in parts:
+                inline = getattr(part, "inline_data", None)
+                if inline and inline.data:
+                    self.last_gemini_model = model_name
+                    return inline.data, (inline.mime_type or "").lower()
+        except Exception as exc:
+            err_str = str(exc)
+            err_upper = err_str.upper()
+            if "429" in err_str or "RESOURCE_EXHAUSTED" in err_upper:
+                is_daily = any(k in err_upper for k in ("PERDAY", "DAILY", "RPD"))
+                cooldown_s = 1800.0 if is_daily else 300.0
+                self._gemini_model_cooldown_until[model_name] = time.monotonic() + cooldown_s
+                logger.warning(
+                    "Gemini TTS rate-limited on %s (voice=%s); cooling down for %.0fs: %s",
+                    model_name,
+                    voice,
+                    cooldown_s,
+                    exc,
                 )
-                parts = response.candidates[0].content.parts
-                for part in parts:
-                    inline = getattr(part, "inline_data", None)
-                    if inline and inline.data:
-                        self.last_gemini_model = model_name
-                        return inline.data, (inline.mime_type or "").lower()
-            except Exception as exc:
-                err_str = str(exc)
-                err_upper = err_str.upper()
-                if "429" in err_str or "RESOURCE_EXHAUSTED" in err_upper:
-                    is_daily = any(k in err_upper for k in ("PERDAY", "DAILY", "RPD"))
-                    cooldown_s = 1800.0 if is_daily else 300.0
-                    self._gemini_model_cooldown_until[model_name] = time.monotonic() + cooldown_s
-                    logger.warning(
-                        "Gemini TTS rate-limited on %s (voice=%s); cooling down for %.0fs: %s",
-                        model_name,
-                        voice,
-                        cooldown_s,
-                        exc,
-                    )
-                else:
-                    logger.warning("Gemini TTS failed with model %s (voice=%s): %s", model_name, voice, exc)
+            else:
+                logger.warning("Gemini TTS failed with model %s (voice=%s): %s", model_name, voice, exc)
         return None
 
     def synthesize_radio_wav(
@@ -386,6 +433,13 @@ class PitRadioService:
                 result = self._synthesize_local_piper(clean_text, voice)
                 if result is not None:
                     backend_used = "local_piper"
+            elif st.tts_provider == "google_cloud_tts":
+                try:
+                    result = self._synthesize_google_cloud_tts(clean_text, voice, lang=eff_lang)
+                    if result is not None:
+                        backend_used = "google_cloud_tts"
+                except Exception as exc:
+                    logger.warning("Google Cloud TTS failed, trying local fallback: %s", exc)
             elif st.tts_provider == "openai_compatible":
                 try:
                     result = self._synthesize_openai_compatible(clean_text, voice)
@@ -432,7 +486,7 @@ class PitRadioService:
             )
             # Only persist to the shared content-hash cache when the primary provider succeeded
             # (never cache temporary offline fallbacks under a cloud provider key).
-            is_primary_success = backend_used in ("gemini", "local_piper", "openai")
+            is_primary_success = backend_used in ("gemini", "google_cloud_tts", "local_piper", "openai")
             out_path = cache_path if is_primary_success else (settings.audio_dir / f"{filename_stem}.wav")
             return _save_wav(out_path, processed, sr)
         except Exception as exc:

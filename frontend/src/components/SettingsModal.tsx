@@ -205,7 +205,7 @@ export const SettingsModal: React.FC<Props> = ({
   }, [tab, cfg?.language, cfg?.tts_provider, cfg?.tts_voice_gender, cfg?.tts_voice_name])
 
   const defaultVoiceFor = (
-    provider: 'gemini' | 'local_piper' | 'openai_compatible',
+    provider: 'gemini' | 'google_cloud_tts' | 'local_piper' | 'openai_compatible',
     gender: 'male' | 'female' | 'custom',
     language: 'de' | 'en',
     currentCustom: string
@@ -214,6 +214,10 @@ export const SettingsModal: React.FC<Props> = ({
     if (provider === 'local_piper') {
       if (language === 'de') return gender === 'female' ? 'de_DE-kerstin-medium' : 'de_DE-thorsten-medium'
       return gender === 'female' ? 'en_US-kristin-medium' : 'en_US-joe-medium'
+    }
+    if (provider === 'google_cloud_tts') {
+      const prefix = language === 'de' ? 'de-DE-Chirp3-HD' : 'en-US-Chirp3-HD'
+      return gender === 'female' ? `${prefix}-Kore` : `${prefix}-Charon`
     }
     if (provider === 'openai_compatible') return gender === 'female' ? 'nova' : 'onyx'
     return gender === 'female' ? 'Kore' : 'Charon'
@@ -745,20 +749,28 @@ export const SettingsModal: React.FC<Props> = ({
                 <label className="block text-slate-400 font-semibold mb-1.5">
                   {tr('Sprachausgabe (TTS-Engine)', 'Voice Synthesis (TTS Engine)')}
                 </label>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {[
                     {
-                      id: 'local_piper' as const,
-                      title: tr('Lokal (Piper · Offline)', 'Local (Piper · Offline)'),
-                      sub: tr('Kein API-Key, kein Rate-Limit (CPU)', 'No API key, zero rate limits (CPU)'),
+                      id: 'google_cloud_tts' as const,
+                      title: 'Google Cloud TTS (Chirp 3 HD)',
+                      sub: tr(
+                        '1 Mio. Zeichen/Monat frei, kein 100/Tag-Limit',
+                        '1M chars/month free, no 100/day cap'
+                      ),
                     },
                     {
                       id: 'gemini' as const,
                       title: 'Google Gemini Cloud',
                       sub: tr(
-                        'Cloud-Stimme (automatischer Offline-Fallback bei Limit)',
-                        'Cloud voice (auto offline fallback on limit)'
+                        'AI Studio (automatischer Offline-Fallback bei Limit)',
+                        'AI Studio (auto offline fallback on limit)'
                       ),
+                    },
+                    {
+                      id: 'local_piper' as const,
+                      title: tr('Lokal (Piper · Offline)', 'Local (Piper · Offline)'),
+                      sub: tr('Kein API-Key, kein Rate-Limit (CPU)', 'No API key, zero rate limits (CPU)'),
                     },
                     {
                       id: 'openai_compatible' as const,
@@ -778,11 +790,15 @@ export const SettingsModal: React.FC<Props> = ({
                             tts_model:
                               eng.id === 'gemini'
                                 ? 'gemini-3.8-flash-lite-tts'
-                                : eng.id === 'local_piper'
-                                  ? 'piper-onnx'
-                                  : cfg.tts_model === 'piper-onnx' || cfg.tts_model.startsWith('gemini-')
-                                    ? 'tts-1'
-                                    : cfg.tts_model,
+                                : eng.id === 'google_cloud_tts'
+                                  ? 'chirp3-hd'
+                                  : eng.id === 'local_piper'
+                                    ? 'piper-onnx'
+                                    : cfg.tts_model === 'piper-onnx' ||
+                                        cfg.tts_model === 'chirp3-hd' ||
+                                        cfg.tts_model.startsWith('gemini-')
+                                      ? 'tts-1'
+                                      : cfg.tts_model,
                             tts_voice_name: defaultVoiceFor(
                               eng.id,
                               cfg.tts_voice_gender,
@@ -803,6 +819,16 @@ export const SettingsModal: React.FC<Props> = ({
                     )
                   })}
                 </div>
+
+                {/* Read-only setup hint for Google Cloud TTS */}
+                {cfg.tts_provider === 'google_cloud_tts' && (
+                  <div className="mt-2 px-3 py-2 rounded-lg bg-carbon-950 border border-carbon-800 text-[11px] text-slate-300">
+                    {tr(
+                      'Nutzt deinen Google-API-Key (oder einen separaten TTS-Token im Expertenmodus). Voraussetzung: „Cloud Text-to-Speech API“ im Google-Cloud-Projekt aktiviert. Bei Fehler greift automatisch lokales Piper als Fallback.',
+                      'Uses your Google API key (or a separate TTS token in Expert Mode). Prerequisite: enable "Cloud Text-to-Speech API" in your Google Cloud project. Automatically falls back to local Piper on error.'
+                    )}
+                  </div>
+                )}
 
                 {/* Flat read-only Piper status bar */}
                 {cfg.tts_provider === 'local_piper' && localTtsStatus && (
@@ -897,11 +923,15 @@ export const SettingsModal: React.FC<Props> = ({
                       sub:
                         cfg.tts_provider === 'gemini'
                           ? tr('Charon (ruhig, tief)', 'Charon (calm, deep)')
-                          : cfg.tts_provider === 'local_piper'
+                          : cfg.tts_provider === 'google_cloud_tts'
                             ? cfg.language === 'de'
-                              ? 'Thorsten (DE · medium)'
-                              : 'Joe (EN · medium)'
-                            : 'onyx',
+                              ? 'de-DE-Chirp3-HD-Charon'
+                              : 'en-US-Chirp3-HD-Charon'
+                            : cfg.tts_provider === 'local_piper'
+                              ? cfg.language === 'de'
+                                ? 'Thorsten (DE · medium)'
+                                : 'Joe (EN · medium)'
+                              : 'onyx',
                       voice: defaultVoiceFor(cfg.tts_provider, 'male', cfg.language, cfg.tts_voice_name),
                     },
                     {
@@ -910,11 +940,15 @@ export const SettingsModal: React.FC<Props> = ({
                       sub:
                         cfg.tts_provider === 'gemini'
                           ? tr('Kore (klar, bestimmt)', 'Kore (clear, crisp)')
-                          : cfg.tts_provider === 'local_piper'
+                          : cfg.tts_provider === 'google_cloud_tts'
                             ? cfg.language === 'de'
-                              ? 'Kerstin (DE · medium)'
-                              : 'Kristin (EN · medium)'
-                            : 'nova',
+                              ? 'de-DE-Chirp3-HD-Kore'
+                              : 'en-US-Chirp3-HD-Kore'
+                            : cfg.tts_provider === 'local_piper'
+                              ? cfg.language === 'de'
+                                ? 'Kerstin (DE · medium)'
+                                : 'Kristin (EN · medium)'
+                              : 'nova',
                       voice: defaultVoiceFor(cfg.tts_provider, 'female', cfg.language, cfg.tts_voice_name),
                     },
                     ...(expertMode || cfg.tts_voice_gender === 'custom'
@@ -1066,18 +1100,20 @@ export const SettingsModal: React.FC<Props> = ({
                         onChange={(e) => setCfg({ ...cfg, tts_model: e.target.value })}
                         className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100"
                       />
-                      <div className="flex flex-wrap gap-1 mt-1">
-                        {(cfg.tts_provider === 'gemini' ? GEMINI_TTS_PRESETS : OPENAI_TTS_PRESETS).map((m) => (
-                          <button
-                            key={m}
-                            type="button"
-                            onClick={() => setCfg({ ...cfg, tts_model: m })}
-                            className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
-                          >
-                            {m}
-                          </button>
-                        ))}
-                      </div>
+                      {cfg.tts_provider !== 'google_cloud_tts' && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {(cfg.tts_provider === 'gemini' ? GEMINI_TTS_PRESETS : OPENAI_TTS_PRESETS).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setCfg({ ...cfg, tts_model: m })}
+                              className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     <div>

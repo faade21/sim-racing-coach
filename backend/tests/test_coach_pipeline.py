@@ -1291,29 +1291,114 @@ def test_gemini_tts_cascade_cooldown_and_content_cache(tmp_path: Path, monkeypat
     monkeypatch.setitem(sys.modules, "google.genai.types", fake_types)
 
     radio = PitRadioService()
-    monkeypatch.setattr(radio.piper, "is_available", lambda: False)
 
-    # 1. First call: 3.8 hits 429 -> falls back to 3.1 and succeeds; 3.8 enters cooldown
+    def _fake_piper_wav(text: str, voice_name: str, *, length_scale: float = 0.87):
+        return pcm_bytes, "audio/pcm"
+
+    monkeypatch.setattr(radio.piper, "is_available", lambda: True)
+    monkeypatch.setattr(radio.piper, "synthesize_wav_bytes", _fake_piper_wav)
+
+    # 1. Normal call on configured model succeeds and is cached
+    fail_models.clear()
     wav1 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call1", lang="de")
     assert wav1 is not None and wav1.exists()
     assert radio.last_tts_backend == "gemini"
-    assert radio.last_gemini_model == "gemini-3.1-flash-tts-preview"
-    assert attempted_models == ["gemini-3.8-flash-lite-tts", "gemini-3.1-flash-tts-preview"]
+    assert radio.last_gemini_model == "gemini-3.8-flash-lite-tts"
+    assert attempted_models == ["gemini-3.8-flash-lite-tts"]
 
     # 2. Second call with IDENTICAL text: served directly from content-hash cache (0 new API calls!)
     wav2 = radio.synthesize_radio_wav("Box bestätigt, wir warten auf dich.", filename_stem="call2", lang="de")
     assert wav2 == wav1
     assert radio.last_tts_backend == "cache"
+    assert len(attempted_models) == 1
+
+    # 3. On 429, configured model enters cooldown and falls back directly to local Piper (no model cascade)
+    fail_models.add("gemini-3.8-flash-lite-tts")
+    wav3 = radio.synthesize_radio_wav("Achtung Boxeneinfahrt, Tempo runter.", filename_stem="call3", lang="de")
+    assert wav3 is not None and wav3.exists()
+    assert radio.last_tts_backend == "local_piper_fallback"
+    assert attempted_models == ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-lite-tts"]
+
+    # 4. Subsequent call during cooldown skips Gemini API completely and uses local Piper immediately
+    wav4 = radio.synthesize_radio_wav("Gelbe Flagge Sektor zwei.", filename_stem="call4", lang="de")
+    assert wav4 is not None and wav4.exists()
+    assert radio.last_tts_backend == "local_piper_fallback"
     assert len(attempted_models) == 2
 
-    # 3. Third call with NEW text: 3.8 is skipped due to cooldown; if 3.1 also hits 429, cascades to 2.5!
-    fail_models.add("gemini-3.1-flash-tts-preview")
-    wav3 = radio.synthesize_radio_wav("Achtung Boxeneinfahrt, Tempo runter.", filename_stem="call3", lang="de")
-    assert wav3 is not None and wav3.exists() and wav3 != wav1
-    assert radio.last_gemini_model == "gemini-2.5-flash-preview-tts"
-    assert attempted_models == [
-        "gemini-3.8-flash-lite-tts",
-        "gemini-3.1-flash-tts-preview",
-        "gemini-3.1-flash-tts-preview",
-        "gemini-2.5-flash-preview-tts",
-    ]
+
+def test_google_cloud_tts_chirp3_synthesis_and_cache(tmp_path: Path, monkeypatch):
+    import base64
+    import io
+    import wave
+    import httpx
+    import numpy as np
+    from app.coach.pit_radio import PitRadioService
+    from app.config import AISettingsUpdate, resolve_voice_name, settings
+
+    monkeypatch.setattr(settings, "data_dir", tmp_path)
+    monkeypatch.setattr(settings, "_ai_state", None, raising=False)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+
+    assert resolve_voice_name("google_cloud_tts", "male", "", lang="de") == "de-DE-Chirp3-HD-Charon"
+    assert resolve_voice_name("google_cloud_tts", "female", "", lang="de") == "de-DE-Chirp3-HD-Kore"
+    assert resolve_voice_name("google_cloud_tts", "male", "", lang="en") == "en-US-Chirp3-HD-Charon"
+
+    settings.update_ai_settings(
+        AISettingsUpdate(
+            ai_api_key="cloud-api-key",
+            tts_provider="google_cloud_tts",
+            tts_voice_gender="male",
+            language="de",
+            radio_effect_preset="gt3",
+            radio_beep_enabled=True,
+        )
+    )
+
+    # Create valid 24kHz WAV payload encoded as base64 like Google Cloud TTS LINEAR16
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(24000)
+        wf.writeframes((np.zeros(4800, dtype=np.int16)).tobytes())
+    b64_wav = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    captured: list[dict] = []
+
+    class _FakeResp:
+        status_code = 200
+        text = "ok"
+
+        def json(self):
+            return {"audioContent": b64_wav}
+
+    class _FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured.append({"url": url, "headers": headers, "json": json})
+            return _FakeResp()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+
+    radio = PitRadioService()
+    wav1 = radio.synthesize_radio_wav("Box diese Runde für Softs.", filename_stem="gcloud_1", lang="de")
+    assert wav1 is not None and wav1.exists() and wav1.stat().st_size > 1000
+    assert radio.last_tts_backend == "google_cloud_tts"
+    assert len(captured) == 1
+    assert captured[0]["url"] == "https://texttospeech.googleapis.com/v1/text:synthesize"
+    assert captured[0]["headers"]["X-Goog-Api-Key"] == "cloud-api-key"
+    assert captured[0]["json"]["voice"] == {"languageCode": "de-DE", "name": "de-DE-Chirp3-HD-Charon"}
+
+    # Second identical call hits content-hash cache (0 HTTP calls)
+    wav2 = radio.synthesize_radio_wav("Box diese Runde für Softs.", filename_stem="gcloud_2", lang="de")
+    assert wav2 == wav1
+    assert radio.last_tts_backend == "cache"
+    assert len(captured) == 1
