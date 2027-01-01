@@ -1407,14 +1407,21 @@ def test_google_cloud_tts_chirp3_synthesis_and_cache(tmp_path: Path, monkeypatch
 def test_normalize_speech_text_for_tts():
     from app.coach.pit_radio import normalize_speech_text
 
-    de = normalize_speech_text("Runde 4, +0.658s. Bremse 12m später, noch 2.4L und 27.3 PSI bei 1:48.520.", "de")
+    de = normalize_speech_text(
+        "Runde 4, +0.658s vs. Ref: 0.84s. Bremse ca. 12m später, noch 2.4L (2.1 L/Runde) und 27.3 PSI bei 1:48.520.",
+        "de",
+    )
     assert "plus 0,66 Sekunden" in de
-    assert "12 Meter" in de
+    assert "gegenüber Referenz 0,84 Sekunden" in de
+    assert "circa 12 Meter" in de
     assert "2,4 Liter" in de
+    assert "2,1 Liter pro Runde" in de
     assert "27,3 PSI" in de
     assert "1 Minute 48,52" in de
 
-    en = normalize_speech_text("Lap 4, -0.240s. Brake 12m later, 2.4L left.", "en")
+    en = normalize_speech_text("Lap 4, -0.240s vs. Ref: 0.84s. Brake 12m later, 2.4L left (2.1 L/lap).", "en")
     assert "minus 0.24 seconds" in en
+    assert "versus reference 0.84 seconds" in en
     assert "12 meters" in en
     assert "2.4 liters" in en
+    assert "2.1 liters per lap" in en

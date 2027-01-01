@@ -52,6 +52,21 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
     is_de = lang.strip().lower().startswith("de")
     out = text.strip()
 
+    # 0. Expand common motorsport/coach abbreviations cleanly (drop awkward colons like "Ref: 0.84s")
+    if is_de:
+        out = re.sub(r"\bRef\s*[:.]\s*", "Referenz ", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bRef\b", "Referenz", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bvs(?:\.(?=\s|$)|\b)", "gegenüber", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bca\.(?=\s|\d)", "circa", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bSek\.(?=\s|$|[,.!?])", "Sekunden", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bMin\.(?=\s|$|[,.!?])", "Minuten", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bL\s*/\s*R(?:unde)?\b", "Liter pro Runde", out, flags=re.IGNORECASE)
+    else:
+        out = re.sub(r"\bRef\s*[:.]\s*", "reference ", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bRef\b", "reference", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bvs(?:\.(?=\s|$)|\b)", "versus", out, flags=re.IGNORECASE)
+        out = re.sub(r"\bL\s*/\s*lap\b", "liters per lap", out, flags=re.IGNORECASE)
+
     # 1. Lap times like "1:48.520" -> "1 Minute 48,52" / "1 minute 48.52"
     def _repl_laptime(m: re.Match[str]) -> str:
         mins = int(m.group(1))
