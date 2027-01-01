@@ -31,19 +31,23 @@ services:
   # ---------------------------------------------------------------------------
   # OPTIONAL Local LLM Containers (opt-in via Docker Compose profiles!)
   # Standard `docker compose up -d` starts ONLY sim-racing-coach above.
+  # In Dockhand / Portainer: simply set `COMPOSE_PROFILES=local-ai-intel` (or
+  # `local-ai-nvidia` / `local-ai`) in the Stack Environment Variables.
   #
-  # Option A — Intel iGPU (Arc / Core Ultra) & AMD via Vulkan (recommended):
-  #   docker compose --profile local-ai-intel up -d
-  #   -> Dashboard Settings -> AI Provider: OpenAI-compatible -> Preset "llama.cpp (gemma3:4b)"
-  #      (Endpoint: http://127.0.0.1:11435/v1, Model: gemma3:4b, no API key needed)
+  # Option A — Intel Arc / Core Ultra & AMD iGPU via Vulkan:
+  #   COMPOSE_PROFILES=local-ai-intel  (docker compose --profile local-ai-intel up -d)
+  #   -> Dashboard -> AI Provider: "Local AI (Docker)" (127.0.0.1:11435/v1, gemma3:4b)
   #
-  # Option B — Ollama (CPU or Vulkan iGPU):
-  #   docker compose --profile local-ai up -d
+  # Option B — NVIDIA GPU via CUDA (requires nvidia-container-toolkit):
+  #   COMPOSE_PROFILES=local-ai-nvidia (docker compose --profile local-ai-nvidia up -d)
+  #   -> Dashboard -> AI Provider: "Local AI (Docker)" (127.0.0.1:11435/v1, gemma3:4b)
+  #
+  # Option C — Ollama (CPU or Vulkan iGPU):
+  #   COMPOSE_PROFILES=local-ai        (docker compose --profile local-ai up -d)
   #   docker exec -it sim-racing-coach-ollama ollama pull gemma3:4b
-  #   -> Dashboard Settings -> AI Provider: OpenAI-compatible -> Preset "Ollama (gemma3:4b)"
-  #      (Endpoint: http://127.0.0.1:11434/v1, Model: gemma3:4b, no API key needed)
+  #   -> Dashboard -> AI Provider: "Local AI (Docker)" -> "Ollama (11434)"
   # ---------------------------------------------------------------------------
-  llama-cpp:
+  llama-cpp-intel:
     image: ghcr.io/ggml-org/llama.cpp:server-vulkan
     container_name: sim-racing-coach-llm
     profiles: ["local-ai-intel"]
@@ -62,7 +66,38 @@ services:
       - --port
       - "8080"
       - -hf
-      - ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+      - ${LOCAL_LLM_HF_MODEL:-ggml-org/gemma-3-4b-it-GGUF:Q4_K_M}
+      - --alias
+      - gemma3:4b
+      - -c
+      - "8192"
+      - -ngl
+      - "99"
+
+  llama-cpp-nvidia:
+    image: ghcr.io/ggml-org/llama.cpp:server-cuda
+    container_name: sim-racing-coach-llm
+    profiles: ["local-ai-nvidia"]
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only (reachable by sim-racing-coach via host networking)
+      - "127.0.0.1:${LOCAL_LLM_PORT:-11435}:8080"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    volumes:
+      - ./data/models/llm:/root/.cache/llama.cpp
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8080"
+      - -hf
+      - ${LOCAL_LLM_HF_MODEL:-ggml-org/gemma-3-4b-it-GGUF:Q4_K_M}
       - --alias
       - gemma3:4b
       - -c

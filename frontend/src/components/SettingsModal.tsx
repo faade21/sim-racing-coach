@@ -490,128 +490,213 @@ export const SettingsModal: React.FC<Props> = ({
         <div className="p-3.5 sm:p-5 overflow-y-auto space-y-4 text-xs flex-1">
           {tab === 'llm' && (
             <>
-              <div>
-                <label className="block text-slate-400 font-semibold mb-1.5">
-                  {tr('Anbieter / Protokoll', 'Provider / Protocol')}
-                </label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {[
-                    { id: 'gemini' as const, title: 'Google Gemini API', sub: tr('Standard (empfohlen)', 'Default (recommended)') },
-                    {
-                      id: 'openai_compatible' as const,
-                      title: tr('OpenAI-kompatibel', 'OpenAI-compatible'),
-                      sub: 'OpenAI, OpenRouter, Groq, Ollama',
-                    },
-                  ].map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() =>
-                        setCfg({
-                          ...cfg,
-                          ai_provider: p.id,
-                          ai_model: p.id === 'gemini' ? 'gemini-3.8-flash' : 'gpt-4o-mini',
-                          ai_base_url: p.id === 'gemini' ? '' : cfg.ai_base_url || 'https://api.openai.com/v1',
-                        })
-                      }
-                      className={`p-2.5 rounded-lg border text-left transition ${
-                        cfg.ai_provider === p.id
-                          ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
-                          : 'bg-carbon-800 border-carbon-700 text-slate-300 hover:border-carbon-600'
-                      }`}
-                    >
-                      <div className="font-semibold">{p.title}</div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">{p.sub}</div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className={`grid grid-cols-1 ${expertMode ? 'md:grid-cols-2' : ''} gap-3`}>
-                <div>
-                  <label className="block text-slate-400 font-semibold mb-1">
-                    {tr('API-Key / Token', 'API Key / Token')}{' '}
-                    {cfg.ai_api_key_set && (
-                      <span className="text-emerald-400 font-normal">({cfg.ai_api_key_preview})</span>
-                    )}
-                  </label>
-                  <input
-                    type="password"
-                    value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder={
-                      cfg.ai_api_key_set
-                        ? tr('Leer lassen um aktuellen Key zu behalten', 'Leave empty to keep current key')
-                        : 'AIzaSy... / sk-...'
-                    }
-                    className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                  />
-                  {!expertMode && (
-                    <div className="mt-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
-                      <span>
-                        {tr('Aktives Standard-Modell:', 'Active default model:')}{' '}
-                        <code className="text-cyan-300 font-mono">{cfg.ai_model}</code>
-                      </span>
-                      <span className="text-[10px] text-slate-500">
-                        {tr('Modell/Endpunkt im Expertenmodus anpassbar', 'Customize model/endpoint in Expert Mode')}
-                      </span>
-                    </div>
-                  )}
-                  {cfg.ai_provider === 'openai_compatible' && (
-                    <div className="mt-2 px-3 py-2 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5">
-                      <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                        {tr('Lokale KI-Server Presets (kein API-Key nötig)', 'Local AI Server Presets (no API key required)')}
-                      </div>
-                      <div className="flex flex-wrap gap-1.5">
+              {(() => {
+                const isLocalAiDocker =
+                  cfg.ai_provider === 'openai_compatible' &&
+                  /^https?:\/\/(127\.0\.0\.1|localhost|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|ollama|llama-cpp)/i.test(
+                    cfg.ai_base_url.trim()
+                  )
+                return (
+                  <>
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1.5">
+                        {tr('Anbieter / Protokoll', 'Provider / Protocol')}
+                      </label>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                         {[
-                          { label: 'llama.cpp Vulkan (gemma3:4b)', url: 'http://127.0.0.1:11435/v1', model: 'gemma3:4b' },
-                          { label: 'Ollama (gemma3:4b)', url: 'http://127.0.0.1:11434/v1', model: 'gemma3:4b' },
-                          { label: 'LM Studio (1234)', url: 'http://127.0.0.1:1234/v1', model: 'gemma3:4b' },
-                        ].map((p) => (
-                          <button
-                            key={p.label}
-                            type="button"
-                            onClick={() =>
+                          {
+                            id: 'gemini' as const,
+                            active: cfg.ai_provider === 'gemini',
+                            title: 'Google Gemini API',
+                            sub: tr('Standard (empfohlen)', 'Default (recommended)'),
+                            onClick: () =>
                               setCfg({
                                 ...cfg,
-                                ai_base_url: p.url,
-                                ai_model: p.model,
-                              })
-                            }
-                            className="px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-[11px] text-slate-200 hover:border-cyan-400/70 transition"
+                                ai_provider: 'gemini',
+                                ai_model: 'gemini-3.8-flash',
+                                ai_base_url: '',
+                              }),
+                          },
+                          {
+                            id: 'local_docker' as const,
+                            active: isLocalAiDocker,
+                            title: tr('Lokale KI (Docker)', 'Local AI (Docker)'),
+                            sub: tr('gemma3:4b · Intel/AMD/NVIDIA · kein Key', 'gemma3:4b · Intel/AMD/NVIDIA · no key'),
+                            onClick: () =>
+                              setCfg({
+                                ...cfg,
+                                ai_provider: 'openai_compatible',
+                                ai_model: 'gemma3:4b',
+                                ai_base_url: 'http://127.0.0.1:11435/v1',
+                              }),
+                          },
+                          {
+                            id: 'openai_compatible' as const,
+                            active: cfg.ai_provider === 'openai_compatible' && !isLocalAiDocker,
+                            title: tr('OpenAI-kompatibel', 'OpenAI-compatible'),
+                            sub: 'OpenAI, OpenRouter, Groq, Custom',
+                            onClick: () =>
+                              setCfg({
+                                ...cfg,
+                                ai_provider: 'openai_compatible',
+                                ai_model: cfg.ai_model === 'gemma3:4b' || cfg.ai_model.startsWith('gemini-') ? 'gpt-4o-mini' : cfg.ai_model,
+                                ai_base_url:
+                                  !cfg.ai_base_url || isLocalAiDocker
+                                    ? 'https://api.openai.com/v1'
+                                    : cfg.ai_base_url,
+                              }),
+                          },
+                        ].map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={p.onClick}
+                            className={`p-2.5 rounded-lg border text-left transition ${
+                              p.active
+                                ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
+                                : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                            }`}
                           >
-                            {p.label}
+                            <div className="font-semibold">{p.title}</div>
+                            <div className="text-[10px] text-slate-400 mt-0.5">{p.sub}</div>
                           </button>
                         ))}
                       </div>
                     </div>
-                  )}
-                </div>
 
-                {expertMode && (
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">{tr('Modell-Name', 'Model Name')}</label>
-                    <input
-                      type="text"
-                      value={cfg.ai_model}
-                      onChange={(e) => setCfg({ ...cfg, ai_model: e.target.value })}
-                      className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
-                    />
-                    <div className="flex flex-wrap gap-1 mt-1.5">
-                      {(cfg.ai_provider === 'gemini' ? GEMINI_LLM_PRESETS : OPENAI_LLM_PRESETS).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          onClick={() => setCfg({ ...cfg, ai_model: m })}
-                          className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
-                        >
-                          {m}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+                    {isLocalAiDocker ? (
+                      <div className="p-3 rounded-lg bg-carbon-950 border border-carbon-800 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                          <span className="text-slate-300 font-semibold">
+                            {tr('Lokaler KI-Server aktiv (kein API-Key erforderlich)', 'Local AI server active (no API key required)')}
+                          </span>
+                          <code className="text-[10px] text-cyan-300 font-mono">
+                            {cfg.ai_base_url} · {cfg.ai_model}
+                          </code>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            { label: 'llama.cpp Intel/AMD/NVIDIA (:11435)', url: 'http://127.0.0.1:11435/v1', model: 'gemma3:4b' },
+                            { label: 'Ollama (:11434)', url: 'http://127.0.0.1:11434/v1', model: 'gemma3:4b' },
+                            { label: 'LM Studio (:1234)', url: 'http://127.0.0.1:1234/v1', model: 'gemma3:4b' },
+                          ].map((p) => (
+                            <button
+                              key={p.label}
+                              type="button"
+                              onClick={() =>
+                                setCfg({
+                                  ...cfg,
+                                  ai_base_url: p.url,
+                                  ai_model: p.model,
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded-md border text-[11px] transition ${
+                                cfg.ai_base_url === p.url
+                                  ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100 font-semibold'
+                                  : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                              }`}
+                            >
+                              {p.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="text-[10px] text-slate-400 leading-relaxed">
+                          {tr(
+                            'Dockhand / Compose Profile: ',
+                            'Dockhand / Compose profiles: '
+                          )}
+                          <code className="text-slate-200 font-mono">COMPOSE_PROFILES=local-ai-intel</code>{' '}
+                          ({tr('Intel/AMD Vulkan', 'Intel/AMD Vulkan')}) ·{' '}
+                          <code className="text-slate-200 font-mono">local-ai-nvidia</code>{' '}
+                          (NVIDIA CUDA) ·{' '}
+                          <code className="text-slate-200 font-mono">local-ai</code> (Ollama)
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={`grid grid-cols-1 ${expertMode ? 'md:grid-cols-2' : ''} gap-3`}>
+                        <div>
+                          <label className="block text-slate-400 font-semibold mb-1">
+                            {tr('API-Key / Token', 'API Key / Token')}{' '}
+                            {cfg.ai_api_key_set && (
+                              <span className="text-emerald-400 font-normal">({cfg.ai_api_key_preview})</span>
+                            )}
+                          </label>
+                          <input
+                            type="password"
+                            value={tokenInput}
+                            onChange={(e) => setTokenInput(e.target.value)}
+                            placeholder={
+                              cfg.ai_api_key_set
+                                ? tr('Leer lassen um aktuellen Key zu behalten', 'Leave empty to keep current key')
+                                : 'AIzaSy... / sk-...'
+                            }
+                            className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                          />
+                          {!expertMode && (
+                            <div className="mt-1.5 text-[11px] text-slate-400 flex flex-wrap items-center justify-between gap-1">
+                              <span>
+                                {tr('Aktives Standard-Modell:', 'Active default model:')}{' '}
+                                <code className="text-cyan-300 font-mono">{cfg.ai_model}</code>
+                              </span>
+                              <span className="text-[10px] text-slate-500">
+                                {tr('Modell/Endpunkt im Expertenmodus anpassbar', 'Customize model/endpoint in Expert Mode')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+
+                        {expertMode && (
+                          <div>
+                            <label className="block text-slate-400 font-semibold mb-1">{tr('Modell-Name', 'Model Name')}</label>
+                            <input
+                              type="text"
+                              value={cfg.ai_model}
+                              onChange={(e) => setCfg({ ...cfg, ai_model: e.target.value })}
+                              className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                            />
+                            <div className="flex flex-wrap gap-1 mt-1.5">
+                              {(cfg.ai_provider === 'gemini' ? GEMINI_LLM_PRESETS : OPENAI_LLM_PRESETS).map((m) => (
+                                <button
+                                  key={m}
+                                  type="button"
+                                  onClick={() => setCfg({ ...cfg, ai_model: m })}
+                                  className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+                                >
+                                  {m}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {expertMode && isLocalAiDocker && (
+                      <div>
+                        <label className="block text-slate-400 font-semibold mb-1">{tr('Modell-Name', 'Model Name')}</label>
+                        <input
+                          type="text"
+                          value={cfg.ai_model}
+                          onChange={(e) => setCfg({ ...cfg, ai_model: e.target.value })}
+                          className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100 focus:outline-none focus:border-cyan-400"
+                        />
+                        <div className="flex flex-wrap gap-1 mt-1.5">
+                          {OPENAI_LLM_PRESETS.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => setCfg({ ...cfg, ai_model: m })}
+                              className="px-2 py-0.5 rounded bg-carbon-800 border border-carbon-700 text-[10px] text-slate-300 hover:text-cyan-300"
+                            >
+                              {m}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )
+              })()}
 
               {expertMode && (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
