@@ -1467,7 +1467,7 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
           onClick={() => setShowQuickMenu(false)}
         >
           <div
-            className="w-full sm:w-80 rounded-2xl sm:rounded-xl bg-carbon-900 border border-carbon-600 shadow-2xl p-3.5 space-y-3.5 max-h-[85dvh] overflow-y-auto"
+            className="w-full sm:w-80 rounded-2xl sm:rounded-xl bg-carbon-900 border border-carbon-600 shadow-2xl p-3 space-y-2.5 max-h-[88dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between pb-2 border-b border-carbon-700 gap-2">
@@ -1510,14 +1510,14 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
             <button
               type="button"
               onClick={openButtonBoard}
-              className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-semibold bg-carbon-800 text-slate-100 border border-carbon-600 hover:border-cyan-400/70 transition"
             >
               <span className="flex items-center gap-2 min-w-0">
-                <LayoutGrid className="w-4 h-4 text-cyan-400 shrink-0" />
+                <LayoutGrid className="w-4 h-4 text-slate-400 shrink-0" />
                 <span className="truncate">{tr('Touch-Buttonboard (Rig)', 'Touch Buttonboard (Rig)')}</span>
               </span>
-              <span className="inline-flex items-center gap-0.5 text-[10px] font-mono text-slate-400 shrink-0">
-                ?view=board
+              <span className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-slate-400 shrink-0">
+                {tr('Öffnen', 'Open')}
                 <ChevronRight className="w-3.5 h-3.5 opacity-70" />
               </span>
             </button>

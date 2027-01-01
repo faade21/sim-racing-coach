@@ -102,9 +102,9 @@ export const ButtonBoardView: React.FC<Props> = ({
   const isLandscape = viewport.w > viewport.h
 
   const effectiveGame = (
+    activeSimGame ||
     raceState?.game ||
     raceState?.config?.preflight_game ||
-    activeSimGame ||
     ''
   ).trim()
   const isGT7 = /gt7|gran\s*turismo/i.test(effectiveGame)
@@ -400,12 +400,15 @@ export const ButtonBoardView: React.FC<Props> = ({
       </header>
 
       {/* Scroll-Free Main Touch Area */}
-      <main className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden">
+      <main
+        className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden"
+        style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
+      >
         {isTablet ? (
           /* TABLET LAYOUT: Direct selection for Weather (4 tiles) + Plan A/B/C Override + Large Pit Confirm & Mute */
           <div
             className={`flex-1 min-h-0 grid gap-2.5 overflow-hidden ${
-              showTyres ? 'grid-rows-[0.8fr_1.15fr_0.55fr]' : 'grid-rows-[0.82fr_1.18fr]'
+              showTyres ? 'grid-rows-[0.78fr_1.1fr_0.72fr]' : 'grid-rows-[0.82fr_1.18fr]'
             }`}
           >
             {/* Row 1: PIT CONFIRM (2/3) + FUNK MUTE (1/3) */}
@@ -567,7 +570,7 @@ export const ButtonBoardView: React.FC<Props> = ({
                   }}
                   allowedCompounds={allowedTyres}
                   gridClassName="grid-cols-6"
-                  size="large"
+                  size="tile"
                 />
               </div>
             )}
@@ -688,7 +691,7 @@ export const ButtonBoardView: React.FC<Props> = ({
                       } ${fp.className}`}
                     >
                       <span className="text-lg font-black leading-none">{code}</span>
-                      <span className="text-[10px] text-slate-400 mt-0.5 truncate max-w-full">
+                      <span className="text-[10px] text-slate-400 mt-1 leading-tight line-clamp-2 max-w-full">
                         {info.title}
                       </span>
                     </button>
