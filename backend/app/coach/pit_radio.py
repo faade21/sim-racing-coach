@@ -76,7 +76,15 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
         out = re.sub(r"\bvs(?:\.(?=\s|$)|\b)", "versus", out, flags=re.IGNORECASE)
         out = re.sub(r"\bL\s*/\s*lap\b", "liters per lap", out, flags=re.IGNORECASE)
 
-    # 1. Lap times like "1:48.520" -> "1 Minute 48,52" / "1 minute 48.52"
+    # 1. Numeric ranges like "15-20", "15–20", "2-3 Runden", "10-15m" -> "15 bis 20" / "15 to 20"
+    range_word = "bis" if is_de else "to"
+    out = re.sub(
+        r"(?<![A-Za-z0-9:])(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)",
+        rf"\1 {range_word} \2",
+        out,
+    )
+
+    # 2. Lap times like "1:48.520" -> "1 Minute 48 Komma 52" / "1 minute 48.52"
     def _repl_laptime(m: re.Match[str]) -> str:
         mins = int(m.group(1))
         secs = _fmt_spoken_number(m.group(2), is_de, max_decimals=2)
@@ -88,11 +96,11 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
 
     out = re.sub(r"\b(\d{1,2}):(\d{2}\.\d{1,3})\b", _repl_laptime, out)
 
-    # 2. Signed/unsigned seconds like "+0.658s", "-0.24s", "1.5 s"
+    # 3. Signed/unsigned seconds like "+0.658s", "-0.24s", "−0.24s", "1.5 s"
     def _repl_seconds(m: re.Match[str]) -> str:
         sign = m.group(1) or ""
         num_str = _fmt_spoken_number(m.group(2), is_de, max_decimals=2)
-        prefix = "plus " if sign == "+" else ("minus " if sign == "-" else "")
+        prefix = "plus " if sign == "+" else ("minus " if sign in ("-", "−") else "")
         try:
             is_one = abs(float(m.group(2).replace(",", ".")) - 1.0) < 1e-6
         except ValueError:
@@ -103,13 +111,13 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
             unit = "second" if is_one else "seconds"
         return f"{prefix}{num_str} {unit}"
 
-    out = re.sub(r"(?<![A-Za-z0-9:])([+-])?(\d+(?:[.,]\d+)?)\s*s(?![A-Za-z/])", _repl_seconds, out)
+    out = re.sub(r"(?<![A-Za-z0-9:])([+\-−])?(\d+(?:[.,]\d+)?)\s*s(?![A-Za-z/])", _repl_seconds, out)
 
-    # 3. Meters like "12m", "15 m" (avoid matching "km/h", "min", "ms")
+    # 4. Meters like "12m", "15 m" (avoid matching "km/h", "min", "ms")
     def _repl_meters(m: re.Match[str]) -> str:
         sign = m.group(1) or ""
         num_str = _fmt_spoken_number(m.group(2), is_de, max_decimals=1)
-        prefix = "plus " if sign == "+" else ("minus " if sign == "-" else "")
+        prefix = "plus " if sign == "+" else ("minus " if sign in ("-", "−") else "")
         try:
             is_one = abs(float(m.group(2).replace(",", ".")) - 1.0) < 1e-6
         except ValueError:
@@ -117,9 +125,9 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
         unit = "Meter" if is_de else ("meter" if is_one else "meters")
         return f"{prefix}{num_str} {unit}"
 
-    out = re.sub(r"(?<![A-Za-z0-9:])([+-])?(\d+(?:[.,]\d+)?)\s*m(?![A-Za-z/])", _repl_meters, out)
+    out = re.sub(r"(?<![A-Za-z0-9:])([+\-−])?(\d+(?:[.,]\d+)?)\s*m(?![A-Za-z/])", _repl_meters, out)
 
-    # 4. Liters like "2.4L", "18.5 l"
+    # 5. Liters like "2.4L", "18.5 l"
     def _repl_liters(m: re.Match[str]) -> str:
         num_str = _fmt_spoken_number(m.group(1), is_de, max_decimals=1)
         try:
@@ -131,11 +139,14 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
 
     out = re.sub(r"(?<![A-Za-z0-9:])(\d+(?:[.,]\d+)?)\s*[lL](?![A-Za-z/])", _repl_liters, out)
 
-    # 5. Standalone signed numbers (e.g. "+0.4 Sekunden", "-1.2")
+    # 6. Standalone signed numbers (ASCII '-' and Unicode minus '−', e.g. "+0.4 Sekunden", "−15%")
     out = re.sub(r"(?<!\w)\+(\d+(?:[.,]\d+)?)", r"plus \1", out)
-    out = re.sub(r"(?:(?<=^)|(?<=[\s(\[]))-(\d+(?:[.,]\d+)?)", r"minus \1", out)
+    out = re.sub(r"(?:(?<=^)|(?<=[\s(\[]))[\-−](\d+(?:[.,]\d+)?)", r"minus \1", out)
 
-    # 6. German explicit 'Komma' for any remaining decimal numbers (e.g. "2.4 Sekunden", "44,5", "27.3 PSI")
+    # 7. Spaced dashes (" - ", " – ", " — ") -> clean comma pause so TTS never reads "minus"
+    out = re.sub(r"\s+[-–—]\s+", ", ", out)
+
+    # 8. German explicit 'Komma' for any remaining decimal numbers (e.g. "2.4 Sekunden", "44,5", "27.3 PSI")
     if is_de:
         def _repl_de_dec(m: re.Match[str]) -> str:
             whole, sep, frac = m.group(1), m.group(2), m.group(3)
