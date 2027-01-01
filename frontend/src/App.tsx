@@ -460,12 +460,13 @@ export default function App() {
     } catch {
       // ignore
     }
-    // Unlock HTML5 Audio autoplay policy on user gesture
+    // Unlock HTML5 Audio autoplay policy on user gesture using a tiny silent WAV (never replay old radio)
     if (next && liveRadioAudioRef.current) {
-      liveRadioAudioRef.current.muted = false
-      if (live?.last_radio_audio_url) {
-        liveRadioAudioRef.current.src = live.last_radio_audio_url
-        liveRadioAudioRef.current.play().catch(() => {})
+      const el = liveRadioAudioRef.current
+      el.muted = false
+      if (!playingRadioRef.current) {
+        el.src = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA'
+        el.play().catch(() => {})
       }
     }
   }
@@ -492,12 +493,19 @@ export default function App() {
   }, [])
 
   // Priority Browser Pit-Radio Queue (never swallows rapid bursts or cuts off mid-sentence; P1 interrupts P3/P4!)
+  const hasLiveStatus = live !== null
   useEffect(() => {
+    if (!hasLiveStatus) return
     const broadcasts = live?.recent_radio_broadcasts ?? []
     const latestSeq = live?.last_radio_seq ?? 0
     if (lastRadioSeqRef.current === null) {
+      // Seed watermark from first real backend status so reload never replays historical broadcasts
       lastRadioSeqRef.current = latestSeq
       return
+    }
+    // Backend restarted and sequence reset to 0/1
+    if (latestSeq < lastRadioSeqRef.current) {
+      lastRadioSeqRef.current = 0
     }
     if (!latestSeq || latestSeq <= lastRadioSeqRef.current) return
 
@@ -528,7 +536,7 @@ export default function App() {
     if (!playingRadioRef.current) {
       playNextQueuedRadio()
     }
-  }, [live?.last_radio_seq, live?.recent_radio_broadcasts, browserAudioEnabled, playNextQueuedRadio])
+  }, [hasLiveStatus, live?.last_radio_seq, live?.recent_radio_broadcasts, browserAudioEnabled, playNextQueuedRadio])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
