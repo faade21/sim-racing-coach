@@ -166,7 +166,10 @@ class PitRadioService:
     def _synthesize_local_piper(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
         if not self.piper.is_available():
             return None
-        return self.piper.synthesize_wav_bytes(text, voice)
+        rate_map = {"normal": 1.0, "brisk": 0.87, "fast": 0.80}
+        st = settings.get_ai_settings()
+        length_scale = rate_map.get(st.tts_speech_rate, 0.87)
+        return self.piper.synthesize_wav_bytes(text, voice, length_scale=length_scale)
 
     def ensure_active_local_voice_downloaded(self, lang: Optional[str] = None) -> bool:
         """Background-safe helper to pre-download the configured Piper voice on startup or voice change."""

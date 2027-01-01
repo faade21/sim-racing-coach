@@ -335,6 +335,7 @@ export interface AISettingsPublic {
   tts_model: string
   tts_voice_gender: 'male' | 'female' | 'custom'
   tts_voice_name: string
+  tts_speech_rate?: 'normal' | 'brisk' | 'fast'
 
   radio_effect_preset: 'off' | 'gt3' | 'heavy'
   radio_beep_enabled: boolean
@@ -359,6 +360,7 @@ export interface AISettingsUpdate {
   tts_model?: string
   tts_voice_gender?: 'male' | 'female' | 'custom'
   tts_voice_name?: string
+  tts_speech_rate?: 'normal' | 'brisk' | 'fast'
 
   radio_effect_preset?: 'off' | 'gt3' | 'heavy'
   radio_beep_enabled?: boolean

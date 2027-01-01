@@ -26,6 +26,7 @@ class AISettingsState(BaseModel):
     tts_model: str = "gemini-2.5-flash-preview-tts"
     tts_voice_gender: Literal["male", "female", "custom"] = "male"
     tts_voice_name: str = "Charon"
+    tts_speech_rate: Literal["normal", "brisk", "fast"] = "brisk"
 
     radio_effect_preset: Literal["off", "gt3", "heavy"] = "gt3"
     radio_beep_enabled: bool = True
@@ -51,6 +52,7 @@ class AISettingsPublic(BaseModel):
     tts_model: str
     tts_voice_gender: Literal["male", "female", "custom"]
     tts_voice_name: str
+    tts_speech_rate: Literal["normal", "brisk", "fast"] = "brisk"
 
     radio_effect_preset: Literal["off", "gt3", "heavy"]
     radio_beep_enabled: bool
@@ -75,6 +77,7 @@ class AISettingsUpdate(BaseModel):
     tts_model: Optional[str] = None
     tts_voice_gender: Optional[Literal["male", "female", "custom"]] = None
     tts_voice_name: Optional[str] = None
+    tts_speech_rate: Optional[Literal["normal", "brisk", "fast"]] = None
 
     radio_effect_preset: Optional[Literal["off", "gt3", "heavy"]] = None
     radio_beep_enabled: Optional[bool] = None
@@ -364,6 +367,7 @@ class Settings(BaseSettings):
             tts_voice_name=resolve_voice_name(
                 st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=st.language
             ),
+            tts_speech_rate=st.tts_speech_rate,
             radio_effect_preset=st.radio_effect_preset,
             radio_beep_enabled=st.radio_beep_enabled,
             pit_radio_enabled=st.pit_radio_enabled,

@@ -1174,7 +1174,10 @@ def test_local_piper_tts_lazy_lifecycle_dsp_and_gemini_fallback(tmp_path: Path, 
     assert resolve_voice_name("local_piper", "female", "", lang="en") == "en_US-kristin-medium"
 
     # Build a valid 22050 Hz mono PCM WAV fixture as mocked Piper output
-    def _fake_piper_wav(text: str, voice_name: str):
+    seen_scales: list[float] = []
+
+    def _fake_piper_wav(text: str, voice_name: str, *, length_scale: float = 0.87):
+        seen_scales.append(length_scale)
         sr = 22050
         t = np.linspace(0.0, 0.25, int(sr * 0.25), endpoint=False, dtype=np.float32)
         pcm = (np.sin(2.0 * np.pi * 440.0 * t) * 12000.0).astype(np.int16)
@@ -1190,11 +1193,12 @@ def test_local_piper_tts_lazy_lifecycle_dsp_and_gemini_fallback(tmp_path: Path, 
     monkeypatch.setattr(radio.piper, "is_available", lambda: True)
     monkeypatch.setattr(radio.piper, "synthesize_wav_bytes", _fake_piper_wav)
 
-    # 3. Direct local_piper synthesis runs through GT3 DSP without any API key
+    # 3. Direct local_piper synthesis runs through GT3 DSP without any API key and applies speech rate
     settings.update_ai_settings(
         AISettingsUpdate(
             tts_provider="local_piper",
             tts_voice_gender="male",
+            tts_speech_rate="fast",
             language="de",
             radio_effect_preset="gt3",
             radio_beep_enabled=True,
@@ -1203,6 +1207,7 @@ def test_local_piper_tts_lazy_lifecycle_dsp_and_gemini_fallback(tmp_path: Path, 
     out = radio.synthesize_radio_wav("Box diese Runde.", filename_stem="test_local_piper", lang="de")
     assert out is not None and out.exists() and out.stat().st_size > 1000
     assert radio.last_tts_backend == "local_piper"
+    assert seen_scales and abs(seen_scales[-1] - 0.80) < 0.01
 
     # 4. Automatic Piper fallback kicks in when Gemini hits 429 / returns None
     settings.update_ai_settings(AISettingsUpdate(tts_provider="gemini", language="de"))

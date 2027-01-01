@@ -248,6 +248,7 @@ export const SettingsModal: React.FC<Props> = ({
         tts_model: cfg.tts_model,
         tts_voice_gender: cfg.tts_voice_gender,
         tts_voice_name: cfg.tts_voice_name,
+        tts_speech_rate: cfg.tts_speech_rate || 'brisk',
         radio_effect_preset: cfg.radio_effect_preset,
         radio_beep_enabled: cfg.radio_beep_enabled,
         pit_radio_enabled: cfg.pit_radio_enabled,
@@ -958,6 +959,48 @@ export const SettingsModal: React.FC<Props> = ({
                   </div>
                 )}
               </div>
+
+              {/* Speech Rate Tuning (Local Piper) */}
+              {cfg.tts_provider === 'local_piper' && (
+                <div>
+                  <label className="block text-slate-400 font-semibold mb-1.5">
+                    {tr('Sprechtempo (Piper Boxenfunk-Dynamik)', 'Speech Tempo (Piper Pit Radio Pace)')}
+                  </label>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      {
+                        id: 'normal' as const,
+                        title: tr('Normal (1.0×)', 'Normal (1.0×)'),
+                        sub: tr('Ruhiges Standard-Tempo', 'Calm default pace'),
+                      },
+                      {
+                        id: 'brisk' as const,
+                        title: tr('Zackig (1.15×)', 'Brisk (1.15×)'),
+                        sub: tr('Empfohlen für Boxenfunk', 'Recommended for pit radio'),
+                      },
+                      {
+                        id: 'fast' as const,
+                        title: tr('Schnell (1.25×)', 'Fast (1.25×)'),
+                        sub: tr('Sehr kurze Ansagen', 'Very punchy calls'),
+                      },
+                    ].map((sp) => (
+                      <button
+                        key={sp.id}
+                        type="button"
+                        onClick={() => setCfg({ ...cfg, tts_speech_rate: sp.id })}
+                        className={`p-2.5 rounded-lg border text-left transition ${
+                          (cfg.tts_speech_rate || 'brisk') === sp.id
+                            ? 'bg-cyan-500/15 border-cyan-400 text-cyan-100'
+                            : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                        }`}
+                      >
+                        <div className="font-semibold">{sp.title}</div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">{sp.sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Pit Radio Sound Effect Preset */}
               <div>

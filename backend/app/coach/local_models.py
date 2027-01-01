@@ -109,17 +109,22 @@ class LocalModelManager:
 
 
 def _import_piper():
-    """Imports PiperVoice + download_voice from piper_tts (with piper 1.x fallback)."""
+    """Imports PiperVoice + download_voice + SynthesisConfig from piper_tts (with piper 1.x fallback)."""
     try:
+        from piper_tts.config import SynthesisConfig
         from piper_tts.download_voices import download_voice
         from piper_tts.voice import PiperVoice
 
-        return PiperVoice, download_voice
+        return PiperVoice, download_voice, SynthesisConfig
     except ImportError:
         from piper.download_voices import download_voice  # type: ignore[no-redef]
         from piper.voice import PiperVoice  # type: ignore[no-redef]
 
-        return PiperVoice, download_voice
+        try:
+            from piper.config import SynthesisConfig  # type: ignore[no-redef]
+        except Exception:
+            SynthesisConfig = None  # type: ignore[assignment]
+        return PiperVoice, download_voice, SynthesisConfig
 
 
 class PiperTTSManager:
@@ -174,7 +179,7 @@ class PiperTTSManager:
             self._downloading.add(voice)
             self._last_error.pop(voice, None)
             try:
-                _, download_voice = _import_piper()
+                _, download_voice, _ = _import_piper()
                 target_dir = settings.tts_models_dir
                 target_dir.mkdir(parents=True, exist_ok=True)
                 logger.info("Downloading Piper voice '%s' to %s ...", voice, target_dir)
@@ -192,7 +197,13 @@ class PiperTTSManager:
             finally:
                 self._downloading.discard(voice)
 
-    def synthesize_wav_bytes(self, text: str, voice_name: str) -> Optional[tuple[bytes, str]]:
+    def synthesize_wav_bytes(
+        self,
+        text: str,
+        voice_name: str,
+        *,
+        length_scale: float = 0.87,
+    ) -> Optional[tuple[bytes, str]]:
         cleaned = (text or "").strip()
         voice = (voice_name or "").strip()
         if not cleaned or not voice:
@@ -204,15 +215,29 @@ class PiperTTSManager:
         key = f"tts:{voice}"
 
         def _load() -> Any:
-            PiperVoice, _ = _import_piper()
+            PiperVoice, _, _ = _import_piper()
             logger.info("Loading Piper voice '%s' into RAM (CPU ONNX)...", voice)
             return PiperVoice.load(str(onnx_path), config_path=str(cfg_path), use_cuda=False)
 
         try:
             piper_voice = self.models.get_or_load(key, _load)
+            _, _, SynthesisConfig = _import_piper()
+            syn_cfg = (
+                SynthesisConfig(
+                    length_scale=max(0.65, min(1.25, float(length_scale))),
+                    noise_scale=0.72,
+                    noise_w_scale=0.85,
+                    sentence_silence=0.15,
+                )
+                if SynthesisConfig is not None
+                else None
+            )
             buf = io.BytesIO()
             with wave.open(buf, "wb") as wf:
-                piper_voice.synthesize_wav(cleaned, wf)
+                if syn_cfg is not None:
+                    piper_voice.synthesize_wav(cleaned, wf, syn_config=syn_cfg)
+                else:
+                    piper_voice.synthesize_wav(cleaned, wf)
             raw = buf.getvalue()
             if len(raw) <= 44:
                 return None
