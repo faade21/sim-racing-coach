@@ -413,8 +413,8 @@ export const ButtonBoardView: React.FC<Props> = ({
         className="flex-1 min-h-0 p-2.5 sm:p-3 flex flex-col gap-2.5 overflow-hidden"
         style={{ paddingBottom: 'max(0.625rem, env(safe-area-inset-bottom))' }}
       >
-        {isTablet || (!showTyres && isLandscape) ? (
-          /* TABLET & SMARTPHONE LANDSCAPE (NO TYRES): Direct selection for Weather (4 tiles) + Plan A/B/C Override + Large Pit Confirm & Mute */
+        {(isTablet && isLandscape) || (!showTyres && isLandscape) ? (
+          /* TABLET LANDSCAPE & SMARTPHONE LANDSCAPE (NO TYRES): Direct selection for Weather (4 tiles) + Plan A/B/C Override + Large Pit Confirm & Mute */
           <div
             className={`flex-1 min-h-0 grid gap-2 md:gap-2.5 overflow-hidden ${
               showTyres ? 'grid-rows-[0.78fr_1.1fr_0.72fr]' : 'grid-rows-[0.78fr_1.22fr]'
@@ -522,9 +522,9 @@ export const ButtonBoardView: React.FC<Props> = ({
                     disabled={!canEdit || busyAction === 'strat-refresh'}
                     onClick={handleRefreshStrategy}
                     style={stratRefreshFp.style}
-                    className={`inline-flex items-center gap-1.5 px-2.5 md:px-3 py-1 md:py-1.5 rounded-lg bg-carbon-800 border border-carbon-600 text-[11px] md:text-xs font-bold text-cyan-300 hover:border-cyan-400 transition disabled:opacity-50 shrink-0 ${stratRefreshFp.className}`}
+                    className={`inline-flex items-center gap-1.5 px-3 md:px-4 py-1.5 md:py-2 rounded-lg bg-carbon-800 border border-carbon-600 text-xs md:text-sm font-bold text-cyan-300 hover:border-cyan-400 transition disabled:opacity-50 shrink-0 ${stratRefreshFp.className}`}
                   >
-                    <RefreshCw className={`w-3 h-3 md:w-3.5 md:h-3.5 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3.5 h-3.5 md:w-4 md:h-4 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
                     {tr('Update', 'Update')}
                   </button>
                 </div>
@@ -540,7 +540,7 @@ export const ButtonBoardView: React.FC<Props> = ({
                         disabled={!canEdit}
                         onClick={() => handleSelectPlan(code)}
                         style={fp.style}
-                        className={`rounded-xl border-2 p-1.5 md:p-2 flex flex-col items-center justify-center text-center gap-0.5 transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
+                        className={`rounded-xl border-2 p-2 md:p-2.5 flex flex-col items-center justify-center text-center gap-1 transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
                           isActive
                             ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
                             : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
@@ -553,11 +553,11 @@ export const ButtonBoardView: React.FC<Props> = ({
                         >
                           {isActive ? tr('● AKTIV', '● ACTIVE') : tr('Wählen', 'Select')}
                         </span>
-                        <span className="text-lg md:text-xl font-black leading-tight">PLAN {code}</span>
-                        <span className="text-[10px] md:text-[11px] font-semibold text-slate-300 truncate max-w-full">
+                        <span className="text-lg md:text-2xl font-black leading-tight">PLAN {code}</span>
+                        <span className="text-xs md:text-sm font-semibold text-slate-200 line-clamp-2 leading-snug max-w-full">
                           {info.title}
                         </span>
-                        <span className="hidden md:block text-[10px] text-slate-400 truncate max-w-full">{info.sub}</span>
+                        <span className="hidden md:block text-xs text-slate-300/80 line-clamp-1 max-w-full">{info.sub}</span>
                       </button>
                     )
                   })}
@@ -565,7 +565,7 @@ export const ButtonBoardView: React.FC<Props> = ({
               </div>
             </div>
 
-            {/* Row 3 (Tablet): Large proportional Motorsport Tyre Bar when enabled (GT7 default ON) */}
+            {/* Row 3 (Tablet Landscape): Large proportional Motorsport Tyre Bar when enabled (GT7 default ON) */}
             {showTyres && (
               <div className="min-h-0">
                 <TyreCompoundSelector
@@ -575,6 +575,174 @@ export const ButtonBoardView: React.FC<Props> = ({
                   }}
                   allowedCompounds={allowedTyres}
                   gridClassName="grid-cols-6"
+                  size="tile"
+                  ackFlash={tyreFlash}
+                />
+              </div>
+            )}
+          </div>
+        ) : isTablet ? (
+          /* TABLET PORTRAIT: 4-tier (or 3-tier without tyres) square-proportioned layout */
+          <div
+            className={`flex-1 min-h-0 grid gap-2.5 overflow-hidden ${
+              showTyres ? 'grid-rows-[0.65fr_0.75fr_1.05fr_1.25fr]' : 'grid-rows-[0.82fr_0.92fr_1.26fr]'
+            }`}
+          >
+            {/* Tier 1: PIT CONFIRM (2/3) + FUNK MUTE (1/3) */}
+            <div className="min-h-0 grid grid-cols-3 gap-2.5">
+              <button
+                key={pitFp.key}
+                type="button"
+                disabled={!canEdit}
+                onClick={handlePitConfirm}
+                style={pitFp.style}
+                className={`col-span-2 rounded-2xl border-2 p-3 flex flex-col items-center justify-center text-center gap-1 transition active:scale-[0.98] disabled:opacity-50 min-h-0 overflow-hidden ${
+                  pitConfirmed
+                    ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                    : 'bg-carbon-800 border-carbon-600 text-slate-100 hover:border-cyan-400/70'
+                } ${pitFp.className}`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-widest font-bold text-slate-400">
+                  <Flag className="w-3.5 h-3.5" />
+                  {tr('Boxenstopp', 'Pit Stop')}
+                </span>
+                <span className="text-3xl font-black tracking-tight leading-tight">
+                  {pitConfirmed ? tr('BOX BESTÄTIGT', 'PIT CONFIRMED') : 'PIT CONFIRM'}
+                </span>
+                <span className="text-xs text-slate-400 leading-tight">
+                  {pitConfirmed
+                    ? tr('Boxencrew bereit · Tippen zum Abbrechen', 'Pit crew ready · Tap to cancel')
+                    : tr('Antippen zum Anmelden', 'Tap to confirm pit stop')}
+                </span>
+              </button>
+
+              <button
+                key={muteFp.key}
+                type="button"
+                disabled={!canEdit}
+                onClick={handleToggleMute}
+                style={muteFp.style}
+                className={`rounded-2xl border-2 p-3 flex flex-col items-center justify-center text-center gap-1 transition active:scale-[0.98] disabled:opacity-50 min-h-0 overflow-hidden ${
+                  effectiveRadioOn
+                    ? 'bg-carbon-800 border-carbon-600 text-emerald-300 hover:border-cyan-400/70'
+                    : 'bg-amber-500/20 border-amber-400 text-amber-200'
+                } ${muteFp.className}`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-widest font-bold text-slate-400">
+                  {effectiveRadioOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5" />}
+                  {tr('Boxenfunk', 'Pit Radio')}
+                </span>
+                <span className="text-2xl font-black tracking-tight leading-tight">
+                  {effectiveRadioOn ? tr('FUNK EIN', 'RADIO ON') : tr('STUMM', 'MUTED')}
+                </span>
+                <span className="text-xs text-slate-400 leading-tight">
+                  {effectiveRadioOn ? tr('Tippen für Stumm', 'Tap to mute') : tr('Tippen für EIN', 'Tap to unmute')}
+                </span>
+              </button>
+            </div>
+
+            {/* Tier 2: Weather Direct Select (4x1 square tiles across full width) */}
+            <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-2.5 flex flex-col gap-2 min-h-0">
+              <div className="flex items-center justify-between px-1 shrink-0">
+                <span className="text-[11px] uppercase tracking-widest font-bold text-slate-400">
+                  {tr('Wetter · Direktanwahl', 'Weather · Direct Select')}
+                </span>
+                <span className="text-xs font-mono text-cyan-300">{activeWeatherOpt.label}</span>
+              </div>
+              <div className="flex-1 min-h-0 grid grid-cols-4 gap-2">
+                {weatherOptions.map((w) => {
+                  const Icon = w.icon
+                  const isActive = currentWeather === w.code
+                  const fp = flashProps(`weather-${w.code}`)
+                  return (
+                    <button
+                      key={fp.key}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => handleSelectWeather(w.code)}
+                      style={fp.style}
+                      className={`rounded-xl border-2 px-2 py-1.5 flex flex-col items-center justify-center text-center gap-1 transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
+                        isActive
+                          ? w.activeCls
+                          : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                      } ${fp.className}`}
+                    >
+                      <Icon className="w-5 h-5 shrink-0 opacity-85" />
+                      <span className="text-lg font-black tracking-tight leading-tight">{w.label}</span>
+                      <span className="text-xs text-slate-400 leading-tight">{w.sub}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            {/* Tier 3: Strategy Override (Full-width Plan A / B / C + Large Full-Width Update Button) */}
+            <div className="bg-carbon-900 border border-carbon-800 rounded-2xl p-2.5 flex flex-col gap-2 min-h-0">
+              <div className="flex items-center justify-between px-1 shrink-0">
+                <span className="text-[11px] uppercase tracking-widest font-bold text-slate-400">
+                  {tr('Strategie · Plan überschreiben', 'Strategy · Override Plan')}
+                </span>
+                {activePlanCode && (
+                  <span className="text-xs font-mono text-cyan-300">Plan {activePlanCode}</span>
+                )}
+              </div>
+              <div className="flex-[1.9] min-h-0 grid grid-cols-3 gap-2">
+                {PLAN_CODES.map((code) => {
+                  const info = planLookup[code]
+                  const isActive = activePlanCode === code
+                  const fp = flashProps(`plan-${code}`)
+                  return (
+                    <button
+                      key={fp.key}
+                      type="button"
+                      disabled={!canEdit}
+                      onClick={() => handleSelectPlan(code)}
+                      style={fp.style}
+                      className={`rounded-xl border-2 p-2.5 flex flex-col items-center justify-center text-center gap-1 transition active:scale-[0.97] disabled:opacity-50 min-h-0 overflow-hidden ${
+                        isActive
+                          ? 'bg-cyan-500/20 border-cyan-400 text-cyan-100'
+                          : 'bg-carbon-800 border-carbon-600 text-slate-200 hover:border-cyan-400/70'
+                      } ${fp.className}`}
+                    >
+                      <span
+                        className={`text-[10px] uppercase font-bold ${
+                          isActive ? 'text-cyan-300' : 'text-slate-400'
+                        }`}
+                      >
+                        {isActive ? tr('● AKTIV', '● ACTIVE') : tr('Wählen', 'Select')}
+                      </span>
+                      <span className="text-2xl font-black leading-tight">PLAN {code}</span>
+                      <span className="text-sm font-semibold text-slate-200 line-clamp-2 leading-snug max-w-full">
+                        {info.title}
+                      </span>
+                      <span className="text-xs text-slate-300/80 line-clamp-1 max-w-full">{info.sub}</span>
+                    </button>
+                  )
+                })}
+              </div>
+              <button
+                key={stratRefreshFp.key}
+                type="button"
+                disabled={!canEdit || busyAction === 'strat-refresh'}
+                onClick={handleRefreshStrategy}
+                style={stratRefreshFp.style}
+                className={`flex-[0.65] min-h-0 w-full rounded-xl bg-carbon-800 border-2 border-carbon-600 hover:border-cyan-400/70 active:scale-[0.98] inline-flex items-center justify-center gap-2 text-sm font-extrabold tracking-wide text-cyan-300 transition disabled:opacity-50 ${stratRefreshFp.className}`}
+              >
+                <RefreshCw className={`w-4 h-4 shrink-0 ${busyAction === 'strat-refresh' ? 'animate-spin' : ''}`} />
+                <span>{tr('STRATEGIE AKTUALISIEREN', 'UPDATE STRATEGY')}</span>
+              </button>
+            </div>
+
+            {/* Tier 4 (Tablet Portrait): 3x2 Square Motorsport Tyre Tiles */}
+            {showTyres && (
+              <div className="min-h-0">
+                <TyreCompoundSelector
+                  value={currentTyre}
+                  onChange={(next) => {
+                    if (canEdit) void handleSelectTyre(next)
+                  }}
+                  allowedCompounds={allowedTyres}
+                  gridClassName="grid-cols-3 grid-rows-2"
                   size="tile"
                   ackFlash={tyreFlash}
                 />
