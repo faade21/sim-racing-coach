@@ -21,6 +21,35 @@ from app.config import resolve_voice_name, settings
 logger = logging.getLogger(__name__)
 
 
+_DE_ORDINAL_STEMS: dict[int, str] = {
+    1: "erst",
+    2: "zweit",
+    3: "dritt",
+    4: "viert",
+    5: "fünft",
+    6: "sechst",
+    7: "siebt",
+    8: "acht",
+    9: "neunt",
+    10: "zehnt",
+    11: "elft",
+    12: "zwölft",
+    13: "dreizehnt",
+    14: "vierzehnt",
+    15: "fünfzehnt",
+    16: "sechzehnt",
+    17: "siebzehnt",
+    18: "achtzehnt",
+    19: "neunzehnt",
+    20: "zwanzigst",
+}
+
+
+def _de_ordinal(n: int, suffix: str) -> Optional[str]:
+    stem = _DE_ORDINAL_STEMS.get(n)
+    return f"{stem}{suffix}" if stem else None
+
+
 def _de_decimal_spoken(whole: str, frac: str) -> str:
     """Spell out German decimals with explicit 'Komma' so Chirp 3 HD & Piper never drop it."""
     frac_spoken = " ".join(frac) if (len(frac) > 1 and frac.startswith("0")) else frac
@@ -156,6 +185,45 @@ def normalize_speech_text(text: str, lang: str = "en") -> str:
             return _de_decimal_spoken(whole, frac)
 
         out = re.sub(r"\b(\d+)([.,])(\d+)\b", _repl_de_dec, out)
+
+        # 9. German ordinals like "im 5. Gang" -> "im fünften Gang", "in der 3. Kurve" -> "in der dritten Kurve"
+        #    (carefully avoids touching sentence-ending numbers like "Runde 5. Weiter so!")
+        def _repl_ord_en(m: re.Match[str]) -> str:
+            word = _de_ordinal(int(m.group(2)), "en")
+            return f"{m.group(1)} {word} " if word else m.group(0)
+
+        out = re.sub(
+            r"\b((?:in|nach|vor|ab|auf|mit|bei|aus|zu)\s+der|im|am|zum|vom|beim|zur|dem|den|einem|einen)\s+(\d{1,2})\.\s+(?=[A-Za-zÄÖÜäöüß])",
+            _repl_ord_en,
+            out,
+            flags=re.IGNORECASE,
+        )
+
+        def _repl_ord_e(m: re.Match[str]) -> str:
+            word = _de_ordinal(int(m.group(2)), "e")
+            return f"{m.group(1)} {word} " if word else m.group(0)
+
+        out = re.sub(
+            r"\b(die|der|das|eine|diese|jede)\s+(\d{1,2})\.\s+(?=[A-Za-zÄÖÜäöüß])",
+            _repl_ord_e,
+            out,
+            flags=re.IGNORECASE,
+        )
+
+        def _repl_ord_bare(m: re.Match[str]) -> str:
+            n = int(m.group(1))
+            noun = m.group(2)
+            fem_nouns = {"runde", "kurve", "schikane", "gerade"}
+            suffix = "e" if noun.lower() in fem_nouns else "er"
+            word = _de_ordinal(n, suffix)
+            return f"{word} {noun}" if word else m.group(0)
+
+        out = re.sub(
+            r"\b(\d{1,2})\.\s+(Gang|Kurve|Runde|Sektor|Platz|Stint|Stopp|Versuch|Schikane|Gerade)\b",
+            _repl_ord_bare,
+            out,
+            flags=re.IGNORECASE,
+        )
 
     return out
 

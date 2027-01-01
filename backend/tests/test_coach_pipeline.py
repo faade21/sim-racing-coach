@@ -1422,6 +1422,16 @@ def test_normalize_speech_text_for_tts():
     assert "27 Komma 3 PSI" in de
     assert "1 Minute 48 Komma 52" in de
 
+    de_ord = normalize_speech_text(
+        "Im 5. Gang durch die 2. Kurve, in der 3. Runde auf dem 4. Platz. Runde 5. Weiter so!",
+        "de",
+    )
+    assert "Im fünften Gang" in de_ord
+    assert "die zweite Kurve" in de_ord
+    assert "in der dritten Runde" in de_ord
+    assert "auf dem vierten Platz" in de_ord
+    assert "Runde 5. Weiter so!" in de_ord
+
     en = normalize_speech_text("Lap 4 - -0.240s vs. Ref: 0.84s. Brake 10-15m later, 2.4L left (2.1 L/lap).", "en")
     assert "Lap 4, minus 0.24 seconds" in en
     assert "versus reference 0.84 seconds" in en
