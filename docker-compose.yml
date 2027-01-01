@@ -59,7 +59,7 @@ services:
       # Passes Intel Arc / Core Ultra or AMD iGPU (/dev/dri) for Vulkan acceleration
       - /dev/dri:/dev/dri
     volumes:
-      - ./data/models/llm:/root/.cache/llama.cpp
+      - ./data/models/llm:/root/.cache
     command:
       - --host
       - "0.0.0.0"
@@ -69,8 +69,13 @@ services:
       - ${LOCAL_LLM_HF_MODEL:-ggml-org/gemma-3-4b-it-GGUF:Q4_K_M}
       - --alias
       - gemma3:4b
+      - --no-mmproj
+      - -np
+      - "1"
       - -c
-      - "8192"
+      - "4096"
+      - --flash-attn
+      - "on"
       - -ngl
       - "99"
 
@@ -90,7 +95,7 @@ services:
               count: 1
               capabilities: [gpu]
     volumes:
-      - ./data/models/llm:/root/.cache/llama.cpp
+      - ./data/models/llm:/root/.cache
     command:
       - --host
       - "0.0.0.0"
@@ -100,8 +105,13 @@ services:
       - ${LOCAL_LLM_HF_MODEL:-ggml-org/gemma-3-4b-it-GGUF:Q4_K_M}
       - --alias
       - gemma3:4b
+      - --no-mmproj
+      - -np
+      - "1"
       - -c
-      - "8192"
+      - "4096"
+      - --flash-attn
+      - "on"
       - -ngl
       - "99"
 
