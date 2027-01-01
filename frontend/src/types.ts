@@ -331,6 +331,7 @@ export interface AISettingsPublic {
 
   tts_provider: 'gemini' | 'local_piper' | 'openai_compatible'
   tts_api_key_set: boolean
+  tts_custom_api_key_set?: boolean
   tts_base_url: string
   tts_model: string
   tts_voice_gender: 'male' | 'female' | 'custom'
@@ -356,6 +357,7 @@ export interface AISettingsUpdate {
 
   tts_provider?: 'gemini' | 'local_piper' | 'openai_compatible'
   tts_api_key?: string
+  clear_tts_api_key?: boolean
   tts_base_url?: string
   tts_model?: string
   tts_voice_gender?: 'male' | 'female' | 'custom'

@@ -1098,18 +1098,60 @@ export const SettingsModal: React.FC<Props> = ({
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-slate-400 font-semibold mb-1">
-                        {tr('Optionaler TTS-Token (leer = LLM-Token)', 'Optional TTS Token (empty = LLM token)')}
-                      </label>
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <label className="block text-slate-400 font-semibold">
+                          {tr('Optionaler TTS-Token (leer = LLM-Token)', 'Optional TTS Token (empty = LLM token)')}
+                        </label>
+                        {cfg.tts_custom_api_key_set && (
+                          <span className="text-[10px] font-semibold text-amber-300">
+                            {tr('Eigener Token aktiv', 'Custom token active')}
+                          </span>
+                        )}
+                      </div>
                       <input
                         type="password"
                         name="tts_custom_token"
                         autoComplete="new-password"
                         value={ttsTokenInput}
                         onChange={(e) => setTtsTokenInput(e.target.value)}
-                        placeholder="Optional"
+                        placeholder={
+                          cfg.tts_custom_api_key_set
+                            ? tr('•••••••• (gespeichert)', '•••••••• (saved)')
+                            : 'Optional'
+                        }
                         className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-1.5 font-mono text-slate-100"
                       />
+                      {cfg.tts_custom_api_key_set && (
+                        <button
+                          type="button"
+                          disabled={saving}
+                          onClick={async () => {
+                            setSaving(true)
+                            setSaveMsg(null)
+                            try {
+                              const updated = await api.updateAISettings({ clear_tts_api_key: true })
+                              setCfg(updated)
+                              setTtsTokenInput('')
+                              setSaveMsg(
+                                tr(
+                                  'Eigener TTS-Token entfernt — LLM-Token wird genutzt.',
+                                  'Custom TTS token cleared — using LLM token.'
+                                )
+                              )
+                              await onSaved()
+                            } catch (err) {
+                              setSaveMsg(
+                                `${tr('Fehler', 'Error')}: ${err instanceof Error ? err.message : String(err)}`
+                              )
+                            } finally {
+                              setSaving(false)
+                            }
+                          }}
+                          className="mt-1.5 px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-[11px] font-semibold text-slate-100 hover:border-cyan-400/70 disabled:opacity-40 transition"
+                        >
+                          {tr('Zurücksetzen (LLM-Token nutzen)', 'Reset (use LLM token)')}
+                        </button>
+                      )}
                     </div>
                   </div>
                 </>

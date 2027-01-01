@@ -48,6 +48,7 @@ class AISettingsPublic(BaseModel):
 
     tts_provider: Literal["gemini", "local_piper", "openai_compatible"]
     tts_api_key_set: bool
+    tts_custom_api_key_set: bool = False
     tts_base_url: str
     tts_model: str
     tts_voice_gender: Literal["male", "female", "custom"]
@@ -73,6 +74,7 @@ class AISettingsUpdate(BaseModel):
 
     tts_provider: Optional[Literal["gemini", "local_piper", "openai_compatible"]] = None
     tts_api_key: Optional[str] = None
+    clear_tts_api_key: Optional[bool] = None
     tts_base_url: Optional[str] = None
     tts_model: Optional[str] = None
     tts_voice_gender: Optional[Literal["male", "female", "custom"]] = None
@@ -315,10 +317,15 @@ class Settings(BaseSettings):
         current = self.get_ai_settings().model_dump()
         updates = patch.model_dump(exclude_none=True)
 
+        clear_tts_key = bool(updates.pop("clear_tts_api_key", False))
+
         # Avoid overwriting saved API keys when user leaves password field empty
         for key_field in ("ai_api_key", "tts_api_key"):
             if key_field in updates and updates[key_field].strip() == "":
                 updates.pop(key_field)
+
+        if clear_tts_key and "tts_api_key" not in updates:
+            updates["tts_api_key"] = ""
 
         current.update(updates)
 
@@ -361,6 +368,7 @@ class Settings(BaseSettings):
             ai_model=st.ai_model,
             tts_provider=st.tts_provider,
             tts_api_key_set=bool((st.tts_api_key or st.ai_api_key).strip()),
+            tts_custom_api_key_set=bool(st.tts_api_key.strip()),
             tts_base_url=st.tts_base_url,
             tts_model=st.tts_model,
             tts_voice_gender=st.tts_voice_gender,
