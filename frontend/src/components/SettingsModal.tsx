@@ -755,7 +755,10 @@ export const SettingsModal: React.FC<Props> = ({
                     {
                       id: 'gemini' as const,
                       title: 'Google Gemini Cloud',
-                      sub: tr('Cloud-Stimme + Piper-Fallback bei 429', 'Cloud voice + Piper fallback on 429'),
+                      sub: tr(
+                        'Cloud-Stimme (automatischer Offline-Fallback bei Limit)',
+                        'Cloud voice (auto offline fallback on limit)'
+                      ),
                     },
                     {
                       id: 'openai_compatible' as const,
@@ -1082,10 +1085,12 @@ export const SettingsModal: React.FC<Props> = ({
                         {tr('Optionaler TTS-Endpunkt (leer = LLM-Endpunkt)', 'Optional TTS Endpoint (empty = LLM endpoint)')}
                       </label>
                       <input
-                        type="text"
+                        type="url"
+                        name="tts_custom_endpoint"
+                        autoComplete="off"
                         value={cfg.tts_base_url}
                         onChange={(e) => setCfg({ ...cfg, tts_base_url: e.target.value })}
-                        placeholder="Optional"
+                        placeholder="Optional (https://...)"
                         className="w-full bg-carbon-950 border border-carbon-700 rounded-lg px-3 py-2 font-mono text-slate-100"
                       />
                     </div>
@@ -1098,6 +1103,8 @@ export const SettingsModal: React.FC<Props> = ({
                       </label>
                       <input
                         type="password"
+                        name="tts_custom_token"
+                        autoComplete="new-password"
                         value={ttsTokenInput}
                         onChange={(e) => setTtsTokenInput(e.target.value)}
                         placeholder="Optional"

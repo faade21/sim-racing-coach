@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import gc
 import io
+import json
 import logging
+import os
 import threading
 import time
 import wave
@@ -217,7 +219,37 @@ class PiperTTSManager:
         def _load() -> Any:
             PiperVoice, _, _ = _import_piper()
             logger.info("Loading Piper voice '%s' into RAM (CPU ONNX)...", voice)
-            return PiperVoice.load(str(onnx_path), config_path=str(cfg_path), use_cuda=False)
+            try:
+                import onnxruntime
+
+                try:
+                    from piper_tts.config import PiperConfig
+                    from piper_tts.voice import ESPEAK_DATA_DIR
+                except ImportError:
+                    from piper.config import PiperConfig  # type: ignore[no-redef]
+                    from piper.voice import ESPEAK_DATA_DIR  # type: ignore[no-redef]
+
+                with open(cfg_path, "r", encoding="utf-8") as cf:
+                    cfg_dict = json.load(cf)
+
+                # Explicit thread counts prevent onnxruntime pthread_setaffinity_np errors in LXC/Docker
+                sess_opts = onnxruntime.SessionOptions()
+                sess_opts.intra_op_num_threads = max(1, min(2, os.cpu_count() or 2))
+                sess_opts.inter_op_num_threads = 1
+                session = onnxruntime.InferenceSession(
+                    str(onnx_path),
+                    sess_options=sess_opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                return PiperVoice(
+                    config=PiperConfig.from_dict(cfg_dict),
+                    session=session,
+                    espeak_data_dir=Path(ESPEAK_DATA_DIR),
+                    download_dir=settings.tts_models_dir,
+                )
+            except Exception as exc:
+                logger.debug("Falling back to default PiperVoice.load for '%s': %s", voice, exc)
+                return PiperVoice.load(str(onnx_path), config_path=str(cfg_path), use_cuda=False)
 
         try:
             piper_voice = self.models.get_or_load(key, _load)

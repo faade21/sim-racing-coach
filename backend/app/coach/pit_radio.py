@@ -273,7 +273,13 @@ class PitRadioService:
         http_opts: dict[str, str] = {"api_version": "v1beta"}
         custom_base = (st.tts_base_url or st.ai_base_url).strip()
         if custom_base:
-            http_opts["base_url"] = custom_base.rstrip("/")
+            if custom_base.startswith(("http://", "https://")):
+                http_opts["base_url"] = custom_base.rstrip("/")
+            else:
+                logger.warning(
+                    "Ignoring invalid Gemini TTS base_url without http(s):// scheme: %r",
+                    custom_base,
+                )
 
         client = genai.Client(api_key=api_key, http_options=http_opts)
 
