@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import logging
+import re
 import sys
 import time
 import wave
@@ -18,6 +19,103 @@ from app.coach.local_models import PiperTTSManager
 from app.config import resolve_voice_name, settings
 
 logger = logging.getLogger(__name__)
+
+
+def _fmt_spoken_number(raw_num: str, is_de: bool, max_decimals: int = 2) -> str:
+    """Format numeric strings cleanly for TTS (round 3-decimal telemetry values, use comma in German)."""
+    norm = raw_num.replace(",", ".")
+    try:
+        val = float(norm)
+    except ValueError:
+        return raw_num.replace(".", ",") if is_de else raw_num
+    if "." in norm:
+        dec_len = len(norm.split(".", 1)[1])
+        if dec_len > max_decimals:
+            formatted = f"{val:.{max_decimals}f}".rstrip("0").rstrip(".")
+        else:
+            formatted = norm.rstrip("0").rstrip(".") if dec_len > 1 and norm.endswith("0") else norm
+    else:
+        formatted = str(int(val))
+    return formatted.replace(".", ",") if is_de else formatted
+
+
+def normalize_speech_text(text: str, lang: str = "en") -> str:
+    """
+    Normalize telemetry abbreviations and decimal punctuation for natural TTS pronunciation
+    (especially important for Google Cloud TTS Chirp 3 HD & local Piper ONNX which read text literally).
+    Example (DE): '+0.658s in T1, 12m später bremsen, 2.4L Sprit'
+               -> 'plus 0,66 Sekunden in T1, 12 Meter später bremsen, 2,4 Liter Sprit'
+    """
+    if not text:
+        return text
+
+    is_de = lang.strip().lower().startswith("de")
+    out = text.strip()
+
+    # 1. Lap times like "1:48.520" -> "1 Minute 48,52" / "1 minute 48.52"
+    def _repl_laptime(m: re.Match[str]) -> str:
+        mins = int(m.group(1))
+        secs = _fmt_spoken_number(m.group(2), is_de, max_decimals=2)
+        if is_de:
+            unit = "Minute" if mins == 1 else "Minuten"
+        else:
+            unit = "minute" if mins == 1 else "minutes"
+        return f"{mins} {unit} {secs}"
+
+    out = re.sub(r"\b(\d{1,2}):(\d{2}\.\d{1,3})\b", _repl_laptime, out)
+
+    # 2. Signed/unsigned seconds like "+0.658s", "-0.24s", "1.5 s"
+    def _repl_seconds(m: re.Match[str]) -> str:
+        sign = m.group(1) or ""
+        num_str = _fmt_spoken_number(m.group(2), is_de, max_decimals=2)
+        prefix = "plus " if sign == "+" else ("minus " if sign == "-" else "")
+        try:
+            is_one = abs(float(m.group(2).replace(",", ".")) - 1.0) < 1e-6
+        except ValueError:
+            is_one = False
+        if is_de:
+            unit = "Sekunde" if is_one else "Sekunden"
+        else:
+            unit = "second" if is_one else "seconds"
+        return f"{prefix}{num_str} {unit}"
+
+    out = re.sub(r"(?<![A-Za-z0-9:])([+-])?(\d+(?:[.,]\d+)?)\s*s(?![A-Za-z/])", _repl_seconds, out)
+
+    # 3. Meters like "12m", "15 m" (avoid matching "km/h", "min", "ms")
+    def _repl_meters(m: re.Match[str]) -> str:
+        sign = m.group(1) or ""
+        num_str = _fmt_spoken_number(m.group(2), is_de, max_decimals=1)
+        prefix = "plus " if sign == "+" else ("minus " if sign == "-" else "")
+        try:
+            is_one = abs(float(m.group(2).replace(",", ".")) - 1.0) < 1e-6
+        except ValueError:
+            is_one = False
+        unit = "Meter" if is_de else ("meter" if is_one else "meters")
+        return f"{prefix}{num_str} {unit}"
+
+    out = re.sub(r"(?<![A-Za-z0-9:])([+-])?(\d+(?:[.,]\d+)?)\s*m(?![A-Za-z/])", _repl_meters, out)
+
+    # 4. Liters like "2.4L", "18.5 l"
+    def _repl_liters(m: re.Match[str]) -> str:
+        num_str = _fmt_spoken_number(m.group(1), is_de, max_decimals=1)
+        try:
+            is_one = abs(float(m.group(1).replace(",", ".")) - 1.0) < 1e-6
+        except ValueError:
+            is_one = False
+        unit = "Liter" if is_de else ("liter" if is_one else "liters")
+        return f"{num_str} {unit}"
+
+    out = re.sub(r"(?<![A-Za-z0-9:])(\d+(?:[.,]\d+)?)\s*[lL](?![A-Za-z/])", _repl_liters, out)
+
+    # 5. Standalone signed numbers (e.g. "+0.4 Sekunden", "-1.2")
+    out = re.sub(r"(?<!\w)\+(\d+(?:[.,]\d+)?)", r"plus \1", out)
+    out = re.sub(r"(?:(?<=^)|(?<=[\s(\[]))-(\d+(?:[.,]\d+)?)", r"minus \1", out)
+
+    # 6. German decimal comma for any remaining decimal numbers (e.g. "2.4 Sekunden", "27.3 PSI")
+    if is_de:
+        out = re.sub(r"(?<=\d)\.(?=\d)", ",", out)
+
+    return out
 
 
 def _generate_radio_beep(
@@ -407,10 +505,11 @@ class PitRadioService:
         st = settings.get_ai_settings()
         eff_lang = settings.get_language(lang)
         voice = resolve_voice_name(st.tts_provider, st.tts_voice_gender, st.tts_voice_name, lang=eff_lang)
+        spoken_text = normalize_speech_text(clean_text, eff_lang)
 
         cache_sig = "|".join(
             [
-                clean_text,
+                spoken_text,
                 st.tts_provider,
                 st.tts_model,
                 voice,
@@ -430,25 +529,25 @@ class PitRadioService:
             result: Optional[tuple[bytes, str]] = None
             backend_used = ""
             if st.tts_provider == "local_piper":
-                result = self._synthesize_local_piper(clean_text, voice)
+                result = self._synthesize_local_piper(spoken_text, voice)
                 if result is not None:
                     backend_used = "local_piper"
             elif st.tts_provider == "google_cloud_tts":
                 try:
-                    result = self._synthesize_google_cloud_tts(clean_text, voice, lang=eff_lang)
+                    result = self._synthesize_google_cloud_tts(spoken_text, voice, lang=eff_lang)
                     if result is not None:
                         backend_used = "google_cloud_tts"
                 except Exception as exc:
                     logger.warning("Google Cloud TTS failed, trying local fallback: %s", exc)
             elif st.tts_provider == "openai_compatible":
                 try:
-                    result = self._synthesize_openai_compatible(clean_text, voice)
+                    result = self._synthesize_openai_compatible(spoken_text, voice)
                     if result is not None:
                         backend_used = "openai"
                 except Exception as exc:
                     logger.warning("OpenAI-compatible TTS failed, trying local fallback: %s", exc)
             else:
-                result = self._synthesize_gemini(clean_text, voice)
+                result = self._synthesize_gemini(spoken_text, voice)
                 if result is not None:
                     backend_used = "gemini"
 
@@ -457,7 +556,7 @@ class PitRadioService:
                 fallback_voice = resolve_voice_name(
                     "local_piper", st.tts_voice_gender, "", lang=eff_lang
                 )
-                result = self._synthesize_local_piper(clean_text, fallback_voice)
+                result = self._synthesize_local_piper(spoken_text, fallback_voice)
                 if result is not None:
                     backend_used = "local_piper_fallback"
                     logger.info(
@@ -467,7 +566,7 @@ class PitRadioService:
 
             # Last-resort local Windows SAPI5 fallback
             if result is None:
-                result = self._synthesize_windows_sapi_fallback(clean_text, st.tts_voice_gender, eff_lang)
+                result = self._synthesize_windows_sapi_fallback(spoken_text, st.tts_voice_gender, eff_lang)
                 if result is not None:
                     backend_used = "windows_fallback"
                     logger.info("Pit radio synthesized via local Windows SAPI fallback (with GT3 radio DSP).")
