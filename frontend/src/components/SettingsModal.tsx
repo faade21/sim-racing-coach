@@ -564,7 +564,7 @@ export const SettingsModal: React.FC<Props> = ({
                       </div>
                       <div className="flex flex-wrap gap-1.5">
                         {[
-                          { label: 'llama.cpp Vulkan (gemma3:4b)', url: 'http://127.0.0.1:8080/v1', model: 'gemma3:4b' },
+                          { label: 'llama.cpp Vulkan (gemma3:4b)', url: 'http://127.0.0.1:11435/v1', model: 'gemma3:4b' },
                           { label: 'Ollama (gemma3:4b)', url: 'http://127.0.0.1:11434/v1', model: 'gemma3:4b' },
                           { label: 'LM Studio (1234)', url: 'http://127.0.0.1:1234/v1', model: 'gemma3:4b' },
                         ].map((p) => (

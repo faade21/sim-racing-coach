@@ -35,7 +35,7 @@ services:
   # Option A — Intel iGPU (Arc / Core Ultra) & AMD via Vulkan (recommended):
   #   docker compose --profile local-ai-intel up -d
   #   -> Dashboard Settings -> AI Provider: OpenAI-compatible -> Preset "llama.cpp (gemma3:4b)"
-  #      (Endpoint: http://127.0.0.1:8080/v1, Model: gemma3:4b, no API key needed)
+  #      (Endpoint: http://127.0.0.1:11435/v1, Model: gemma3:4b, no API key needed)
   #
   # Option B — Ollama (CPU or Vulkan iGPU):
   #   docker compose --profile local-ai up -d
@@ -50,7 +50,7 @@ services:
     restart: unless-stopped
     ports:
       # Bound to localhost only (reachable by sim-racing-coach via host networking)
-      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:${LOCAL_LLM_PORT:-11435}:8080"
     devices:
       # Passes Intel Arc / Core Ultra or AMD iGPU (/dev/dri) for Vulkan acceleration
       - /dev/dri:/dev/dri
