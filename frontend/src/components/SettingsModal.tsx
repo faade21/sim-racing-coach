@@ -714,7 +714,16 @@ export const SettingsModal: React.FC<Props> = ({
                       key={opt.id}
                       type="button"
                       onClick={() => {
-                        setCfg({ ...cfg, language: opt.id })
+                        setCfg({
+                          ...cfg,
+                          language: opt.id,
+                          tts_voice_name: defaultVoiceFor(
+                            cfg.tts_provider,
+                            cfg.tts_voice_gender,
+                            opt.id,
+                            cfg.tts_voice_name
+                          ),
+                        })
                         setLang(opt.id)
                       }}
                       className={`p-2.5 rounded-lg border text-left transition ${

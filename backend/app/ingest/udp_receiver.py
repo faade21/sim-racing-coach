@@ -472,7 +472,9 @@ class TelemetryUDPReceiver:
         fps = round(len(recent) / 2.0, 1) if connected else 0.0
         f = self._last_frame if connected else None
         ai_st = settings.get_ai_settings()
-        voice = resolve_voice_name(ai_st.tts_provider, ai_st.tts_voice_gender, ai_st.tts_voice_name)
+        voice = resolve_voice_name(
+            ai_st.tts_provider, ai_st.tts_voice_gender, ai_st.tts_voice_name, lang=ai_st.language
+        )
         live_track, live_car = self._resolve_live_labels(f)
         return LiveStatus(
             simhub_connected=connected,
