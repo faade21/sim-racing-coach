@@ -407,8 +407,24 @@ class Settings(BaseSettings):
 
     def has_valid_ai_key(self) -> bool:
         st = self.get_ai_settings()
-        if st.ai_provider == "openai_compatible" and st.ai_base_url.startswith(("http://localhost", "http://127.0.0.1")):
-            return True  # Local OpenAI-compatible server (e.g. Ollama / LM Studio) may not need a key
+        if st.ai_provider == "openai_compatible":
+            base = st.ai_base_url.strip().lower()
+            if base.startswith(("http://", "https://")):
+                from urllib.parse import urlparse
+
+                host = (urlparse(base).hostname or "").lower()
+                if (
+                    host in ("localhost", "127.0.0.1", "::1", "ollama", "llama-cpp")
+                    or host.startswith(("10.", "192.168."))
+                    or (
+                        host.startswith("172.")
+                        and len(host.split(".")) >= 2
+                        and host.split(".")[1].isdigit()
+                        and 16 <= int(host.split(".")[1]) <= 31
+                    )
+                    or host.endswith((".local", ".internal", ".lan", ".home"))
+                ):
+                    return True  # Local/LAN OpenAI-compatible server (Ollama / llama.cpp / LM Studio) needs no key
         return bool(st.ai_api_key.strip() and st.ai_api_key.strip() != "your_gemini_api_key_here")
 
 

@@ -27,3 +27,62 @@ services:
     volumes:
       # Persistent storage for coach.db, laps/, car_images/, audio/, auth & GT7 settings
       - ./data:/app/data
+
+  # ---------------------------------------------------------------------------
+  # OPTIONAL Local LLM Containers (opt-in via Docker Compose profiles!)
+  # Standard `docker compose up -d` starts ONLY sim-racing-coach above.
+  #
+  # Option A — Intel iGPU (Arc / Core Ultra) & AMD via Vulkan (recommended):
+  #   docker compose --profile local-ai-intel up -d
+  #   -> Dashboard Settings -> AI Provider: OpenAI-compatible -> Preset "llama.cpp (gemma3:4b)"
+  #      (Endpoint: http://127.0.0.1:8080/v1, Model: gemma3:4b, no API key needed)
+  #
+  # Option B — Ollama (CPU or Vulkan iGPU):
+  #   docker compose --profile local-ai up -d
+  #   docker exec -it sim-racing-coach-ollama ollama pull gemma3:4b
+  #   -> Dashboard Settings -> AI Provider: OpenAI-compatible -> Preset "Ollama (gemma3:4b)"
+  #      (Endpoint: http://127.0.0.1:11434/v1, Model: gemma3:4b, no API key needed)
+  # ---------------------------------------------------------------------------
+  llama-cpp:
+    image: ghcr.io/ggml-org/llama.cpp:server-vulkan
+    container_name: sim-racing-coach-llm
+    profiles: ["local-ai-intel"]
+    restart: unless-stopped
+    ports:
+      # Bound to localhost only (reachable by sim-racing-coach via host networking)
+      - "127.0.0.1:8080:8080"
+    devices:
+      # Passes Intel Arc / Core Ultra or AMD iGPU (/dev/dri) for Vulkan acceleration
+      - /dev/dri:/dev/dri
+    volumes:
+      - ./data/models/llm:/root/.cache/llama.cpp
+    command:
+      - --host
+      - "0.0.0.0"
+      - --port
+      - "8080"
+      - -hf
+      - ggml-org/gemma-3-4b-it-GGUF:Q4_K_M
+      - --alias
+      - gemma3:4b
+      - -c
+      - "8192"
+      - -ngl
+      - "99"
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: sim-racing-coach-ollama
+    profiles: ["local-ai"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    environment:
+      # Automatically release model RAM after 5 min of inactivity
+      - OLLAMA_KEEP_ALIVE=5m
+      - OLLAMA_VULKAN=1
+    # Uncomment for Intel/AMD iGPU passthrough:
+    # devices:
+    #   - /dev/dri:/dev/dri
+    volumes:
+      - ./data/models/ollama:/root/.ollama

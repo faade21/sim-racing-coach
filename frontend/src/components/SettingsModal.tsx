@@ -43,7 +43,7 @@ const EXPERT_MODE_KEY = 'simcoach_expert_settings_v1'
 const MIN_PASSWORD_LEN = 5
 
 const GEMINI_LLM_PRESETS = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']
-const OPENAI_LLM_PRESETS = ['gpt-4o-mini', 'gpt-4.1-mini']
+const OPENAI_LLM_PRESETS = ['gemma3:4b', 'qwen2.5:7b', 'gpt-4o-mini', 'gpt-4.1-mini']
 const GEMINI_TTS_PRESETS = ['gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview', 'gemini-2.5-flash-preview-tts']
 const OPENAI_TTS_PRESETS = ['tts-1', 'gpt-4o-mini-tts']
 const IMAGE_MODEL_PRESETS = ['gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'imagen-3.0-generate-002']
@@ -555,6 +555,35 @@ export const SettingsModal: React.FC<Props> = ({
                       <span className="text-[10px] text-slate-500">
                         {tr('Modell/Endpunkt im Expertenmodus anpassbar', 'Customize model/endpoint in Expert Mode')}
                       </span>
+                    </div>
+                  )}
+                  {cfg.ai_provider === 'openai_compatible' && (
+                    <div className="mt-2 px-3 py-2 rounded-lg bg-carbon-950 border border-carbon-800 space-y-1.5">
+                      <div className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                        {tr('Lokale KI-Server Presets (kein API-Key nötig)', 'Local AI Server Presets (no API key required)')}
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {[
+                          { label: 'llama.cpp Vulkan (gemma3:4b)', url: 'http://127.0.0.1:8080/v1', model: 'gemma3:4b' },
+                          { label: 'Ollama (gemma3:4b)', url: 'http://127.0.0.1:11434/v1', model: 'gemma3:4b' },
+                          { label: 'LM Studio (1234)', url: 'http://127.0.0.1:1234/v1', model: 'gemma3:4b' },
+                        ].map((p) => (
+                          <button
+                            key={p.label}
+                            type="button"
+                            onClick={() =>
+                              setCfg({
+                                ...cfg,
+                                ai_base_url: p.url,
+                                ai_model: p.model,
+                              })
+                            }
+                            className="px-2.5 py-1 rounded-md bg-carbon-800 border border-carbon-600 text-[11px] text-slate-200 hover:border-cyan-400/70 transition"
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
