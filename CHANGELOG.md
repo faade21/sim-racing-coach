@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Guided Windows Installer (`install_simhub_plugin.bat` / `simhub-plugin/install_wizard.ps1`):** Added an interactive Windows setup wizard supporting both **Remote / Docker Server** mode (with `/api/health` reachability check and automatic SimHub plugin configuration) and **Local Windows** mode (automatically installing Python 3.12 and Node.js LTS via `winget` if missing, creating `backend\.venv`, installing `requirements.txt`, building `frontend\dist`, compiling/installing the SimHub DLL, and pre-configuring the local `ProjectRoot` in SimHub), plus automatic detection of running SimHub instances before copying the DLL.
+
+### Fixed
+- **Remove Hardcoded Local Path Default in SimHub Plugin:** Cleared the personal default `ProjectRoot` in `CoachPluginSettings.cs`, defaulted fresh plugin installations to `UseRemoteServer = true`, and added a clear error message in `BackendProcessManager.cs` when `ProjectRoot` is empty in local mode.
+
 ### Security
 - **API, Auth & Media Hardening:** Disabled CORS credentials with configurable `CORS_ALLOW_ORIGINS`, restricted query-string `?token=` authentication to WebSockets, protected `/api/audio/{filename}`, `/api/cars/image/{slug}`, and `/api/simhub/game-logo/{game}` with `require_read_access` (using authenticated `fetch()` + Blob URLs in the dashboard), raised minimum password length for new/changed passwords to 10 characters, added sliding-window login rate limiting (`HTTP 429`), rejected newline injection in `/api/settings/gemini-key`, and enforced `0600` POSIX permissions on `.env`, `auth.json`, `auth_sessions.json`, and `ai_settings.json`.
 - **SSRF & API-Key Protection:** Validated `ai_base_url` and `tts_base_url` to allow only `http://`/`https://` while blocking link-local and cloud metadata targets (`169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`) — keeping local/LAN Ollama and llama.cpp hosts allowed — and cleared stored API keys automatically on host changes.

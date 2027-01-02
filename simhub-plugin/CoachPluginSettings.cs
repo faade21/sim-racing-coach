@@ -4,8 +4,8 @@ namespace SimRacingCoach.SimHubPlugin
 {
     public class CoachPluginSettings
     {
-        public string ProjectRoot = @"c:\Users\faade\Projekte\sim racing coach";
-        public bool UseRemoteServer = false;
+        public string ProjectRoot = "";
+        public bool UseRemoteServer = true;
         public string RemoteHost = "127.0.0.1";
         public int BackendPort = 8000;
         public int TelemetryUdpPort = 20777;

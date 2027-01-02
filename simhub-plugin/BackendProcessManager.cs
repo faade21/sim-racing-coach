@@ -226,6 +226,12 @@ namespace SimRacingCoach.SimHubPlugin
                 }
 
                 string root = (settings.ProjectRoot ?? string.Empty).Trim().Trim('"');
+                if (string.IsNullOrWhiteSpace(root))
+                {
+                    _lastError = "Kein lokaler Projektordner konfiguriert. Bitte Projektordner waehlen oder auf Remote/Docker-Server umschalten.";
+                    AppendLog("[FEHLER] " + _lastError);
+                    return false;
+                }
                 string backendDir = Path.Combine(root, "backend");
                 string pythonwExe = Path.Combine(backendDir, @".venv\Scripts\pythonw.exe");
                 string pythonExe = File.Exists(pythonwExe)
