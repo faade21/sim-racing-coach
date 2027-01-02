@@ -22,16 +22,16 @@ def test_first_run_setup_wizard_flow_validation_and_lockdown(tmp_path: Path, mon
         assert me0["setup_required"] is True
         assert me0["setup_completed"] is False
 
-        # 2. Validation rejects short username (<2), short password (<5), and missing GT7 IP
+        # 2. Validation rejects short username (<2), short password (<10), and missing GT7 IP
         r_short_user = client.post(
             "/api/auth/first-setup",
-            json={"username": "A", "password": "secret123", "auth_enabled": True},
+            json={"username": "A", "password": "secret12345", "auth_enabled": True},
         )
         assert r_short_user.status_code == 400
 
         r_short_pw = client.post(
             "/api/auth/first-setup",
-            json={"username": "Christian", "password": "1234", "auth_enabled": True},
+            json={"username": "Christian", "password": "123456789", "auth_enabled": True},
         )
         assert r_short_pw.status_code == 400
 
@@ -39,7 +39,7 @@ def test_first_run_setup_wizard_flow_validation_and_lockdown(tmp_path: Path, mon
             "/api/auth/first-setup",
             json={
                 "username": "Christian",
-                "password": "secret123",
+                "password": "secret12345",
                 "auth_enabled": True,
                 "installation_variant": "docker",
                 "gt7_udp_enabled": True,
@@ -53,7 +53,7 @@ def test_first_run_setup_wizard_flow_validation_and_lockdown(tmp_path: Path, mon
             "/api/auth/first-setup",
             json={
                 "username": "Christian",
-                "password": "secret123",
+                "password": "secret12345",
                 "auth_enabled": True,
                 "allow_public_spectator": True,
                 "language": "de",
@@ -98,7 +98,7 @@ def test_first_run_setup_wizard_flow_validation_and_lockdown(tmp_path: Path, mon
         # 6. Anonymous client CANNOT re-run first-setup once completed!
         r_anon = client.post(
             "/api/auth/first-setup",
-            json={"username": "attacker", "password": "hacked123", "auth_enabled": True},
+            json={"username": "attacker", "password": "hacked12345", "auth_enabled": True},
         )
         assert r_anon.status_code == 403
 

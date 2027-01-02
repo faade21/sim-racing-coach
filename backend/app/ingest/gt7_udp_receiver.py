@@ -119,12 +119,17 @@ def encrypt_gt7_packet_for_test(plain: bytes, packet_type: str = "A", iv1: int =
     return bytes(enc)
 
 
+GT7_MIN_PACKET_BYTES = 296
+GT7_MAX_RELAY_BYTES = 344
+GT7_MAX_PACKET_BYTES = 512
+
+
 def decrypt_gt7_packet(raw: bytes, preferred_type: str = "A") -> Optional[bytes]:
     """
     Decrypts an incoming GT7 UDP packet (296B 'A', 316B 'B', or 344B '~').
     Tries the expected XOR mask first and falls back to the other masks automatically.
     """
-    if len(raw) < 296:
+    if len(raw) < GT7_MIN_PACKET_BYTES or len(raw) > GT7_MAX_PACKET_BYTES:
         return None
     iv1 = struct.unpack_from("<I", raw, 0x40)[0]
 
@@ -441,6 +446,8 @@ class GT7NativeUDPReceiver:
                 await asyncio.sleep(2.0)
 
     def handle_raw_datagram(self, data: bytes, addr: tuple[str, int] = ("", 0)) -> None:
+        if len(data) > GT7_MAX_PACKET_BYTES:
+            return
         now = time.monotonic()
         self._last_packet_mono = now
         self._last_packet_size = len(data)
@@ -449,8 +456,13 @@ class GT7NativeUDPReceiver:
         if addr and addr[0]:
             self._last_sender_ip = addr[0]
 
-        # 1. ZERO-COPY 1:1 UDP RELAY (before decryption — completely unmodified wire packet!)
-        if self._cfg.forward_enabled and self._cfg.forward_host.strip() and self._cfg.forward_port > 0:
+        # 1. ZERO-COPY 1:1 UDP RELAY (before decryption — only for valid GT7 packet sizes 296..344B)
+        if (
+            GT7_MIN_PACKET_BYTES <= len(data) <= GT7_MAX_RELAY_BYTES
+            and self._cfg.forward_enabled
+            and self._cfg.forward_host.strip()
+            and self._cfg.forward_port > 0
+        ):
             # Safety guard: never forward into our own listen port on loopback!
             fwd_host = self._cfg.forward_host.strip()
             fwd_port = int(self._cfg.forward_port)

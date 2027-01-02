@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Literal, Optional
+from urllib.parse import urlparse
 
 from pydantic import BaseModel
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -11,6 +14,76 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 logger = logging.getLogger(__name__)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
+_BLOCKED_METADATA_HOSTS = frozenset(
+    {
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata",
+        "169.254.169.254",
+    }
+)
+
+
+def chmod_private(path: Path) -> None:
+    """Restrict file permissions to owner read/write (0600) on POSIX systems."""
+    if os.name != "posix":
+        return
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def normalize_url_origin(url: str) -> str:
+    """Returns normalized 'scheme://host:port' origin for comparing service base URLs."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if not scheme or not host:
+        return ""
+    port = parsed.port or (443 if scheme == "https" else 80 if scheme == "http" else None)
+    return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+
+
+def validate_service_base_url(url: str, *, field_name: str = "base_url") -> str:
+    """
+    Validates user-configured AI/TTS service base URLs against SSRF:
+    - Allows empty string (uses provider default endpoint).
+    - Requires http:// or https:// scheme and a non-empty hostname.
+    - Blocks link-local / cloud metadata addresses (169.254.0.0/16, fe80::/10, 0.0.0.0, ::, metadata.google.internal).
+    - Explicitly allows localhost and private LAN hosts for Ollama / LM Studio / llama.cpp.
+    """
+    cleaned = (url or "").strip()
+    if not cleaned:
+        return ""
+    if "\r" in cleaned or "\n" in cleaned:
+        raise ValueError(f"Ungültige {field_name}: Zeilenumbrüche sind nicht erlaubt.")
+
+    parsed = urlparse(cleaned)
+    scheme = (parsed.scheme or "").lower()
+    if scheme not in ("http", "https"):
+        raise ValueError(f"Ungültige {field_name}: Nur http:// und https:// sind erlaubt.")
+
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError(f"Ungültige {field_name}: Hostname fehlt.")
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise ValueError(f"Ungültige {field_name}: Host '{host}' ist nicht zulässig.")
+
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+
+    if ip is not None:
+        if ip.is_link_local or ip.is_unspecified or ip.is_multicast:
+            raise ValueError(f"Ungültige {field_name}: IP-Adresse '{host}' ist nicht zulässig.")
+
+    return cleaned.rstrip("/")
 
 
 class AISettingsState(BaseModel):
@@ -334,10 +407,36 @@ class Settings(BaseSettings):
 
         clear_tts_key = bool(updates.pop("clear_tts_api_key", False))
 
+        # Validate custom base URLs against SSRF (scheme + link-local/metadata block)
+        if "ai_base_url" in updates:
+            updates["ai_base_url"] = validate_service_base_url(
+                updates["ai_base_url"], field_name="ai_base_url"
+            )
+        if "tts_base_url" in updates:
+            updates["tts_base_url"] = validate_service_base_url(
+                updates["tts_base_url"], field_name="tts_base_url"
+            )
+
+        ai_key_supplied = bool((updates.get("ai_api_key") or "").strip())
+        tts_key_supplied = bool((updates.get("tts_api_key") or "").strip())
+
         # Avoid overwriting saved API keys when user leaves password field empty
         for key_field in ("ai_api_key", "tts_api_key"):
             if key_field in updates and updates[key_field].strip() == "":
                 updates.pop(key_field)
+
+        # Prevent silent API-key exfiltration when switching base_url to a different host
+        if "ai_base_url" in updates and not ai_key_supplied:
+            old_origin = normalize_url_origin(current.get("ai_base_url", ""))
+            new_origin = normalize_url_origin(updates["ai_base_url"])
+            if new_origin != old_origin and new_origin:
+                current["ai_api_key"] = ""
+
+        if "tts_base_url" in updates and not tts_key_supplied:
+            old_tts_origin = normalize_url_origin(current.get("tts_base_url", ""))
+            new_tts_origin = normalize_url_origin(updates["tts_base_url"])
+            if new_tts_origin != old_tts_origin and new_tts_origin:
+                current["tts_api_key"] = ""
 
         if clear_tts_key and "tts_api_key" not in updates:
             updates["tts_api_key"] = ""
@@ -370,6 +469,7 @@ class Settings(BaseSettings):
             json.dumps(new_state.model_dump(), indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        chmod_private(self.ai_settings_path)
         return new_state
 
     def get_public_ai_settings(self) -> AISettingsPublic:

@@ -225,11 +225,13 @@ class GeminiCoachService:
         if not api_key or api_key == "your_gemini_api_key_here":
             return None
         try:
+            from app.config import validate_service_base_url
             from google import genai
 
             http_opts: dict[str, str] = {"api_version": st.ai_api_version or "v1beta"}
-            if st.ai_base_url.strip():
-                http_opts["base_url"] = st.ai_base_url.strip().rstrip("/")
+            safe_base = validate_service_base_url(st.ai_base_url, field_name="ai_base_url")
+            if safe_base:
+                http_opts["base_url"] = safe_base
             return genai.Client(api_key=api_key, http_options=http_opts)
         except Exception as exc:
             logger.warning("Could not initialize google-genai client: %s", exc)
@@ -242,7 +244,10 @@ class GeminiCoachService:
         user_content: str,
         json_mode: bool = False,
     ) -> tuple[str, str]:
-        base = (st.ai_base_url.strip() or "https://api.openai.com/v1").rstrip("/")
+        from app.config import validate_service_base_url
+
+        safe_base = validate_service_base_url(st.ai_base_url, field_name="ai_base_url")
+        base = safe_base or "https://api.openai.com/v1"
         url = base if base.endswith("/chat/completions") else f"{base}/chat/completions"
         headers = {"Content-Type": "application/json"}
         if st.ai_api_key.strip():

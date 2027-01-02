@@ -36,6 +36,7 @@ from app.config import (
     AISettingsUpdate,
     GT7UDPSettingsUpdate,
     PROJECT_ROOT,
+    chmod_private,
     resolve_voice_name,
     settings,
 )
@@ -383,8 +384,9 @@ def build_api_router(
         }
 
     @router.get("/simhub/game-logo/{game}")
-    def get_simhub_game_logo(game: str) -> FileResponse:
+    def get_simhub_game_logo(game: str, request: Request) -> FileResponse:
         """Serves locally installed SimHub game banners via strict 4-game whitelist (no logos committed to Git)."""
+        auth.require_read_access(request)
         key = re.sub(r"[^a-z0-9]", "", (game or "").lower())
         logo_candidates: dict[str, tuple[str, ...]] = {
             "assettocorsacompetizione": ("805550.jpg", "AssettoCorsaCompetizione.jpg", "AssettoCorsaCompetizione.png"),
@@ -446,8 +448,9 @@ def build_api_router(
         return auth.get_me(request)
 
     @router.post("/auth/login")
-    def auth_login(req: LoginRequest) -> dict:
-        return auth.login(req.username, req.password)
+    def auth_login(req: LoginRequest, request: Request) -> dict:
+        client_ip = request.client.host if request.client else ""
+        return auth.login(req.username, req.password, client_ip=client_ip)
 
     @router.post("/auth/logout")
     def auth_logout(request: Request) -> dict:
@@ -645,7 +648,10 @@ def build_api_router(
     @router.put("/settings/ai", response_model=AISettingsPublic)
     async def update_ai_settings(req: AISettingsUpdate, request: Request) -> AISettingsPublic:
         auth.require_driver(request)
-        updated = settings.update_ai_settings(req)
+        try:
+            updated = settings.update_ai_settings(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         receiver.radio_enabled = updated.pit_radio_enabled
         if updated.tts_provider == "local_piper" and radio.piper.is_available():
             voice = resolve_voice_name(
@@ -734,6 +740,8 @@ def build_api_router(
     @router.post("/settings/gemini-key")
     def update_gemini_key(req: ApiKeyUpdateRequest, request: Request) -> dict:
         auth.require_driver(request)
+        if "\n" in req.gemini_api_key or "\r" in req.gemini_api_key:
+            raise HTTPException(status_code=400, detail="Ungültiger API-Key (Zeilenumbrüche nicht erlaubt).")
         key = req.gemini_api_key.strip()
         if not key:
             raise HTTPException(status_code=400, detail="API-Key darf nicht leer sein.")
@@ -753,6 +761,7 @@ def build_api_router(
         if not updated:
             lines.append(f"GEMINI_API_KEY={key}")
         env_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        chmod_private(env_path)
         return {"gemini_configured": True}
 
     @router.get("/sessions/drivers")
@@ -1243,7 +1252,8 @@ def build_api_router(
         return ChatResponse(answer=answer, model_used=model_used)
 
     @router.get("/audio/{filename}")
-    def get_audio_file(filename: str) -> FileResponse:
+    def get_audio_file(filename: str, request: Request) -> FileResponse:
+        auth.require_read_access(request)
         safe_name = Path(filename).name
         target = settings.audio_dir / safe_name
         if not target.exists():
@@ -1266,7 +1276,8 @@ def build_api_router(
         )
 
     @router.get("/cars/image/{slug}")
-    def get_car_image(slug: str) -> FileResponse:
+    def get_car_image(slug: str, request: Request) -> FileResponse:
+        auth.require_read_access(request)
         path = garage.get_cached_image_path(slug)
         if not path:
             raise HTTPException(status_code=404, detail="Fahrzeugbild nicht im Cache.")

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import pkg from '../../package.json'
 import { api } from '../api'
+import { AuthAudio } from './AuthMedia'
 import { useI18n, type Language } from '../i18n'
 import type {
   AISettingsPublic,
@@ -1336,7 +1337,7 @@ export const SettingsModal: React.FC<Props> = ({
                   )}
                 </div>
                 {radioTestResult?.audio_url && (
-                  <audio ref={audioRef} controls src={radioTestResult.audio_url} className="w-full h-8" />
+                  <AuthAudio ref={audioRef} controls src={radioTestResult.audio_url} className="w-full h-8" />
                 )}
               </div>
             </>

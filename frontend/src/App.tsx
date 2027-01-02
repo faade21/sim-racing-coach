@@ -39,9 +39,10 @@ import {
   X,
 } from 'lucide-react'
 import pkg from '../package.json'
-import { api, formatDelta, formatLapTime, makeCarSlug } from './api'
+import { api, formatDelta, formatLapTime, makeCarSlug, resolveAuthorizedMediaUrl } from './api'
 import { useI18n, type Language } from './i18n'
 import { useScreenWakeLock } from './hooks/useScreenWakeLock'
+import { AuthImg } from './components/AuthMedia'
 import { CoachPanel } from './components/CoachPanel'
 import { ButtonBoardView } from './components/ButtonBoardView'
 import { CornerTable } from './components/CornerTable'
@@ -485,10 +486,16 @@ export default function App() {
     radioQueueRef.current.sort((a, b) => a.priority - b.priority || a.seq - b.seq)
     const next = radioQueueRef.current.shift()!
     playingRadioRef.current = next
-    el.src = next.audio_url
-    el.currentTime = 0
-    el.play().catch(() => {
-      playingRadioRef.current = null
+    resolveAuthorizedMediaUrl(next.audio_url).then((src) => {
+      if (!src || playingRadioRef.current !== next) {
+        if (playingRadioRef.current === next) playingRadioRef.current = null
+        return
+      }
+      el.src = src
+      el.currentTime = 0
+      el.play().catch(() => {
+        playingRadioRef.current = null
+      })
     })
   }, [])
 
@@ -1979,7 +1986,7 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
                       <div className="relative bg-carbon-950 border border-carbon-800 rounded-xl overflow-hidden min-h-[92px] flex flex-col justify-end">
                         {activeCarImgUrl ? (
                           <>
-                            <img
+                            <AuthImg
                               src={activeCarImgUrl}
                               alt={comparison.session.car_model}
                               className="absolute inset-0 w-full h-full object-cover"
@@ -2483,7 +2490,7 @@ function formatDriverInitials(name: string, allDrivers: string[] = []): string {
                     <div className="relative bg-carbon-950 border border-carbon-800 rounded-lg overflow-hidden min-h-[96px] group flex flex-col justify-end">
                       {activeCarImgUrl ? (
                         <>
-                          <img
+                          <AuthImg
                             src={activeCarImgUrl}
                             alt={comparison.session.car_model}
                             className="absolute inset-0 w-full h-full object-cover"

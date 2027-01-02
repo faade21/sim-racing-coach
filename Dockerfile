@@ -37,9 +37,13 @@ ENV APP_BUILD_NUMBER=${APP_BUILD_NUMBER} \
     APP_BUILD_TIME=${APP_BUILD_TIME}
 
 # Persistent runtime data volume (SQLite DB, Parquet laps, settings, car garage, audio)
-RUN mkdir -p /app/data
+RUN groupadd --gid 1000 appuser \
+    && useradd --uid 1000 --gid 1000 --shell /usr/sbin/nologin --create-home appuser \
+    && mkdir -p /app/data \
+    && chown -R appuser:appuser /app/data
 VOLUME ["/app/data"]
 
+USER appuser
 WORKDIR /app/backend
 
 EXPOSE 8000/tcp

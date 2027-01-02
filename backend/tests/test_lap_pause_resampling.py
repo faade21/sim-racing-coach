@@ -276,12 +276,12 @@ def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path
                 "auth_enabled": True,
                 "allow_public_spectator": True,
                 "driver_username": "driver",
-                "driver_password": "secret",
+                "driver_password": "secret-password-1",
             },
         )
         assert r_cfg.status_code == 200
 
-        r_login = client.post("/api/auth/login", json={"username": "driver", "password": "secret"})
+        r_login = client.post("/api/auth/login", json={"username": "driver", "password": "secret-password-1"})
         assert r_login.status_code == 200
         token = r_login.json()["token"]
         headers = {"Authorization": f"Bearer {token}"}
@@ -289,7 +289,7 @@ def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path
         assert (
             client.post(
                 "/api/auth/users",
-                json={"username": "spotter", "password": "pw234", "role": "spectator"},
+                json={"username": "spotter", "password": "spotter-pass-2", "role": "spectator"},
                 headers=headers,
             ).status_code
             == 200
@@ -338,8 +338,8 @@ def test_rename_user_migrates_sessions_and_preserves_active_login_token(tmp_path
         assert sess2 is not None and sess2.driver_label == "christian"
 
         # Old login fails, new login works with unchanged password
-        assert client.post("/api/auth/login", json={"username": "driver", "password": "secret"}).status_code == 401
-        assert client.post("/api/auth/login", json={"username": "christian", "password": "secret"}).status_code == 200
+        assert client.post("/api/auth/login", json={"username": "driver", "password": "secret-password-1"}).status_code == 401
+        assert client.post("/api/auth/login", json={"username": "christian", "password": "secret-password-1"}).status_code == 200
 
 
 def test_gt7_rolling_start_and_pre_race_resets_always_start_at_lap_1(tmp_path: Path, monkeypatch):

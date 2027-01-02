@@ -20,6 +20,69 @@ import type {
 } from './types'
 
 const TOKEN_STORAGE_KEY = 'simcoach_auth_token_v1'
+const _mediaBlobCache = new Map<string, string>()
+const _mediaInflight = new Map<string, Promise<string>>()
+const MAX_MEDIA_CACHE_ENTRIES = 64
+
+export function clearAuthorizedMediaCache(): void {
+  for (const blobUrl of _mediaBlobCache.values()) {
+    try {
+      URL.revokeObjectURL(blobUrl)
+    } catch {
+      // ignore
+    }
+  }
+  _mediaBlobCache.clear()
+  _mediaInflight.clear()
+}
+
+export async function resolveAuthorizedMediaUrl(url: string | null | undefined): Promise<string> {
+  if (!url) return ''
+  const token = getAuthToken()
+  if (!token || !url.startsWith('/api/')) {
+    return url
+  }
+  const cacheKey = `${token.slice(0, 12)}:${url}`
+  const cached = _mediaBlobCache.get(cacheKey)
+  if (cached) return cached
+
+  const pending = _mediaInflight.get(cacheKey)
+  if (pending) return pending
+
+  const p = (async () => {
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      if (!res.ok) return ''
+      const blob = await res.blob()
+      const objectUrl = URL.createObjectURL(blob)
+      if (_mediaBlobCache.size >= MAX_MEDIA_CACHE_ENTRIES) {
+        const oldestKey = _mediaBlobCache.keys().next().value
+        if (oldestKey) {
+          const oldestVal = _mediaBlobCache.get(oldestKey)
+          _mediaBlobCache.delete(oldestKey)
+          if (oldestVal) {
+            try {
+              URL.revokeObjectURL(oldestVal)
+            } catch {
+              // ignore
+            }
+          }
+        }
+      }
+      _mediaBlobCache.set(cacheKey, objectUrl)
+      return objectUrl
+    } catch {
+      return ''
+    } finally {
+      _mediaInflight.delete(cacheKey)
+    }
+  })()
+
+  _mediaInflight.set(cacheKey, p)
+  return p
+}
 
 export function getAuthToken(): string {
   try {
@@ -30,6 +93,7 @@ export function getAuthToken(): string {
 }
 
 export function setAuthToken(token: string): void {
+  clearAuthorizedMediaCache()
   try {
     if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token)
     else localStorage.removeItem(TOKEN_STORAGE_KEY)

@@ -11,12 +11,15 @@ from typing import Literal, Optional
 from fastapi import HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.config import settings
+from app.config import chmod_private, settings
 
 
 RoleType = Literal["driver", "spectator", "anonymous"]
 InstallVariantType = Literal["local", "docker"]
-MIN_PASSWORD_LEN = 5
+MIN_PASSWORD_LEN = 10
+LOGIN_RATE_WINDOW_S = 300.0
+LOGIN_MAX_ATTEMPTS_PER_ACCOUNT = 10
+LOGIN_MAX_ATTEMPTS_PER_IP = 25
 
 
 class StoredUser(BaseModel):
@@ -117,6 +120,9 @@ class AuthManager:
         self._sessions: dict[str, tuple[str, Literal["driver", "spectator"], float]] = {}
         self._sessions_loaded: bool = False
         self._active_driver_key: str = ""
+        # In-memory sliding-window failed login tracking
+        self._failed_by_account: dict[tuple[str, str], list[float]] = {}
+        self._failed_by_ip: dict[str, list[float]] = {}
 
     @property
     def _path(self) -> Path:
@@ -162,6 +168,7 @@ class AuthManager:
                 json.dumps(payload, indent=2, ensure_ascii=False),
                 encoding="utf-8",
             )
+            chmod_private(self._sessions_path)
         except Exception:
             pass
 
@@ -182,12 +189,15 @@ class AuthManager:
         st = self._load()
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._path.write_text(json.dumps(st.model_dump(), indent=2, ensure_ascii=False), encoding="utf-8")
+        chmod_private(self._path)
 
     def reset_cache(self) -> None:
         self._state = None
         self._sessions.clear()
         self._sessions_loaded = False
         self._active_driver_key = ""
+        self._failed_by_account.clear()
+        self._failed_by_ip.clear()
 
     def get_authenticated_username(self, request: Request) -> str:
         """Returns the real logged-in username when auth is enabled and user is signed in, else ''."""
@@ -258,7 +268,7 @@ class AuthManager:
         auth_header = request.headers.get("Authorization", "")
         if auth_header.lower().startswith("bearer "):
             return auth_header[7:].strip()
-        return request.query_params.get("token", "").strip()
+        return ""
 
     def resolve_identity(self, request: Request) -> tuple[bool, str, RoleType]:
         st = self._load()
@@ -360,15 +370,55 @@ class AuthManager:
             self._save_sessions()
         return False
 
-    def login(self, username: str, password: str) -> dict:
+    def _prune_attempts(self, timestamps: list[float], now: float) -> list[float]:
+        cutoff = now - LOGIN_RATE_WINDOW_S
+        return [t for t in timestamps if t >= cutoff]
+
+    def _check_login_rate_limit(self, client_ip: str, account_key: str) -> None:
+        now = time.monotonic()
+        ip_key = (client_ip or "unknown").strip() or "unknown"
+        acct_pair = (ip_key, account_key)
+
+        ip_hits = self._prune_attempts(self._failed_by_ip.get(ip_key, []), now)
+        if ip_hits:
+            self._failed_by_ip[ip_key] = ip_hits
+        else:
+            self._failed_by_ip.pop(ip_key, None)
+
+        acct_hits = self._prune_attempts(self._failed_by_account.get(acct_pair, []), now)
+        if acct_hits:
+            self._failed_by_account[acct_pair] = acct_hits
+        else:
+            self._failed_by_account.pop(acct_pair, None)
+
+        if len(acct_hits) >= LOGIN_MAX_ATTEMPTS_PER_ACCOUNT or len(ip_hits) >= LOGIN_MAX_ATTEMPTS_PER_IP:
+            raise HTTPException(
+                status_code=429,
+                detail="Zu viele fehlgeschlagene Anmeldeversuche. Bitte in einigen Minuten erneut versuchen.",
+            )
+
+    def _record_login_failure(self, client_ip: str, account_key: str) -> None:
+        now = time.monotonic()
+        ip_key = (client_ip or "unknown").strip() or "unknown"
+        acct_pair = (ip_key, account_key)
+        self._failed_by_ip.setdefault(ip_key, []).append(now)
+        self._failed_by_account.setdefault(acct_pair, []).append(now)
+
+    def login(self, username: str, password: str, client_ip: str = "") -> dict:
         st = self._load()
         key = username.strip().lower()
+        self._check_login_rate_limit(client_ip, key)
         user = st.users.get(key)
         if not user:
+            self._record_login_failure(client_ip, key)
             raise HTTPException(status_code=401, detail="Ungültiger Benutzername oder Passwort.")
         expected = _hash_password(password, user.salt)
         if not hmac.compare_digest(expected, user.password_hash):
+            self._record_login_failure(client_ip, key)
             raise HTTPException(status_code=401, detail="Ungültiger Benutzername oder Passwort.")
+
+        ip_key = (client_ip or "unknown").strip() or "unknown"
+        self._failed_by_account.pop((ip_key, key), None)
 
         sessions = self._load_sessions()
         token = secrets.token_urlsafe(32)

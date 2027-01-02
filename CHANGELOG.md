@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+- **API, Auth & Media Hardening:** Disabled CORS credentials with configurable `CORS_ALLOW_ORIGINS`, restricted query-string `?token=` authentication to WebSockets, protected `/api/audio/{filename}`, `/api/cars/image/{slug}`, and `/api/simhub/game-logo/{game}` with `require_read_access` (using authenticated `fetch()` + Blob URLs in the dashboard), raised minimum password length for new/changed passwords to 10 characters, added sliding-window login rate limiting (`HTTP 429`), rejected newline injection in `/api/settings/gemini-key`, and enforced `0600` POSIX permissions on `.env`, `auth.json`, `auth_sessions.json`, and `ai_settings.json`.
+- **SSRF & API-Key Protection:** Validated `ai_base_url` and `tts_base_url` to allow only `http://`/`https://` while blocking link-local and cloud metadata targets (`169.254.0.0/16`, `fe80::/10`, `metadata.google.internal`) — keeping local/LAN Ollama and llama.cpp hosts allowed — and cleared stored API keys automatically on host changes.
+- **UDP, Container, CI/CD & Dependency Hardening:** Enforced UDP datagram size limits and strict JSON object / GT7 relay length checks, switched the Docker runtime image to a non-root `appuser` (UID `1000`), moved `pytest` to `backend/requirements-dev.txt`, upgraded `echarts` to `^6.1.0` (`GHSA-fgmj-fm8m-jvvx`), pinned all GitHub Actions workflows to commit SHAs with least-privilege job permissions, escaped `</untrusted_issue_data>` in `ai_issue_triage.py`, passed Windows TTS temp paths via environment variable, and validated hostnames before `Process.Start` in the SimHub plugin.
+
 ---
 
 ## [1.0.0-alpha.4] - 2027-01-02

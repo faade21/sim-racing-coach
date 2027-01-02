@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 from logging.handlers import RotatingFileHandler
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -407,10 +408,12 @@ def create_app(start_udp: bool = True, seed_demo: bool = True) -> FastAPI:
         version=get_app_version(),
         lifespan=lifespan,
     )
+    cors_origins_raw = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
+    cors_origins = [o.strip() for o in cors_origins_raw.split(",") if o.strip()] or ["*"]
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_credentials=True,
+        allow_origins=cors_origins,
+        allow_credentials=False,
         allow_methods=["*"],
         allow_headers=["*"],
     )

@@ -23,6 +23,7 @@ import {
 } from 'lucide-react'
 import { api, formatDelta, formatLapTime, makeCarSlug, shortGameBadge } from '../api'
 import { useI18n } from '../i18n'
+import { AuthImg } from './AuthMedia'
 import type { ImportedReferenceLap, LapSummary, SessionSummary } from '../types'
 import { DateRangeCalendar } from './DateRangeCalendar'
 
@@ -261,7 +262,7 @@ export const SessionSidebar: React.FC<Props> = ({
         >
           <div className="w-12 h-8 rounded-md overflow-hidden bg-carbon-900 border border-carbon-700 shrink-0 flex items-center justify-center">
             {activeCarThumb ? (
-              <img
+              <AuthImg
                 src={activeCarThumb}
                 alt={selectedSession?.car_model || ''}
                 className="w-full h-full object-cover"
@@ -491,7 +492,7 @@ export const SessionSidebar: React.FC<Props> = ({
                     >
                       <div className="w-14 h-9 rounded-md overflow-hidden bg-carbon-950 border border-carbon-700 shrink-0 flex items-center justify-center">
                         {carThumb ? (
-                          <img
+                          <AuthImg
                             src={carThumb}
                             alt={s.car_model}
                             className="w-full h-full object-cover"

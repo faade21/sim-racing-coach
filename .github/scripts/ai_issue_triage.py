@@ -229,6 +229,10 @@ def build_repo_context(
     return "\n\n".join(sections)
 
 
+def _sanitize_untrusted(text: str) -> str:
+    return re.sub(r"</\s*untrusted_issue_data\s*>", "[filtered_closing_tag]", text, flags=re.IGNORECASE)
+
+
 def build_user_prompt(
     *,
     issue_number: str,
@@ -242,20 +246,24 @@ def build_user_prompt(
     if existing_comments:
         formatted = []
         for c in existing_comments[-MAX_EXISTING_COMMENTS:]:
-            author = (c.get("user") or {}).get("login") or "unknown"
-            body = (c.get("body") or "").strip()[:1500]
+            author = _sanitize_untrusted((c.get("user") or {}).get("login") or "unknown")
+            body = _sanitize_untrusted((c.get("body") or "").strip()[:1500])
             if body:
                 formatted.append(f"- @{author}: {body}")
         if formatted:
             comments_block = "\n\nExisting Comments:\n" + "\n".join(formatted)
 
+    safe_labels = _sanitize_untrusted(issue_labels or "(none)")
+    safe_title = _sanitize_untrusted(issue_title)
+    safe_body = _sanitize_untrusted(issue_body or "(empty body)")
+
     return (
         f"{repo_context}\n\n"
         f"<untrusted_issue_data>\n"
         f"Issue #{issue_number}\n"
-        f"Labels: {issue_labels or '(none)'}\n"
-        f"Title: {issue_title}\n\n"
-        f"Body:\n{issue_body or '(empty body)'}"
+        f"Labels: {safe_labels}\n"
+        f"Title: {safe_title}\n\n"
+        f"Body:\n{safe_body}"
         f"{comments_block}\n"
         f"</untrusted_issue_data>"
     )

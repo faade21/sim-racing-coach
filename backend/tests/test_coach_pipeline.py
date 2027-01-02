@@ -691,19 +691,19 @@ def test_multi_driver_endurance_rig_swap_without_stealing(tmp_path: Path, monkey
                 "auth_enabled": True,
                 "allow_public_spectator": True,
                 "driver_username": "Christian",
-                "driver_password": "pw123",
+                "driver_password": "password1234",
             },
         )
-        tok_c = client.post("/api/auth/login", json={"username": "Christian", "password": "pw123"}).json()["token"]
+        tok_c = client.post("/api/auth/login", json={"username": "Christian", "password": "password1234"}).json()["token"]
         hdr_c = {"Authorization": f"Bearer {tok_c}"}
         client.post(
             "/api/auth/users",
-            json={"username": "Alex", "password": "pw234", "role": "driver"},
+            json={"username": "Alex", "password": "password2345", "role": "driver"},
             headers=hdr_c,
         )
 
         # Browser 2 logs in as Alex -> Jonas MUST remain active_rig_driver!
-        tok_a = client.post("/api/auth/login", json={"username": "Alex", "password": "pw234"}).json()["token"]
+        tok_a = client.post("/api/auth/login", json={"username": "Alex", "password": "password2345"}).json()["token"]
         hdr_a = {"Authorization": f"Bearer {tok_a}"}
         assert client.get("/api/auth/me", headers=hdr_a).json()["active_rig_driver"] == "Jonas"
 

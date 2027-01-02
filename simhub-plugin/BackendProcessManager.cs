@@ -363,7 +363,15 @@ namespace SimRacingCoach.SimHubPlugin
             try
             {
                 string cleanHost = string.IsNullOrWhiteSpace(host) ? "127.0.0.1" : host.Trim();
-                Process.Start(new ProcessStartInfo("http://" + cleanHost + ":" + port) { UseShellExecute = true });
+                if (Uri.CheckHostName(cleanHost) == UriHostNameType.Unknown || port < 1 || port > 65535)
+                {
+                    AppendLog("[FEHLER] Ungueltiger Dashboard-Host oder Port: " + cleanHost + ":" + port);
+                    return;
+                }
+                string url = (cleanHost.Contains(":") && !cleanHost.StartsWith("["))
+                    ? "http://[" + cleanHost + "]:" + port
+                    : "http://" + cleanHost + ":" + port;
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             }
             catch (Exception ex)
             {

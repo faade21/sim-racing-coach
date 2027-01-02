@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react'
 import { Bot, PanelRightClose, Radio, RefreshCw, Send, Sparkles, Volume2 } from 'lucide-react'
 import { api } from '../api'
 import { useI18n } from '../i18n'
+import { AuthAudio } from './AuthMedia'
 import type { CoachDebriefResponse, LapComparisonResponse } from '../types'
 
 interface Props {
@@ -308,7 +309,7 @@ export const CoachPanel: React.FC<Props> = ({
               : `"${debrief?.radio_script || 'Loading debrief...'}"`}
           </p>
           {debrief?.audio_url && (
-            <audio
+            <AuthAudio
               ref={audioRef}
               controls
               src={debrief.audio_url}

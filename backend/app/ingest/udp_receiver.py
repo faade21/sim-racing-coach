@@ -166,13 +166,21 @@ class TelemetryUDPReceiver:
         self._wheel_event_message = message
         logger.info("Wheel command #%s [%s]: %s", self._wheel_event_id, kind, message)
 
+    MAX_UDP_DATAGRAM_BYTES = 16384
+
     def handle_datagram(self, data: bytes, addr: Optional[tuple[str, int]] = None) -> None:
+        if len(data) > self.MAX_UDP_DATAGRAM_BYTES:
+            logger.debug("Dropped oversized UDP packet (%d bytes).", len(data))
+            return
         if addr and addr[0] and addr[0] != "0.0.0.0":
             self._simhub_peer_host = addr[0]
         try:
             payload = json.loads(data.decode("utf-8"))
         except Exception as exc:
             logger.debug("Dropped malformed UDP packet: %s", exc)
+            return
+        if not isinstance(payload, dict):
+            logger.debug("Dropped non-object UDP JSON payload: %s", type(payload).__name__)
             return
 
         # Periodic SimHub plugin status heartbeat (enables green Top-Bar, game-switch & Windows-audio in Docker!)

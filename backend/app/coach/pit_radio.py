@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import logging
+import os
 import re
 import sys
 import time
@@ -429,16 +430,19 @@ class PitRadioService:
                 "} "
                 "if ($pick) { $s.SelectVoice($pick.VoiceInfo.Name) }; "
                 "$s.Rate = 1; "
-                f"$s.SetOutputToWaveFile('{str(tmp_path)}'); "
+                "$s.SetOutputToWaveFile($env:SRC_TTS_OUT_PATH); "
                 f"$txt = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String('{b64_text}')); "
                 "$s.Speak($txt); "
                 "$s.Dispose();"
             )
             creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            ps_env = os.environ.copy()
+            ps_env["SRC_TTS_OUT_PATH"] = str(tmp_path)
             proc = subprocess.run(
                 ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_script],
                 capture_output=True,
                 timeout=12,
+                env=ps_env,
                 creationflags=creation_flags,
             )
             if proc.returncode == 0 and tmp_path.exists() and tmp_path.stat().st_size > 100:
@@ -453,11 +457,31 @@ class PitRadioService:
                     pass
         return None
 
+    def _resolve_tts_api_key(self, st, target_base_url: str) -> str:
+        """
+        Returns the API key to send for TTS requests.
+        Only falls back to ai_api_key when no separate TTS base URL points to a different host,
+        preventing accidental key exfiltration to a different TTS origin.
+        """
+        from app.config import normalize_url_origin
+
+        if st.tts_api_key.strip():
+            return st.tts_api_key.strip()
+        if not st.tts_base_url.strip():
+            return st.ai_api_key.strip()
+        if normalize_url_origin(target_base_url) == normalize_url_origin(st.ai_base_url):
+            return st.ai_api_key.strip()
+        return ""
+
     def _synthesize_openai_compatible(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
+        from app.config import validate_service_base_url
+
         st = settings.get_ai_settings()
-        api_key = (st.tts_api_key or st.ai_api_key).strip()
-        base = (st.tts_base_url.strip() or st.ai_base_url.strip() or "https://api.openai.com/v1").rstrip("/")
+        raw_base = st.tts_base_url.strip() or st.ai_base_url.strip()
+        safe_base = validate_service_base_url(raw_base, field_name="tts_base_url")
+        base = safe_base or "https://api.openai.com/v1"
         url = base if base.endswith("/audio/speech") else f"{base}/audio/speech"
+        api_key = self._resolve_tts_api_key(st, base)
 
         headers = {"Content-Type": "application/json"}
         if api_key:
@@ -479,17 +503,18 @@ class PitRadioService:
     ) -> Optional[tuple[bytes, str]]:
         """Google Cloud Text-to-Speech v1 REST API (Chirp 3 HD / Neural2 / WaveNet).
         1M chars/month free for Chirp 3 HD & Neural2 with no 100-RPD daily cap."""
-        st = settings.get_ai_settings()
-        api_key = (st.tts_api_key or st.ai_api_key).strip()
-        if not api_key or api_key == "your_gemini_api_key_here":
-            return None
+        from app.config import validate_service_base_url
 
-        custom_base = st.tts_base_url.strip()
-        if custom_base and custom_base.startswith(("http://", "https://")):
-            base = custom_base.rstrip("/")
-            url = base if base.endswith(":synthesize") else f"{base}/v1/text:synthesize"
+        st = settings.get_ai_settings()
+        custom_base = validate_service_base_url(st.tts_base_url, field_name="tts_base_url")
+        if custom_base:
+            url = custom_base if custom_base.endswith(":synthesize") else f"{custom_base}/v1/text:synthesize"
         else:
             url = "https://texttospeech.googleapis.com/v1/text:synthesize"
+
+        api_key = self._resolve_tts_api_key(st, custom_base or url)
+        if not api_key or api_key == "your_gemini_api_key_here":
+            return None
 
         # Infer BCP-47 languageCode from voice prefix (e.g. "de-DE-Chirp3-HD-Charon" -> "de-DE")
         parts = voice.split("-")
@@ -530,8 +555,12 @@ class PitRadioService:
             return base64.b64decode(audio_b64), "audio/wav"
 
     def _synthesize_gemini(self, text: str, voice: str) -> Optional[tuple[bytes, str]]:
+        from app.config import validate_service_base_url
+
         st = settings.get_ai_settings()
-        api_key = (st.tts_api_key or st.ai_api_key).strip()
+        raw_base = (st.tts_base_url or st.ai_base_url).strip()
+        safe_base = validate_service_base_url(raw_base, field_name="tts_base_url")
+        api_key = self._resolve_tts_api_key(st, safe_base)
         if not api_key or api_key == "your_gemini_api_key_here":
             return None
 
@@ -539,15 +568,8 @@ class PitRadioService:
         from google.genai import types
 
         http_opts: dict[str, str] = {"api_version": "v1beta"}
-        custom_base = (st.tts_base_url or st.ai_base_url).strip()
-        if custom_base:
-            if custom_base.startswith(("http://", "https://")):
-                http_opts["base_url"] = custom_base.rstrip("/")
-            else:
-                logger.warning(
-                    "Ignoring invalid Gemini TTS base_url without http(s):// scheme: %r",
-                    custom_base,
-                )
+        if safe_base:
+            http_opts["base_url"] = safe_base
 
         client = genai.Client(api_key=api_key, http_options=http_opts)
 

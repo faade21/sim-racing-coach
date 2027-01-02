@@ -25,6 +25,7 @@ import {
 import { api, getAuthToken } from '../api'
 import { useI18n } from '../i18n'
 import type { RaceConfig, RaceStrategyState, TacticalPlanResponse } from '../types'
+import { AuthAudio } from './AuthMedia'
 import { RacePreflightModal } from './RacePreflightModal'
 import { TyreCompoundSelector } from './TyreCompoundSelector'
 
@@ -1187,7 +1188,7 @@ export const RaceModeView: React.FC<Props> = ({
                   </span>
                 </span>
                 {activeTacticalPlan.audio_url && (
-                  <audio ref={tacticAudioRef} controls src={activeTacticalPlan.audio_url} className="h-7 w-full sm:w-64" />
+                  <AuthAudio ref={tacticAudioRef} controls src={activeTacticalPlan.audio_url} className="h-7 w-full sm:w-64" />
                 )}
               </div>
             )}
@@ -1477,7 +1478,7 @@ export const RaceModeView: React.FC<Props> = ({
           </div>
 
           {demoAudioUrl && (
-            <audio ref={audioRef} controls src={demoAudioUrl} className="w-full h-8" />
+            <AuthAudio ref={audioRef} controls src={demoAudioUrl} className="w-full h-8" />
           )}
 
           <div className="space-y-1.5 max-h-40 overflow-y-auto">

@@ -657,11 +657,11 @@ def test_auth_login_tokens_persist_across_backend_restarts(tmp_path, monkeypatch
                 "auth_enabled": True,
                 "allow_public_spectator": True,
                 "driver_username": "christian",
-                "driver_password": "secret123",
+                "driver_password": "secret12345",
             },
         )
         assert cfg.status_code == 200
-        login_res = c1.post("/api/auth/login", json={"username": "christian", "password": "secret123"})
+        login_res = c1.post("/api/auth/login", json={"username": "christian", "password": "secret12345"})
         assert login_res.status_code == 200
         token = login_res.json()["token"]
 
