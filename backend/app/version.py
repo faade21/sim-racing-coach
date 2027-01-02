@@ -5,7 +5,7 @@ import os
 
 from app.config import PROJECT_ROOT
 
-DEFAULT_APP_VERSION = "1.0.0-alpha.3"
+DEFAULT_APP_VERSION = "1.0.0-alpha.4"
 
 
 def get_app_version() -> str:

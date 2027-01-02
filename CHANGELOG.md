@@ -7,9 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [1.0.0-alpha.4] - 2027-01-02
+
+Public Alpha release introducing the scroll-free smartphone & tablet Touch Buttonboard, Pure Black OLED theme, About/License tab, built-in offline Piper TTS & Google Cloud Chirp 3 HD TTS, optional local LLM Docker profiles (`llama.cpp` SYCL/Vulkan/CUDA & Ollama), and a simulator-aware Pre-Race Preflight overlay with clickable Plan A/B/C strategies.
+
 ### Added
 - **Pure Black (OLED) Theme (#16):** Added a true `#000000` OLED `Pure Black` color theme with subtle panel contrast borders and unchanged status/telemetry semantics in `index.css` and the Quick Menu theme picker.
-- **Scroll-Free Touch Buttonboard for Smartphones & Tablets (#15):** Added a full-viewport (`100dvh`, zero scrollbars) `ButtonBoardView` accessible via the header (`Board` on tablet/desktop), Quick Menu, and direct rig URL (`?view=board`) with 4× visual acknowledge flashing, haptic vibration, 450 ms double-tap debounce, direct Tablet selection for Weather (`AUTO`/`DRY`/`DAMP`/`WET`), direct Plan `A`/`B`/`C` strategy override + refresh, Pit Confirm, Radio Mute, and a GT7-aware auto-shown motorsport `TyreCompoundSelector` bar.
+- **Scroll-Free Touch Buttonboard for Smartphones & Tablets (#15):** Added a full-viewport (`100dvh`, zero scrollbars) `ButtonBoardView` accessible via the header (`Board` on tablet/desktop), Quick Menu, and direct rig URL (`?view=board`) with inset vignette & compound-colored 4× acknowledge flashing, haptic vibration, 450 ms double-tap debounce, proportional smartphone (`2×2` + `3×2` vertical tyre tiles, or direct weather/plan layout when tyres are hidden) and 4-tier tablet portrait/landscape layouts, direct Weather (`AUTO`/`DRY`/`DAMP`/`WET`), Plan `A`/`B`/`C` strategy override + enlarged refresh, Pit Confirm, Radio Mute, and a GT7-aware auto-shown motorsport `TyreCompoundSelector`.
 - **About, License & Open-Source Credits Tab in Settings (#14):** Added a bilingual `About` tab in `SettingsModal` (also reachable via the version badge and Quick Menu) showing build/version metadata, GitHub/Changelog/Issues links, origin story, Apache-2.0 / combined GPL-3.0-or-later license notices, and third-party acknowledgements (`lovely-track-data`, `gt7-datalogger`, `gt7info`, `Piper TTS`, `SimHub`).
 - **Optional Local LLM Docker Compose Profiles (`llama.cpp` SYCL / Vulkan / CUDA & `Ollama`):** Added opt-in `local-ai-intel` (`server-intel` SYCL for Intel Arc/Core Ultra), `local-ai-vulkan` (`server-vulkan` for AMD/Intel), `local-ai-nvidia` (`server-cuda` for NVIDIA) preconfigured for `gemma3:4b` on `127.0.0.1:11435`, and `local-ai` (`ollama/ollama` on `127.0.0.1:11434`) profiles to `docker-compose.yml`, plus a dedicated **Local AI (Docker)** provider card in Settings, keyless LAN endpoint support, and 90 s cold-start timeout.
 - **Google Cloud Text-to-Speech (`Chirp 3 HD` / `Neural2`) Provider:** Added `google_cloud_tts` (`texttospeech.googleapis.com/v1/text:synthesize`) as a first-class TTS engine in Settings with German and English Chirp 3 HD voice presets (`de-DE-Chirp3-HD-Charon` / `Kore`, `en-US-Chirp3-HD-Charon` / `Kore`), full GT3 pit-radio DSP pass-through, shared content-hash WAV caching, and automatic offline Piper fallback (enabling ~10,000 free calls/month via Google Cloud's 1M-character free tier with no 100-RPD daily cap).
@@ -22,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Build Number & Commit Metadata in UI, Health API & Diagnostic Dump:** GitHub Actions Docker builds now pass `APP_BUILD_NUMBER`, `APP_GIT_SHA`, and `APP_BUILD_TIME` into both the frontend and backend, displaying `vX.Y.Z · #<build>` in the desktop header and Quick Menu (with full commit SHA & build timestamp in the tooltip/subline, `/api/health`, and diagnostic `meta.json`).
 
 ### Fixed
-- **Natural Telemetry Pronunciation for Cloud & Local TTS:** Added central speech-text normalization (`normalize_speech_text`) before synthesis so telemetry abbreviations and decimal points (e.g. `+0.658s`, `12m`, `2.4L`, `27.3 PSI`, `1:48.520`) are spoken naturally (`plus 0,66 Sekunden`, `12 Meter`, `2,4 Liter`) by Google Cloud TTS (`Chirp 3 HD`) and local Piper ONNX.
+- **Prevent Historical Pit Radio Replay on Page Reload:** Stopped the frontend from replaying already-delivered historical pit-radio broadcasts when reloading or reconnecting to the dashboard, ensuring only live incoming radio events trigger audio playback.
+- **Natural Telemetry Pronunciation for Cloud & Local TTS:** Added central speech-text normalization (`normalize_speech_text`) before synthesis so telemetry abbreviations, decimal points (spelled-out German `Komma`), numeric ranges/dashes, and German ordinal numbers (e.g. `im 5. Gang` → `im fünften Gang`, `+0.658s`, `12m`, `2.4L`, `27.3 PSI`, `1:48.520`) are spoken naturally by Google Cloud TTS (`Chirp 3 HD`) and local Piper ONNX.
 - **TTS Settings Autofill, Custom Token Reset & LXC/Docker ONNX Threading (#17):** Hardened custom TTS endpoint/token inputs against browser autofill, added a 1-click *Reset (use LLM token)* action (`clear_tts_api_key`) with an active custom-token badge, guarded invalid non-`http(s)://` Gemini base URLs, fixed Quick Menu active Piper voice language resolution, and set explicit ONNX Runtime CPU thread counts to eliminate `pthread_setaffinity_np` errors in Proxmox LXC/Docker containers.
 - **Pre-Race Preflight Form Reset & Visual Hierarchy:** Fixed a WebSocket-driven form reset in `RacePreflightModal` (syncing state strictly once on modal open) and unified the overlay with the dashboard design system (shared round motorsport `TyreCompoundSelector`, tinted active selection pills, recessed read-only status bar, and a single solid primary *Start Race Pitwall* action).
 - **Offset Start/Finish Opening Laps Excluded from PB & Reference (e.g., Spa 24h):** Automatically detects shortened/offset Lap 1 traces (`> 180 m` start-to-finish gap or `< 93%` track length), marks them as `short_start_lap` (`is_outlap = true`, `is_valid = false`) so they never become bogus PBs or cause false `off_track` tags on subsequent laps, and retroactively repairs affected existing sessions on startup.
@@ -126,7 +133,8 @@ First public alpha milestone consolidating the native Gran Turismo 7 UDP engine,
 - Blocked random AI showroom image generation and hid cached placeholders for unresolved numeric GT7 car IDs.
 - Removed the hardcoded `driver` username prefill in the login dialog in favor of remembering the last signed-in user.
 
-[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.3...dev
+[Unreleased]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.4...dev
+[1.0.0-alpha.4]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.3...v1.0.0-alpha.4
 [1.0.0-alpha.3]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.2...v1.0.0-alpha.3
 [1.0.0-alpha.2]: https://github.com/faade21/sim-racing-coach/compare/v1.0.0-alpha.1...v1.0.0-alpha.2
 [1.0.0-alpha.1]: https://github.com/faade21/sim-racing-coach/releases/tag/v1.0.0-alpha.1
